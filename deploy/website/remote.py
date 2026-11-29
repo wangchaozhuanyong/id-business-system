@@ -43,6 +43,13 @@ PROTECTED = ("recharge", "recharge-native", "vendure", "formal-mysql", "media", 
 ADAPTER_UNIT = "id-business-independent-recharge.service"
 ADAPTER_DROP = DROP.parent.parent / (ADAPTER_UNIT + ".d") / "99-id-managed-adapter-release.conf"
 PINNED_UPSTREAM = "4e9bb201cf481d4bcc85da34970fc26c63ab818a"
+PAYMENT_APPROVAL_RECOVERY_SITE = "7fd2aa2c0b68237a0454f7710023d6eee2c141d6"
+PAYMENT_APPROVAL_RECOVERY_ADAPTER = "1f5368d46183e6d6852a56fe0e8a1b303f2c50e9"
+PAYMENT_APPROVAL_RECOVERY_NATIVE = "45ba71fbd4054669a029ab2b565f49ceb6a3242b"
+PAYMENT_APPROVAL_RECOVERY_IMAGES = {
+    "recharge": "sha256:8ed5efc0b6b4190e62bebc8d798a728b0d52884129ff8463efaf4ee164c4cac9",
+    "recharge-native": "sha256:eec2a83a677987807c627ba0708e0cea94a1e5b411341b63242c1d1554020506",
+}
 REDEEM_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
     "modules/recharge/codexdaichong/progress-presentation.mjs", "modules/recharge/codexdaichong/shell.js",
@@ -441,16 +448,41 @@ def exec_start_spec(state, error):
     return parsed[1].encode() if isinstance(state, bytes) else parsed[1]
 
 
-def adapter_unit_state(components):
+def is_payment_approval_recovery(components):
+    adapter, native = components["recharge"], components["recharge-native"]
+    return (components["app"]["revision"] == PAYMENT_APPROVAL_RECOVERY_SITE and
+            adapter["revision"] == PAYMENT_APPROVAL_RECOVERY_ADAPTER and
+            native["revision"] == PAYMENT_APPROVAL_RECOVERY_NATIVE and
+            all(components[name]["running"] and components[name]["image"] == image
+                for name, image in PAYMENT_APPROVAL_RECOVERY_IMAGES.items()))
+
+
+def require_manual_payment_approval(adapter):
+    try:
+        result = run(["docker", "exec", adapter["id"], "node",
+                      "/candidate/deploy/recharge-core/health.mjs",
+                      "--check-card-plans", "--check-payment-approvals"], timeout=28)
+    except subprocess.CalledProcessError as error:
+        # The old native revision can fail the unrelated card-plan health check.
+        require(error.returncode == 1 and error.output, "payment_approval_recovery_mode_unavailable")
+        result = error.output
+    status = json.loads(result)
+    require(isinstance(status, dict) and status.get("paymentApprovalsReady") is True and status.get("automatic") is False,
+            "payment_approval_recovery_requires_manual_mode")
+
+
+def adapter_unit_state(components, *, recovery=False):
     adapter, native = components["recharge"], components["recharge-native"]
     image, revision = adapter["image"], adapter["revision"]
-    require(adapter["running"] and native["running"] and image == native["image"] and
+    require(not recovery or is_payment_approval_recovery(components), "payment_approval_recovery_baseline_changed")
+    image_revision = revision if recovery else native["revision"]
+    require(adapter["running"] and native["running"] and (image == native["image"] or recovery) and
             re.fullmatch(r"sha256:[a-f0-9]{64}", image or "") and
             re.fullmatch(r"[a-f0-9]{40}", revision or "") and
             re.fullmatch(r"[a-f0-9]{40}", native["revision"] or ""), "adapter_runtime_identity_mismatch")
     labels = json.loads(run(["docker", "image", "inspect", "--format", "{{json .Config.Labels}}", image]))
     require(labels.get("org.id-business.upstream.revision") == PINNED_UPSTREAM and
-            labels.get("org.opencontainers.image.revision") == native["revision"], "adapter_runtime_source_mismatch")
+            labels.get("org.opencontainers.image.revision") == image_revision, "adapter_runtime_source_mismatch")
     binding = inspect("recharge-native")["NetworkSettings"]["Ports"].get("3000/tcp")
     require(binding == [{"HostIp": "127.0.0.1", "HostPort": "44579"}], "native_binding_mismatch")
     require(run(["systemctl", "is-active", ADAPTER_UNIT]).strip() == b"active", "adapter_unit_not_active")
@@ -463,9 +495,12 @@ def adapter_unit_state(components):
     if ADAPTER_DROP.exists() or ADAPTER_DROP.is_symlink():
         info = ADAPTER_DROP.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
-                ADAPTER_DROP.read_text() == adapter_override(revision, native["revision"], image),
+                ADAPTER_DROP.read_text() == adapter_override(revision, image_revision, image),
                 "adapter_override_not_managed")
         override = digest(ADAPTER_DROP)
+    if recovery:
+        expected_command = adapter_override(revision, image_revision, image).split("ExecStart=")[-1].strip()
+        require(override and f"argv[]={expected_command} ;" in command, "payment_approval_recovery_adapter_mismatch")
     return {"commandSha256": hashlib.sha256(command.encode()).hexdigest(), "overrideSha256": override}
 
 
@@ -483,7 +518,7 @@ def website_release_dropin(content, base, launcher):
     return content[:active.start("path")] + str(launcher) + content[active.end("path"):]
 
 
-def snapshot(include_adapter=False, *, interrupted=None):
+def snapshot(include_adapter=False, *, interrupted=None, payment_approval_recovery=False):
     names = (*WEBSITE, *PROTECTED)
     if interrupted is not None:
         names = tuple(name for name in names if name != "recharge")
@@ -507,7 +542,13 @@ def snapshot(include_adapter=False, *, interrupted=None):
              "freeBytes": free,
              "launchers": {name: digest(live_operations / name) for name in LAUNCHERS}}
     if include_adapter:
-        state["adapterUnit"] = adapter_unit_state(components)
+        if payment_approval_recovery and is_payment_approval_recovery(components):
+            require(state["nativePublication"]["imageLabelsVerified"], "payment_approval_recovery_native_image_unverified")
+            state["adapterUnit"] = adapter_unit_state(components, recovery=True)
+            require_manual_payment_approval(components["recharge"])
+            state["paymentApprovalRecovery"] = True
+        else:
+            state["adapterUnit"] = adapter_unit_state(components)
     require(state["nativePublication"]["identity"] == components["recharge-native"],
             "native_publication_changed_during_read")
     if interrupted is not None:
@@ -559,6 +600,8 @@ def check_baseline(current, expected, *, asset_mount_error=None):
     require(all(current[key] == expected[key] for key in
                 ("components", "unitSha256", "gatewaySha256", "assetsSha256", "launchers")),
             "live_baseline_changed")
+    require(current.get("paymentApprovalRecovery") == expected.get("paymentApprovalRecovery"),
+            "payment_approval_recovery_baseline_changed")
     if current.get("adapterUnit") != expected.get("adapterUnit"):
         changed = [label for key, label in (("commandSha256", "command"), ("overrideSha256", "override"))
                    if (current.get("adapterUnit") or {}).get(key) != (expected.get("adapterUnit") or {}).get(key)]
@@ -913,6 +956,8 @@ def require_asset_digest(plan, candidate_sha):
                 re.fullmatch(r"[a-f0-9]{64}", candidate_sha), "interrupted_release_asset_digest_mismatch")
         return
     if plan.get("rechargeCore"):
+        if plan["before"].get("paymentApprovalRecovery"):
+            require(candidate_sha == before, "payment_approval_recovery_assets_changed")
         require(scope is None and plan.get("adapter") and
                 plan["rechargeCore"]["assetsSha256"] == candidate_sha and
                 re.fullmatch(r"[a-f0-9]{64}", candidate_sha), "native_recharge_asset_digest_mismatch")
@@ -1945,7 +1990,14 @@ def release_website(plan, staged=None):
                                                        "image": native["identity"]["image"]},
                 "deployed_native_inputs_not_verified")
     def confirm_baseline():
-        current = snapshot(interrupted=interrupted) if interrupted is not None else snapshot(include_adapter)
+        if interrupted is not None:
+            current = snapshot(interrupted=interrupted)
+        elif before.get("paymentApprovalRecovery"):
+            require(plan.get("rechargeCore", {}).get("initialPaymentApproval") is True,
+                    "payment_approval_recovery_requires_manual_mode")
+            current = snapshot(include_adapter, payment_approval_recovery=True)
+        else:
+            current = snapshot(include_adapter)
         check_baseline(current, before, asset_mount_error=asset_mount_error)
 
     confirm_baseline()
@@ -2110,7 +2162,10 @@ def main(plan):
             fcntl.flock(lock, mode | fcntl.LOCK_NB)
             require_main(plan["sha"])
             if plan["operation"] == "preflight":
-                result = snapshot(plan.get("adapter") is True)
+                if plan.get("paymentApprovalRecovery") is True:
+                    result = snapshot(plan.get("adapter") is True, payment_approval_recovery=True)
+                else:
+                    result = snapshot(plan.get("adapter") is True)
             elif plan["operation"] == "interrupted-preflight":
                 from interrupted_cutover import InterruptedCutover
 

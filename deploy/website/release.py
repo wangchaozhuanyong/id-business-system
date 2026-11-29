@@ -23,7 +23,8 @@ from remote import (ACTION_PASSWORD_PRESENTATION_FILES, ASSET_METADATA_REPAIR_BA
                     REDEEM_PRESENTATION_FILES, SUBSCRIPTION_INVOICE_PRESENTATION_FILES,
                     TABLE_ACTIONS_STYLESHEET, TASK_HISTORY_PRESENTATION_FILES,
                     WORKSPACE_PROGRESS_PRESENTATION_FILES, MOBILE_LAYOUT_PRESENTATION_FILES,
-                    PRESENTATION_MOUNT_ERRORS, asset_bundle_summary)
+                    PRESENTATION_MOUNT_ERRORS, asset_bundle_summary, is_payment_approval_recovery,
+                    PAYMENT_APPROVAL_RECOVERY_ADAPTER, PAYMENT_APPROVAL_RECOVERY_SITE)
 
 ACCOUNT = "098208446664"
 REGION = "ap-northeast-1"
@@ -322,6 +323,25 @@ def require_manual_routing_baseline(adapter_revision, website_revision):
         raise RuntimeError("manual_routing_adapter_baseline_mismatch")
 
 
+PAYMENT_APPROVAL_RECOVERY_CHANGES = {
+    "deploy/website/release.py", "deploy/website/remote.py", "deploy/website/recharge_core.py",
+    "deploy/website/release_test.py", "docs/PRODUCTION_OPERATIONS.md",
+}
+
+
+def require_payment_approval_recovery(before, sha):
+    if not is_payment_approval_recovery(before["components"]):
+        raise RuntimeError("payment_approval_recovery_baseline_changed")
+    require_ancestor(PAYMENT_APPROVAL_RECOVERY_SITE, sha)
+    require_ancestor(PAYMENT_APPROVAL_RECOVERY_ADAPTER, sha)
+    changed = set(git("diff", "--name-only", PAYMENT_APPROVAL_RECOVERY_SITE, sha).splitlines())
+    if changed != PAYMENT_APPROVAL_RECOVERY_CHANGES:
+        raise RuntimeError("payment_approval_recovery_scope_mismatch")
+    if git("diff", "--name-only", PAYMENT_APPROVAL_RECOVERY_ADAPTER, sha, "--",
+           "deploy/recharge-core", "modules/recharge", "package-lock.json").strip():
+        raise RuntimeError("payment_approval_recovery_native_sources_changed")
+
+
 def require_website_scope(base, sha, include_adapter=False, include_core=False, partner_api=False,
                           native_publication=None, manual_workspace=False):
     require_ancestor(base, sha)
@@ -509,11 +529,11 @@ def script_for(plan):
                         f"exec(compile({source!r}, {name + '.py'!r}, 'exec'), module.__dict__)\n")
     program += f"main(json.loads({json.dumps(plan)!r}))\n"
     program = program.encode("utf8")
-    encoded = base64.b64encode(lzma.compress(program)).decode("ascii")
+    encoded = base64.b85encode(lzma.compress(program)).decode("ascii")
     checksum = hashlib.sha256(program).hexdigest()
     return ("set -eu\npython3 - <<'ID_WEBSITE_RELEASE'\n" +
             "import base64, hashlib, lzma\n" +
-            f"program = lzma.decompress(base64.b64decode({encoded!r}, validate=True))\n" +
+            f"program = lzma.decompress(base64.b85decode({encoded!r}))\n" +
             f"if hashlib.sha256(program).hexdigest() != {checksum!r}:\n" +
             "    raise RuntimeError('release_program_digest_mismatch')\n" +
             "exec(compile(program, '<id-website-release>', 'exec'))\nID_WEBSITE_RELEASE\n")
@@ -791,7 +811,10 @@ def main(sample_backup_resources=False):
         preflight_id, before = remote({"operation": "interrupted-preflight", "sha": sha,
                                       "interruptedRelease": interrupted})
     else:
-        preflight_id, before = remote({"operation": "preflight", "sha": sha, "adapter": include_adapter or include_core})
+        preflight = {"operation": "preflight", "sha": sha, "adapter": include_adapter or include_core}
+        if include_core:
+            preflight["paymentApprovalRecovery"] = True
+        preflight_id, before = remote(preflight)
     base = before["components"]["app"]["revision"]
     print(f"Live website: {base}; free bytes: {before['freeBytes']}", flush=True)
     if base == sha:
@@ -799,7 +822,12 @@ def main(sample_backup_resources=False):
     if manual_routing:
         require_manual_routing_baseline(before["components"]["recharge"]["revision"], base)
     presentation_scope, presentation = None, None
-    if not interrupted:
+    recovery = before.get("paymentApprovalRecovery") is True
+    if recovery:
+        if not include_core or any((include_adapter, partner_api, customer_progress, retry_receipt, manual_workspace)):
+            raise RuntimeError("payment_approval_recovery_scope_mixed")
+        require_payment_approval_recovery(before, sha)
+    elif not interrupted:
         presentation_scope, presentation = require_website_scope(base, sha, include_adapter, include_core,
             partner_api=partner_api, native_publication=before.get("nativePublication"),
             manual_workspace=manual_workspace) or (None, None)
@@ -844,7 +872,7 @@ def main(sample_backup_resources=False):
         expected_assets = interrupted["assetsSha256"]
         if actual_assets != expected_assets:
             raise RuntimeError("interrupted_release_asset_digest_mismatch")
-    elif include_core:
+    elif include_core and not recovery:
         expected_assets = actual_assets
     if presentation:
         if presentation["beforeAssetsSha256"] != expected_assets:
@@ -1009,7 +1037,7 @@ def main(sample_backup_resources=False):
     if interrupted:
         plan["interruptedRelease"] = interrupted
     if include_core:
-        initial_approval = not git("ls-tree", "--name-only", base, "--",
+        initial_approval = recovery or not git("ls-tree", "--name-only", base, "--",
                                    "modules/recharge/codexdaichong/payment-approval-api.mjs").strip()
         plan["rechargeCore"] = {"assetsSha256": expected_assets, "initialPaymentApproval": initial_approval}
         plan["adapter"] = {"runtimeFiles": ADAPTER_RUNTIME_FILES}

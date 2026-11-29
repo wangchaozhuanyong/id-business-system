@@ -614,7 +614,8 @@ class WebsiteReleaseTests(unittest.TestCase):
                     RuntimeError, "publish_reviewed_website_before_deferred_native_retry"):
             release.main()
         put.assert_not_called()
-        dispatch.assert_called_once_with({"operation": "preflight", "sha": TARGET, "adapter": True})
+        dispatch.assert_called_once_with({"operation": "preflight", "sha": TARGET, "adapter": True,
+                                          "paymentApprovalRecovery": True})
 
     @patch("release.require_deferred_debug_inputs", return_value={"reviewed": True})
     @patch("release.require_ancestor")
@@ -2080,6 +2081,77 @@ class WebsiteReleaseTests(unittest.TestCase):
         self.assertEqual(content.splitlines(), ["[Service]", "ExecStart=",
             f"ExecStart=/usr/bin/python3 {remote.ROOT}/releases/{TARGET}/source/deploy/recharge-core/run-recharge.py"
             f" adapter {TARGET} {BASE} {image}"])
+
+    def test_payment_approval_recovery_requires_exact_revisions_and_running_images(self):
+        components = {
+            "app": {"revision": remote.PAYMENT_APPROVAL_RECOVERY_SITE},
+            "recharge": {"revision": remote.PAYMENT_APPROVAL_RECOVERY_ADAPTER, "running": True,
+                         "image": remote.PAYMENT_APPROVAL_RECOVERY_IMAGES["recharge"]},
+            "recharge-native": {"revision": remote.PAYMENT_APPROVAL_RECOVERY_NATIVE, "running": True,
+                                "image": remote.PAYMENT_APPROVAL_RECOVERY_IMAGES["recharge-native"]},
+        }
+        self.assertTrue(remote.is_payment_approval_recovery(components))
+        for name, values in (("app", {"revision": TARGET}), ("recharge", {"image": "wrong"}),
+                             ("recharge-native", {"running": False}), ("recharge-native", {"revision": TARGET})):
+            self.assertFalse(remote.is_payment_approval_recovery(components | {name: components[name] | values}))
+        with self.assertRaisesRegex(remote.ReleaseError, "adapter_runtime_identity_mismatch"):
+            remote.adapter_unit_state(components)
+
+        adapter = components["recharge"]
+        override = remote.adapter_override(adapter["revision"], adapter["revision"], adapter["image"])
+        start = override.splitlines()[-1].removeprefix("ExecStart=")
+        command = ("{ path=/usr/bin/python3 ; argv[]=" + start +
+                   " ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=1 ; code=(null) ; status=0/0 }")
+        labels = json.dumps({"org.id-business.upstream.revision": remote.PINNED_UPSTREAM,
+                             "org.opencontainers.image.revision": adapter["revision"]}).encode()
+        ports = {"NetworkSettings": {"Ports": {"3000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "44579"}]}}}
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "adapter.conf"
+            path.write_text(override)
+            with patch.object(remote, "ADAPTER_DROP", path), patch.object(remote, "inspect", return_value=ports), \
+                    patch.object(remote, "run") as run:
+                # Simulate the root-owned drop-in without chmod or chown in the test runner.
+                real_lstat = Path.lstat
+                original = real_lstat(path)
+                with patch.object(Path, "lstat", autospec=True, side_effect=lambda value: (
+                        Mock(st_mode=original.st_mode, st_uid=0) if value == path else real_lstat(value))):
+                    run.side_effect = [labels, b"active", command.encode()]
+                    self.assertEqual(remote.adapter_unit_state(components, recovery=True)["overrideSha256"],
+                                     remote.digest(path))
+                    run.side_effect = [labels, b"active", command.replace(adapter["image"], "wrong").encode()]
+                    with self.assertRaisesRegex(remote.ReleaseError, "payment_approval_recovery_adapter_mismatch"):
+                        remote.adapter_unit_state(components, recovery=True)
+
+    def test_payment_approval_recovery_checks_mode_even_if_old_cards_are_unhealthy(self):
+        adapter = {"id": "fixture-adapter"}
+        with patch.object(remote, "run") as run:
+            run.side_effect = subprocess.CalledProcessError(1, [], b'{"paymentApprovalsReady":true,"automatic":false}')
+            remote.require_manual_payment_approval(adapter)
+            run.side_effect = None
+            for output in (b'{"paymentApprovalsReady":true,"automatic":true}',
+                           b'{"paymentApprovalsReady":false,"automatic":false}'):
+                run.return_value = output
+                with self.assertRaisesRegex(remote.ReleaseError, "payment_approval_recovery_requires_manual_mode"):
+                    remote.require_manual_payment_approval(adapter)
+
+    @patch("release.require_ancestor")
+    @patch("release.is_payment_approval_recovery", return_value=True)
+    @patch("release.git")
+    def test_payment_approval_recovery_accepts_only_operational_changes(self, git, verified, ancestor):
+        before = {"components": {}}
+        scope = "\n".join(release.PAYMENT_APPROVAL_RECOVERY_CHANGES)
+        git.side_effect = [scope, ""]
+        release.require_payment_approval_recovery(before, TARGET)
+        self.assertEqual(ancestor.call_count, 2)
+        git.side_effect = [scope + "\nmodules/recharge/fake.mjs"]
+        with self.assertRaisesRegex(RuntimeError, "payment_approval_recovery_scope_mismatch"):
+            release.require_payment_approval_recovery(before, TARGET)
+        git.side_effect = [scope, "deploy/recharge-core/Dockerfile"]
+        with self.assertRaisesRegex(RuntimeError, "payment_approval_recovery_native_sources_changed"):
+            release.require_payment_approval_recovery(before, TARGET)
+        verified.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "payment_approval_recovery_baseline_changed"):
+            release.require_payment_approval_recovery(before, TARGET)
 
     def test_adapter_unit_state_ignores_runtime_timestamps_across_daemon_reload(self):
         image = "sha256:" + "c" * 64
