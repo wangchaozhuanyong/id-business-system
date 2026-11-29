@@ -176,35 +176,44 @@
     function countryText(code) {
       return [countries[code], code].filter(Boolean).join(' ') || '—';
     }
-    async function loadRoutes(plan = el('mr-plan').value) {
+    async function loadRoutes(plan = el('mr-plan').value, { preserveSelection = false } = {}) {
       const version = ++routeVersion;
-      routesReady = false;
       const planSelect = el('mr-plan');
       planSelect.value = Object.hasOwn(labels, plan) ? plan : '';
       plan = planSelect.value;
-      resetProbe();
-      el('mr-proxy').replaceChildren(new Option('自动选择最快线路', 'auto'));
-      message('mr-country', plan ? '正在读取…' : '—');
-      message('mr-route-error', '正在读取套餐线路…');
-      el('mr-reload-routes').hidden = true;
+      const previousChoice = preserveSelection ? el('mr-proxy').value : 'auto';
+      if (!preserveSelection) {
+        routesReady = false;
+        resetProbe();
+        el('mr-proxy').replaceChildren(new Option('自动选择最快线路', 'auto'));
+        message('mr-country', plan ? '正在读取…' : '—');
+        message('mr-route-error', '正在读取套餐线路…');
+        el('mr-reload-routes').hidden = true;
+      }
       try {
         const data = await request('routes' + (plan ? '?plan=' + encodeURIComponent(plan) : ''));
         if (!current() || version !== routeVersion) return;
+        if (preserveSelection && (busyProbe || busyLaunch || ticket)) return;
         if (!data.plans || !Array.isArray(data.choices)) throw new Error('未能读取套餐线路。');
         if (plan && !Object.hasOwn(data.plans, plan)) throw new Error('该套餐未配置执行国家。');
         countries = data.countries || {};
         message('mr-country', countryText(data.plans[plan]));
-        for (const row of data.choices)
-          el('mr-proxy').add(
-            new Option(
-              [row.name, row.protocol?.toUpperCase(), row.referenceIp && '参考 ' + row.referenceIp].filter(Boolean).join(' · '),
-              String(row.id)
-            )
-          );
+        const nextOptions = [
+          new Option('自动选择最快线路', 'auto'),
+          ...data.choices.map(row => new Option(
+            [row.name, row.protocol?.toUpperCase(), row.referenceIp && '参考 ' + row.referenceIp].filter(Boolean).join(' · '),
+            String(row.id)
+          ))
+        ];
+        el('mr-proxy').replaceChildren(...nextOptions);
+        const kept = preserveSelection && nextOptions.some(opt => opt.value === previousChoice);
+        el('mr-proxy').value = kept ? previousChoice : 'auto';
+        if (preserveSelection && previousChoice !== 'auto' && !kept) resetProbe('原选线路已变更，请重新测速。');
         routesReady = true;
         message('mr-route-error', '');
       } catch (err) {
         if (!current() || version !== routeVersion) return;
+        if (preserveSelection) return false;
         message('mr-country', plan ? '暂不可用' : '—');
         message('mr-route-error', err.status === 503 ? '线路服务暂不可用，恢复后可测速。' : err.message);
         el('mr-reload-routes').hidden = false;
@@ -539,6 +548,10 @@
       root,
       life,
       refresh: list,
+      refreshRoutes() {
+        if (!el('mr-plan').value || busyProbe || busyLaunch || ticket) return true;
+        return loadRoutes(el('mr-plan').value, { preserveSelection: true });
+      },
       close() {
         root.dataset.windowPage = String(page);
         root.dataset.windowSize = String(pageSize);
@@ -706,7 +719,11 @@
     id: 'manual-recharge-windows',
     matches: () => false,
     onDataChanges(scopes) {
-      if (scopes.includes('manual-browser-windows') && active) return active.refresh();
+      if (!active) return;
+      const tasks = [];
+      if (scopes.includes('manual-browser-windows')) tasks.push(active.refresh());
+      if (scopes.includes('bitbrowser-proxies')) tasks.push(active.refreshRoutes());
+      if (tasks.length) return Promise.all(tasks).then(results => !results.includes(false));
     }
   });
 })();

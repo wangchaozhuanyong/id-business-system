@@ -2502,6 +2502,25 @@ export function createLocalBusinessStore(databasePath) {
       const items = summarizeBitBrowserProxies(data ?? []);
       return { version, items, ...readBitBrowserDefault(bitBrowserProxyDomain, actor, items) };
     },
+    loadBitBrowserProxiesWithLinks(actor) {
+      const { version, data } = readDocument(`${bitBrowserProxyDomain}:${actor.id}`);
+      const items = (data ?? []).map(item => {
+        let endpoint = '';
+        try {
+          endpoint = new URL(item?.link || '').host;
+        } catch {
+          endpoint = '';
+        }
+        return { ...item, endpoint };
+      });
+      return { version, items };
+    },
+    recordBitBrowserProxyAccess(id, version, actor) {
+      writeTransaction(() => {
+        log.run(new Date().toISOString(), bitBrowserProxyDomain, 'bitbrowser_proxy_access',
+          auditSummary('取用比特执行 IP', actor, id), version);
+      });
+    },
     useBitBrowserProxy(body, actor) {
       return writeTransaction(() => {
         const proxy = readBitBrowserProxy(readDocument(`${bitBrowserProxyDomain}:${actor.id}`), body);

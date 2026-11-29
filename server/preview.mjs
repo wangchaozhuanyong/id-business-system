@@ -1,4 +1,5 @@
 import { createManualRechargeHandler, manualRechargePrefix } from './manual-recharge-workspace.mjs';
+import { createManagedManualRoutes } from './manual-ip-library.mjs';
 import { createManualRoutingClient } from '../modules/recharge/codexdaichong/manual-routing-client.mjs';
 import { createManualRemoteAccess, manualWorkspacePrefix } from './manual-remote-access.mjs';
 import { createHash } from 'node:crypto';
@@ -671,13 +672,16 @@ export async function startPreview(
   }) : null;
   const managedManualRecharge = Boolean(store && manualWorkspaceSocket && rechargeConfig?.upstreamUrl && rechargeConfig?.secret);
   const manualRoutes = createManualRoutingClient(rechargeConfig);
+  const combinedManualRoutes = managedManualRecharge
+    ? createManagedManualRoutes({ upstreamRoutes: manualRoutes, store })
+    : manualRoutes;
   const manualRemote = createManualRemoteAccess({
     socketPath: manualWorkspaceSocket, publicOrigin: secureOrigin, store, rechargeOnly: manualRechargeOnly,
     checkRechargeRoute: (actor, id, runId) =>
-      manualRoutes.validate(actor, { routeBinding: store.manualBrowserRouteBinding(id, runId, actor) }),
+      combinedManualRoutes.validate(actor, { routeBinding: store.manualBrowserRouteBinding(id, runId, actor) }),
     getActor: request => auth?.getActor(request)
   });
-  const manualRecharge = managedManualRecharge ? createManualRechargeHandler({ routes: manualRoutes,
+  const manualRecharge = managedManualRecharge ? createManualRechargeHandler({ routes: combinedManualRoutes,
     remote: manualRemote, store, publicOrigin: secureOrigin, readJson: localBusiness.readJson }) : null;
   const server = createServer((request, response) => {
     response.setHeader('Cache-Control', 'no-store');
