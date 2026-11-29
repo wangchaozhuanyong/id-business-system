@@ -151,6 +151,15 @@ test('removing the provider preserves native admission and dispatch even with st
     ['function spawnActivationWorker(', 'async function handleActivationRequest(']
   ]) {
     const oldEnd = start.includes('CheckoutDebug') ? '/**\n * 第三方 GPT' : end;
+    if (start.includes('CheckoutDebug')) {
+      // 2026-11-26 有意改造：env 统一由 buildCheckoutWorkerEnv 构建，
+      // 并从卡池只读快照取卡填表（不锁定、不计次、不付款），完成后停在付款前。
+      // 因此不再与上游逐字节相同，改为断言必须存在的行为标记。
+      const debugSection = section(candidate, start, end);
+      for (const marker of ['buildCheckoutWorkerEnv(', '调试取卡', '不锁定、不计次数', '停在付款前'])
+        assert.ok(debugSection.includes(marker), 'spawnCheckoutDebugWorker missing: ' + marker);
+      continue;
+    }
     assert.equal(section(candidate, start, end), section(baseline, start, oldEnd), start);
   }
   const previousProvider = await submitTrace(baseline, { providerEnabled: true });
