@@ -36,7 +36,6 @@ before(async () => {
   // 只撤最后两个会残留后续补丁的改动，反向应用随即失败。
   // previous 只有三个文件，因此用 --include 限定范围。
   const reverseChain = [
-    'runtime-fixes/upstream-runtime-fixes.patch',
     'payment-approval/upstream-payment-approval.patch',
     'retry/upstream-retry.patch',
     'plus-trial/upstream-plus-trial.patch',
