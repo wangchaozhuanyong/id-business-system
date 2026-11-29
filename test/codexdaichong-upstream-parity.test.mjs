@@ -30,10 +30,12 @@ before(async () => {
   previous = join(fixture, 'before-provider-retirement');
   await mkdir(previous);
   await Promise.all(['server.js', 'mysql-store.js', 'payment-retry.js'].map(name => copyFile(join(prepared, name), join(previous, name))));
-  // runtime-fixes 在最末应用且同样修改了 mysql-store.js / server.js，
-  // 因此重建「provider-retirement 之前」的状态时必须先反向撤销它。
-  for (const patch of ['runtime-fixes/upstream-runtime-fixes.patch',
-    'card-plans/upstream-card-plans.patch', 'provider-retirement/upstream-provider-retirement.patch']) {
+  // runtime-fixes 覆盖 11 个文件，这里只反向撤销本基线用到的三个，
+  // 其余文件不在 previous 目录中，全量反向会报 No such file。
+  const fixesPath = fileURLToPath(new URL('../modules/recharge/codexdaichong/runtime-fixes/upstream-runtime-fixes.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse',
+    '--include=server.js', '--include=mysql-store.js', '--include=payment-retry.js', fixesPath], { cwd: previous });
+  for (const patch of ['card-plans/upstream-card-plans.patch', 'provider-retirement/upstream-provider-retirement.patch']) {
     const path = fileURLToPath(new URL('../modules/recharge/codexdaichong/' + patch, import.meta.url));
     await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse', path], { cwd: previous });
   }
