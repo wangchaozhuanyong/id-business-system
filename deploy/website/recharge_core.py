@@ -289,7 +289,10 @@ class CoreRelease:
 
     @contextmanager
     def cutover(self):
-        check_baseline(snapshot(True), self.before)
+        if self.before.get("paymentApprovalRecovery"):
+            check_baseline(snapshot(True, payment_approval_recovery=True), self.before)
+        else:
+            check_baseline(snapshot(True), self.before)
         mounts, worker, binding, native_unit, worker_unit = self.stage_units()
         require_main(self.sha)
         try:
