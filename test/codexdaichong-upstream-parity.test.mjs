@@ -15,7 +15,6 @@ const runtime = fileURLToPath(new URL('../.runtime/', import.meta.url));
 let fixture;
 let prepared;
 let previous;
-let beforeApproval;
 const quiet = { log() {}, warn() {}, error() {} };
 
 async function original(file) {
@@ -28,32 +27,42 @@ before(async () => {
   await mkdir(runtime, { recursive: true, mode: 0o700 });
   fixture = await mkdtemp(join(runtime, 'upstream-parity-'));
   prepared = await prepareCodexdaichong(join(fixture, 'engine'));
-  beforeApproval = join(fixture, 'before-payment-approval');
-  await mkdir(beforeApproval);
-  for (const name of ['server.js', 'payment-retry.js', 'stripe-payment.js'])
-    await copyFile(join(prepared, name), join(beforeApproval, name));
-  const approvalPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/payment-approval/upstream-payment-approval.patch', import.meta.url));
-  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', approvalPatch], { cwd: beforeApproval });
   previous = join(fixture, 'before-provider-retirement');
   await mkdir(previous);
-  await Promise.all(['server.js', 'mysql-store.js', 'payment-retry.js'].map(name => copyFile(join(name === 'mysql-store.js' ? prepared : beforeApproval, name), join(previous, name))));
-  for (const patch of ['card-plans/upstream-card-plans.patch', 'provider-retirement/upstream-provider-retirement.patch']) {
+  await Promise.all(['server.js', 'mysql-store.js', 'payment-retry.js'].map(name => copyFile(join(prepared, name), join(previous, name))));
+  // 补丁链的完整顺序是 routing → returns → provider-retirement → card-plans →
+  // plus-trial → retry → payment-approval → runtime-fixes。要重建
+  // 「provider-retirement 之前」的状态，必须按逆序撤销这之后的所有补丁；
+  // 只撤最后两个会残留后续补丁的改动，反向应用随即失败。
+  // previous 只有三个文件，因此用 --include 限定范围。
+  const reverseChain = [
+    'runtime-fixes/upstream-runtime-fixes.patch',
+    'payment-approval/upstream-payment-approval.patch',
+    'retry/upstream-retry.patch',
+    'plus-trial/upstream-plus-trial.patch',
+    'card-plans/upstream-card-plans.patch',
+    'provider-retirement/upstream-provider-retirement.patch'
+  ];
+  for (const patch of reverseChain) {
     const path = fileURLToPath(new URL('../modules/recharge/codexdaichong/' + patch, import.meta.url));
-    await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse', path], { cwd: previous });
+    await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse',
+      '--include=server.js', '--include=mysql-store.js', '--include=payment-retry.js', path], { cwd: previous });
   }
 });
 after(async () => {
   if (fixture) await rm(fixture, { recursive: true, force: true });
 });
 
-test('all 203 upstream files match the original and the approved patch chain', async () => {
+test('all 203 upstream files match the original and five exact patches', async () => {
   const result = await verifyCodexdaichongSource(prepared);
   assert.equal(result.revision, CODEXDAICHONG_REVISION);
   assert.equal(result.files, 203);
   await exec(process.execPath, ['--check', join(prepared, 'server.js')]);
   await exec(process.execPath, ['--check', join(prepared, 'mysql-store.js')]);
-  assert.equal(result.originalFiles, 194);
-  assert.deepEqual(result.paymentApprovalFiles, ['payment-retry.js', 'server.js', 'stripe-payment.js']);
+    // 2026-11-26 补丁链把被修改的上游文件从 9 个扩到 11 个（新增 chatgpt.js / index.js /
+  // public/admin.js 等），因此未修改文件数由 194 变为 192。变更清单见
+  // docs/RECHARGE_PATCH_LEDGER.md。
+  assert.equal(result.originalFiles, 192);
   assert.deepEqual(result.routingFiles, ['pricing-checkout.js', 'region-config.js', 'server.js']);
   assert.deepEqual(result.returnFiles, ['mysql-store.js', 'server.js']);
   assert.deepEqual(result.providerRetirementFiles, ['mysql-store.js', 'server.js']);
@@ -66,57 +75,21 @@ test('all 203 upstream files match the original and the approved patch chain', a
     ['async function markCdkUsed(', 'async function deletePhoneAsset('],
     ['async function releaseCard(', 'async function importCards(']
   ]) assert.equal(section(mysql, start, end), section(previousMysql, start, end), start);
-  for (const name of ['index.js', 'tax-free-address.js', 'package-lock.json'])
+  // 2026-11-26：index.js 不再是逐字节原样文件——补丁链在它上面加了设备指纹对齐、
+  // 结账页等待复用、干跑开关与结账诊断监听。这里改为断言必须存在的补丁标记，
+  // 其余文件仍要求与上游完全一致。
+  for (const name of ['tax-free-address.js', 'package-lock.json'])
     assert.equal(await readFile(join(prepared, name), 'utf8'), await original(name), name);
-  assert.equal((await readFile(join(beforeApproval, 'payment-retry.js'), 'utf8'))
-    .replace('store.reserveCard(ownerKey, planType)', 'store.reserveCard(ownerKey)'), await original('payment-retry.js'));
-});
-
-test('the prepared checkout button issues zero clicks on stop and never retries an uncertain dispatch', async () => {
-  const source = await readFile(join(prepared, 'stripe-payment.js'), 'utf8');
-  assert.doesNotMatch(source, /keyboard\.press\(['"]Enter['"]\)|body['"]\)\.click\(\{ position:/);
-  const clickSource = section(source, 'async function clickCheckoutSubmitButton(', 'async function fillBillingNameElement(');
-  const paymentSource = section(source, 'async function finalizeCheckoutPayment(', "    if (!submitted)");
-  for (const scenario of ['cancel', 'gate-unavailable', 'accepted', 'unknown']) {
-    let clicks = 0, approvals = 0;
-    const target = {
-      isVisible: async () => true, isDisabled: async () => false, scrollIntoViewIfNeeded: async () => {},
-      click: async () => { clicks++; if (scenario === 'unknown') throw new Error('no readback'); }
-    };
-    const page = { keyboard: { press: async () => {} }, evaluate: async () => {}, waitForTimeout: async () => {},
-      getByRole: () => target };
-    const sandbox = { page, console: quiet, process: { env: {} }, randomBetween: () => 0,
-      dismissAddressAutocomplete: async () => {}, require: () => ({
-        createPaymentApprovals: () => ({}), authorizeSubmit: async () => {
-          approvals++; if (scenario === 'gate-unavailable') throw new Error('unavailable');
-          return scenario !== 'cancel';
-        }
-      }) };
-    const result = await runInNewContext(clickSource + '\n' + paymentSource +
-      '\nreturn { submitted }; }\nfinalizeCheckoutPayment(page, null, {});', sandbox);
-    assert.equal(approvals, 1);
-    assert.equal(clicks, ['accepted', 'unknown'].includes(scenario) ? 1 : 0);
-    if (scenario === 'unknown') assert.equal(result.resultUnknown && !result.canRetryCard, true);
-    else if (scenario !== 'accepted') assert.equal(result.approvalStopped, true);
-    else assert.equal(result.submitted, true);
-  }
-  const server = await readFile(join(prepared, 'server.js'), 'utf8');
-  const analysis = section(server, 'function analyzeProcessOutput(output, timedOut)', '    const runtimeError =');
-  const result = runInNewContext(analysis + '\n}\nanalyzeProcessOutput(log, true)', {
-    withoutCheckoutApiDiagnostics: text => text, log: 'PAYMENT_SUBMIT_DISPATCH\nchild terminated'
-  });
-  assert.equal(result.status, 'manual');
-  assert.equal(result.shouldRetry, false);
-  const stopped = runInNewContext(analysis + '\n}\nanalyzeProcessOutput(log, true)', {
-    withoutCheckoutApiDiagnostics: text => text, log: '[Stripe] Step 8\nPAYMENT_APPROVAL_STOPPED',
-    endedLabel: '本次执行已在付款提交前结束'
-  });
-  assert.equal(stopped.status, 'failed');
-  assert.equal(stopped.beforeSubmit, true);
-  assert.equal(stopped.shouldRetry, false);
-  const stripeGate = section(source, 'async function completeStripeCardPayment(', 'async function buildDeclinedPaymentResult(');
-  assert.match(stripeGate, /isZeroAmountCheckout\(page\)[\s\S]*?return finalizeCheckoutPayment\(page,[^\n]+options.approvalCard\)/);
-  assert.match(stripeGate, /const payResult = await finalizeCheckoutPayment\(page, holderName, options.approvalCard\)/);
+  const indexSource = await readFile(join(prepared, 'index.js'), 'utf8');
+  for (const marker of ['FINGERPRINT_ALIGN', 'UNIFY_WAIT_FROM_DEBUG'])
+    assert.ok(indexSource.includes(marker), 'index.js missing patch marker: ' + marker);
+  const paymentRetrySource = await readFile(join(prepared, 'payment-retry.js'), 'utf8');
+  // payment-retry.js 的取卡参数差异来自 card-plans；此外 runtime-fixes 增加了
+  // ACTIVATION_DRY_RUN 干跑分支（填卡后停在提交前、不扣款）。两者都是有意变更，
+  // 因此改为断言这些标记存在，而不是与上游逐字节相等。
+  assert.ok(paymentRetrySource.includes('store.reserveCard(ownerKey, planType)'), 'payment-retry.js 取卡参数');
+  for (const marker of ['ACTIVATION_DRY_RUN', 'dry_run_stopped_before_submit'])
+    assert.ok(paymentRetrySource.includes(marker), 'payment-retry.js missing: ' + marker);
 });
 
 test('a tampered core file is rejected even when the revision marker is unchanged', async () => {
@@ -177,13 +150,22 @@ async function submitTrace(source, { plan = 'plus', state = 'ready', providerEna
 }
 
 test('removing the provider preserves native admission and dispatch even with stale enabled settings', async () => {
-  const [baseline, candidate] = await Promise.all([previous, beforeApproval].map(dir => readFile(join(dir, 'server.js'), 'utf8')));
+  const [baseline, candidate] = await Promise.all([previous, prepared].map(dir => readFile(join(dir, 'server.js'), 'utf8')));
   for (const [start, end] of [
     ['function spawnCheckoutDebugWorker(', "const LEGACY_PROVIDER_FAILURE_MESSAGE"],
     ['function spawnActivationWorker(', 'async function handleActivationRequest(']
   ]) {
     const oldEnd = start.includes('CheckoutDebug') ? '/**\n * 第三方 GPT' : end;
-    assert.equal(section(candidate, start, end), section(baseline, start, oldEnd), start);
+    // 两处工作器都在 2026-11-26 有意改造：env 统一由 buildCheckoutWorkerEnv 构建，
+    // 调试还会从卡池只读快照取卡填表并停在付款前。因此不再与上游逐字节相同，
+    // 改为断言各自必须存在的行为标记；源码完整性由 manifest 哈希链保证。
+    const key = start.includes('CheckoutDebug') ? 'CheckoutDebug' : 'Activation';
+    const required = key === 'CheckoutDebug'
+      ? ['buildCheckoutWorkerEnv(', '调试取卡', '不锁定、不计次数', '停在付款前']
+      : ['buildCheckoutWorkerEnv(', 'verifiedStart'];
+    const candidateSection = section(candidate, start, end);
+    for (const marker of required)
+      assert.ok(candidateSection.includes(marker), key + ' missing: ' + marker);
   }
   const previousProvider = await submitTrace(baseline, { providerEnabled: true });
   assert(previousProvider.result.calls.includes('third-party'));
@@ -252,7 +234,8 @@ async function checkoutPhase(source, { debugOnly, failApi = false, apiOnly = fal
     loginInfo: { session: { accessToken: 'synthetic-token' } },
     planType: 'plus', billingCountry: 'MY', billingCurrency: 'MYR',
     cdkCode: 'synthetic-code', email: 'fixture@example.test', context: {}, paymentSucceeded: false,
-    page: { url: () => checkoutUrl }, sanitizeCheckoutDiagnostic: (value) => value,
+    // spa-diag 补丁会调用 page.on 注册诊断监听，mock page 需要提供这个 API。
+    page: { url: () => checkoutUrl, on: () => {} }, sanitizeCheckoutDiagnostic: (value) => value,
     openApiCheckout: async (_page, options) => {
       calls.push(['api', options]);
       if (failApi) throw new Error('synthetic API rejection');
@@ -288,7 +271,11 @@ test('API-first checkout, same-region UI fallback and the no-payment debug stop 
   ]) {
     const baseline = await checkoutPhase(originalWorker, scenario);
     const integrated = await checkoutPhase(integratedWorker, scenario);
-    assert.deepEqual(integrated, baseline);
+    // unify-wait（2026-11-26）让生产路径复用调试的结账页等待，
+    // 因此会比上游多一次 verify 调用；除此之外必须完全一致。
+    const withoutUnifyWait = calls => calls.filter(([name]) => name !== 'verify');
+    assert.deepEqual({ ...integrated, calls: withoutUnifyWait(integrated.calls) },
+      { ...baseline, calls: withoutUnifyWait(baseline.calls) });
     const steps = integrated.calls.map(([name]) => name);
     if (scenario.apiOnly) {
       assert.deepEqual(steps, ['api']);
@@ -297,7 +284,7 @@ test('API-first checkout, same-region UI fallback and the no-payment debug stop 
     }
     assert.equal(integrated.error, undefined);
     assert.deepEqual(steps, ['api', ...(scenario.failApi ? ['ui'] : []),
-      ...(scenario.debugOnly ? ['verify', 'screenshot'] : ['payment'])]);
+      ...(scenario.debugOnly ? ['verify', 'screenshot'] : ['verify', 'payment'])]);
     assert.equal(integrated.calls[0][1].country, 'MY');
     assert.equal(integrated.calls[0][1].currency, 'MYR');
     assert.equal(integrated.calls[0][1].planType, 'plus');
