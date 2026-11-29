@@ -1,6 +1,3 @@
-[data-recharge-view='admin'] .recharge-routing-panel {
-  margin-top: 24px;
-}
 [data-recharge-view='admin'] .recharge-routing-panel > p[id] {
   margin-top: 10px;
   color: var(--text-secondary);
@@ -716,6 +713,50 @@ body[data-recharge-view='admin']:not([data-standalone]) .main-content {
 [data-recharge-view='admin'] .import-box,
 [data-recharge-view='admin'] .toggle-field {
   background: var(--surface-soft);
+}
+
+[data-recharge-view='admin'] .toggle-field {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+[data-recharge-view='admin'] .toggle-control {
+  position: relative;
+  width: 48px;
+  height: 26px;
+  display: inline-flex;
+  flex: none;
+}
+
+[data-recharge-view='admin'] .toggle-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 2;
+}
+
+[data-recharge-view='admin'] .toggle-switch {
+  background: color-mix(in srgb, var(--text-muted, #64748b) 24%, var(--surface));
+  border-color: var(--border);
+}
+
+[data-recharge-view='admin'] .toggle-input:checked + .toggle-switch {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+
+[data-recharge-view='admin'] .toggle-input:checked + .toggle-switch::after {
+  background: var(--on-primary, #ffffff);
+}
+
+[data-recharge-view='admin'] .toggle-control:has(.toggle-input:focus-visible) .toggle-switch {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 [data-recharge-view='admin']:not([data-standalone]) .panel {
@@ -2797,4 +2838,367 @@ body[data-recharge-view] :is(.card, .panel) { box-shadow: var(--shadow); }
 @media (max-width: 900px) {
   [data-recharge-view='admin'] .mobile-resource-records tr:not([data-mobile-expanded]) > [data-mobile-extra] { display: none; }
   .mobile-resource-records .mobile-resource-toggle { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; }
+}
+
+/* ============ 系统配置（#config）规整排版 ============ */
+[data-recharge-view='admin'] #config .config-sections {
+  display: grid;
+  gap: 16px;
+}
+
+[data-recharge-view='admin'] #config .config-top-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+[data-recharge-view='admin'] #config .config-routing-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+[data-recharge-view='admin'] #config .config-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 18px 20px;
+}
+
+[data-recharge-view='admin'] #config .config-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  min-height: 36px;
+  margin-bottom: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+[data-recharge-view='admin'] #config .config-panel-header .panel-title {
+  margin: 0;
+  min-height: 24px;
+}
+
+[data-recharge-view='admin'] #config .config-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+}
+
+[data-recharge-view='admin'] #config .config-panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+[data-recharge-view='admin'] #config .config-panel-footer--split {
+  justify-content: space-between;
+}
+
+[data-recharge-view='admin'] #config .config-action-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+[data-recharge-view='admin'] #config .config-footer-note {
+  margin-inline-end: auto;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+[data-recharge-view='admin'] #config .config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+[data-recharge-view='admin'] #config .config-field > label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.4;
+}
+
+[data-recharge-view='admin'] #config .config-field--compact > input {
+  max-width: 14rem;
+}
+
+[data-recharge-view='admin'] #config .config-field-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+[data-recharge-view='admin'] #config .config-field-hint a {
+  color: var(--primary-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+[data-recharge-view='admin'] #config .config-field-hint code {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-soft);
+  color: var(--text-main);
+  font-size: 11px;
+}
+
+[data-recharge-view='admin'] #config .config-toggle-group {
+  margin-bottom: 0;
+}
+
+[data-recharge-view='admin'] #config .config-toggle-card {
+  min-height: 50px;
+}
+
+[data-recharge-view='admin'] #config .config-toggle-card .toggle-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+[data-recharge-view='admin'] #config .config-toggle-card .toggle-label > p {
+  font-weight: 400;
+}
+
+[data-recharge-view='admin'] #config .config-status-badge {
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-recharge-view='admin'] #config #region_current_badge {
+  border-color: color-mix(in srgb, var(--success, var(--primary)) 28%, var(--border));
+  background: var(--success-soft, var(--primary-soft));
+  color: var(--success, var(--primary-text));
+}
+
+[data-recharge-view='admin'] #config #region_current_badge:empty {
+  display: none;
+}
+
+[data-recharge-view='admin'] #config .config-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+
+[data-recharge-view='admin'] #config .config-routing-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+[data-recharge-view='admin'] #config .config-routing-meta > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-recharge-view='admin'] #config .config-routing-meta > p:empty {
+  display: none;
+}
+
+[data-recharge-view='admin'] #config .config-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  align-items: stretch;
+}
+
+[data-recharge-view='admin'] #config .config-hcaptcha-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+[data-recharge-view='admin'] #config .config-subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+[data-recharge-view='admin'] #config .config-subcard-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.4;
+}
+
+[data-recharge-view='admin'] #config .config-subgrid {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+[data-recharge-view='admin'] #config .config-subgrid--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+[data-recharge-view='admin'] #config .config-subgrid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+[data-recharge-view='admin'] #config .config-status-banner {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+[data-recharge-view='admin'] #config .config-status-banner:empty {
+  display: none;
+}
+
+[data-recharge-view='admin'] #config .config-log-panel {
+  min-width: 0;
+}
+
+[data-recharge-view='admin'] #config .config-log-label {
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+[data-recharge-view='admin'] #config .config-log-pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--text-main);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1080px) {
+  [data-recharge-view='admin'] #config .config-routing-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1040px) {
+  [data-recharge-view='admin'] #config .config-hcaptcha-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 960px) {
+  [data-recharge-view='admin'] #config .config-top-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  [data-recharge-view='admin'] #config .config-toggle-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  [data-recharge-view='admin'] #config .config-subgrid--3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  [data-recharge-view='admin'] #config .config-panel {
+    padding: 16px;
+  }
+
+  [data-recharge-view='admin'] #config .config-field--compact > input {
+    max-width: none;
+  }
+
+  [data-recharge-view='admin'] #config .config-panel-footer--split {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  [data-recharge-view='admin'] #config .config-action-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  [data-recharge-view='admin'] #config .config-panel-footer > .btn-primary {
+    width: 100%;
+  }
+}
+
+@media (max-width: 560px) {
+  [data-recharge-view='admin'] #config .config-plan-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  [data-recharge-view='admin'] #config .config-subgrid--2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
