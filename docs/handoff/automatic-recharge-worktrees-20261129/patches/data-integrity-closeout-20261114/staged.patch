@@ -1,0 +1,328 @@
+diff --git a/server/access-roles.mjs b/server/access-roles.mjs
+index 9c915720c3950619883862a54fefe804d20889fc..e134513a6794824c04b18594f7eb66d1870173c3 100644
+--- a/server/access-roles.mjs
++++ b/server/access-roles.mjs
+@@ -78,6 +78,10 @@ export function registrarInventory(snapshot, actor) {
+ }
+ 
+ const pick = (source, fields) => Object.fromEntries(fields.filter(key => Object.hasOwn(source, key)).map(key => [key, source[key]]));
++const financeCardSuffix = row => {
++  const number = row.paymentId || row.proCardNumber || '';
++  return /^\d{4,19}$/.test(number) ? number.slice(-4) : '';
++};
+ const orderFields = ['id', 'version', 'orderNo', 'product', 'plan', 'status', 'cancelled', 'draft', 'businessType', 'source',
+   'customerId', 'ownerId', 'owner', 'rechargeOwnerId', 'createdById', 'createdBy', 'createdAt', 'updatedAt', 'start', 'expiry',
+   'entitlementStatus', 'subscriptionEnded', 'subscriptionEndedAt', 'previousOrderId', 'payment', 'saleAmount', 'saleCurrency',
+@@ -96,8 +100,9 @@ export function financeCommerce(snapshot) {
+       ...pick(row, [...orderFields, 'accountId', 'appleIdId', 'cardId', 'costBasis', 'actualCostAmount',
+         'actualCostCurrency', 'appleRecoverableCostAmount', 'emailCostAmount', 'emailCostCurrency',
+         'externalApplePayment', 'taskId', 'customerSource', 'billingCountry', 'appleStoreRegion', 'cardUsedAt',
+-        'loginMethod', 'subscriptionSeries', 'previousSubscriptionOrderId', 'billingChannel', 'cardTypeName']),
+-      paymentId: row.payment === '银行卡' ? (/^\d{4,19}$/.test(row.paymentId) ? row.paymentId.slice(-4) : '') : row.paymentId,
++        'loginMethod', 'subscriptionSeries', 'previousSubscriptionOrderId', 'billingChannel', 'cardTypeName',
++        'cardTypeId', 'proMaterialMode', 'kyc', 'proRenewalSourceId', 'claudeRenewalId']),
++      paymentId: row.payment === '银行卡' ? financeCardSuffix(row) : row.paymentId,
+       ...Object.fromEntries(['refunds', 'bankReturns', 'financialEvidence'].map(key =>
+         [key, (Array.isArray(row[key]) ? row[key] : []).map(item => pick(item, accountingFields))])),
+       // Monetary snapshots are used by the same accounting calculation as the orders page.
+@@ -105,7 +110,9 @@ export function financeCommerce(snapshot) {
+         [key, JSON.parse(JSON.stringify(row[key], (field, value) =>
+           /pass|token|secret|credential|cvc|serial|card.?number|session/i.test(field) ? undefined : value))])),
+       corrections: (Array.isArray(row.corrections) ? row.corrections : []).filter(item => item?.previous)
+-        .map(item => ({ kind: item.kind, previous: pick(item.previous, ['cardId', 'paidConfirmed', 'payment', 'paidAmount', 'paidCurrency']) }))
++        .map(item => ({ kind: item.kind, previous: { ...pick(item.previous, ['cardId', 'paidConfirmed', 'payment',
++          'paidAmount', 'paidCurrency', 'cardTypeId', 'cardTypeName', 'proMaterialMode']),
++          ...(item.previous.payment === '银行卡' && { paymentId: financeCardSuffix(item.previous) }) } }))
+     })),
+     customers: customers.map(row => pick(row, customerFields)),
+     operating: operating.filter(row => Array.isArray(row) && row.length === 2 && row[1]).map(([id, row]) =>
+diff --git a/server/finance/expense-receipts.mjs b/server/finance/expense-receipts.mjs
+index 51bbd9cab26b32c0501d7869bbf32909aa4d3db4..3d53954d838d8dc3e8948478ad32216369e722f6 100644
+--- a/server/finance/expense-receipts.mjs
++++ b/server/finance/expense-receipts.mjs
+@@ -116,10 +116,12 @@ export function createOrderExpenseHandler({ store, publicOrigin, clock = Date.no
+       if (current.version !== version) throw invalid('费用凭据已更新，请刷新后重新核对', 409);
+       const items = current.data?.items || [];
+       const now = clock();
+-      let changed, next;
++      let changed, next, commerceVersion;
+       if (action === 'record') {
+-        const orders = store.load('commerce').data?.orders || [];
++        const commerce = store.load('commerce');
++        const orders = commerce.data?.orders || [];
+         changed = buildReceipt(command.entry, items, orders, actor, now);
++        if (changed.orderId) commerceVersion = commerce.version;
+         const mode = command.entry.accountingMode;
+         if (mode && mode !== 'cash') changed = accountForReceipt(changed, mode, items, orders, actor, now);
+         next = [changed, ...items];
+@@ -127,7 +129,9 @@ export function createOrderExpenseHandler({ store, publicOrigin, clock = Date.no
+         const row = items.find(item => item.id === command.id && !item.voidedAt);
+         if (!row) throw invalid('该笔凭据已作废或不存在，请刷新后核对', 409);
+         if (action === 'account') {
+-          changed = accountForReceipt(row, command.mode, items, store.load('commerce').data?.orders || [], actor, now);
++          const commerce = store.load('commerce');
++          changed = accountForReceipt(row, command.mode, items, commerce.data?.orders || [], actor, now);
++          if (changed.orderId) commerceVersion = commerce.version;
+         } else {
+           const reason = text(command.reason, 150);
+           if (!reason) throw invalid('请填写作废原因');
+@@ -136,7 +140,7 @@ export function createOrderExpenseHandler({ store, publicOrigin, clock = Date.no
+         next = items.map(item => item.id === row.id ? changed : item);
+       }
+       const saved = store.saveFeatureDocument(orderExpenseDomain, version, { items: next }, {
+-        action: 'order_expense_' + action, actor, targetId: changed.id
++        action: 'order_expense_' + action, actor, targetId: changed.id, commerceVersion
+       });
+       return send(response, 200, { version: saved.version, items: saved.data.items });
+     } catch (error) {
+diff --git a/server/local-business-integrity.mjs b/server/local-business-integrity.mjs
+index 0091a8d524b8bbb89280435e2c1314a95bdd4a69..896d514484446038c971c967ffe9d6c86ae4e215 100644
+--- a/server/local-business-integrity.mjs
++++ b/server/local-business-integrity.mjs
+@@ -10,7 +10,7 @@ import { releasedAccountOrders, stockLinkedToCustomer, systemAccount } from './a
+ import { isHistoricallyOpenedClaude } from './inventory-history.mjs';
+ import { personalDelivery, personalProduct, sameTarget, stockTypeForProduct } from './personal-subscriptions.mjs';
+ import { inventoryOperationalStatus, orderReceiptRecorded } from '../frontend/order-opening.mjs';
+-import { hasRecordedPaymentAmount } from '../modules/finance/accounting.mjs';
++import { hasRecordedPaymentAmount, orderExpenseTerms, validCurrencyCode } from '../modules/finance/accounting.mjs';
+ 
+ function units(value) {
+   if (typeof value !== 'string' || !/^-?\d{1,16}(?:\.\d{1,4})?$/.test(value)) return null;
+@@ -103,6 +103,20 @@ export function checkOrderFinancialHistory(previous, commerce) {
+     const existing = Array.isArray(order.refunds) ? order.refunds : [];
+     const nextOrder = orders.get(order.id);
+     const next = nextOrder?.refunds;
++    for (const field of ['corrections', 'compensations']) {
++      const before = Array.isArray(order[field]) ? order[field] : [];
++      if (before.length && (!Array.isArray(nextOrder?.[field]) ||
++          before.some((entry, index) => !isDeepStrictEqual(entry, nextOrder[field][index]))))
++        return '原订单更正及补偿撤回记录必须保留';
++    }
++    // Payment normalization can group payments ahead of receipts. Preserve the
++    // immutable sequence within each kind instead of depending on that grouping.
++    for (const [kind, before] of Map.groupBy(Array.isArray(order.financialEvidence) ? order.financialEvidence : [], entry => entry?.kind)) {
++      const after = (Array.isArray(nextOrder?.financialEvidence) ? nextOrder.financialEvidence : [])
++        .filter(entry => entry?.kind === kind);
++      if (before.some((entry, index) => !isDeepStrictEqual(entry, after[index])))
++        return '原订单付款和实收凭据必须保留，不能删除或改写';
++    }
+     if (
+       existing.length &&
+       (!Array.isArray(next) ||
+@@ -190,6 +204,116 @@ export function checkOrderFinancialHistory(previous, commerce) {
+   }
+ }
+ 
++export function checkCustomerReferences(previous, commerce) {
++  const customers = indexRows(commerce.customers, 'id');
++  if (!customers) return '客户编号重复或无效';
++  if (!previous) return;
++  const before = new Set((previous?.customers || []).map(row => row.id));
++  const orders = new Map((previous?.orders || []).map(row => [row.id, row]));
++  for (const row of commerce.orders) {
++    if (customers.has(row.customerId)) continue;
++    const prior = orders.get(row.id);
++    // Leave legacy missing references visible; never invent a customer or make
++    // unrelated maintenance depend on repairing historical records first.
++    if (before.has(row.customerId) || (row.customerId && row.customerId !== prior?.customerId) ||
++        (prior?.customerId && !row.customerId))
++      return '订单关联的客户必须保留，请停用客户或核对订单客户';
++  }
++}
++
++const financialFields = ['paidAmount', 'paidCurrency', 'paidConfirmed', 'saleAmount', 'saleCurrency',
++  'receiptConfirmed', 'costBasis', 'actualCostAmount', 'actualCostCurrency', 'appleRecoverableCostAmount',
++  'emailCostAmount', 'emailCostCurrency'];
++const sameFinancialFields = (left, right) => financialFields.every(field =>
++  isDeepStrictEqual(left?.[field] ?? '', right?.[field] ?? ''));
++
++export function checkOrderFinancialRevision(prior, next, action) {
++  if (!prior || sameFinancialFields(prior, next)) return;
++  if (action !== '补偿撤回更正') {
++    for (const [amount, currency] of [['actualCostAmount', 'actualCostCurrency'], ['emailCostAmount', 'emailCostCurrency']]) {
++      if ((next[amount] ?? '') === (prior[amount] ?? '') && (next[currency] ?? '') === (prior[currency] ?? '')) continue;
++      if ((next[amount] ?? '') !== '' && ((units(next[amount]) ?? -1n) < 0n || !validCurrencyCode(next[currency])))
++        return '成本金额和币种无效，请核对原始凭据';
++    }
++    if (next.costBasis === 'actual' && ((units(next.actualCostAmount) ?? -1n) < 0n || !validCurrencyCode(next.actualCostCurrency)))
++      return '实际总成本必须有有效金额和币种';
++    if (['appleRecoverableCostAmount', 'actualCostAmount', 'actualCostCurrency', 'costBasis']
++        .some(field => (next[field] ?? '') !== (prior[field] ?? '')) &&
++        (next.appleRecoverableCostAmount ?? '') !== '' &&
++        ((units(next.appleRecoverableCostAmount) ?? -1n) < 0n ||
++          units(next.appleRecoverableCostAmount) > (units(next.actualCostAmount) ?? -1n)))
++      return 'Apple 可退成本必须在实际总成本范围内';
++  }
++  const before = prior.corrections || [], after = next.corrections || [];
++  if (!Number.isSafeInteger(prior.version) || next.version !== prior.version + 1)
++    return '修改订单金额必须更新订单版本并保留更正记录';
++  if (action === '更正订单' && Array.isArray(after) && after.length === before.length + 1) {
++    const correction = after.at(-1);
++    if (typeof correction?.id === 'string' && correction.id && !before.some(row => row.id === correction.id) &&
++        typeof correction.reason === 'string' && correction.reason.trim() &&
++        correction.versionAfter === next.version && correction.previous?.version === prior.version &&
++        sameFinancialFields(prior, correction.previous)) return;
++  }
++  if (action === '补偿撤回更正') {
++    const correction = before.at(-1), previous = prior.compensations || [], compensations = next.compensations;
++    const compensation = compensations?.at(-1);
++    if (correction?.versionAfter === prior.version && sameFinancialFields(next, correction.previous) &&
++        Array.isArray(compensations) && compensations.length === previous.length + 1 &&
++        typeof compensation?.id === 'string' && compensation.id && !previous.some(row => row.id === compensation.id) &&
++        compensation.correctionId === correction.id && compensation.fromVersion === prior.version &&
++        compensation.toVersion === next.version && typeof compensation.reason === 'string' && compensation.reason.trim()) return;
++  }
++  return '请通过订单更正或补偿撤回登记金额变化，并保留原因和原金额';
++}
++
++export function checkRentHistory(previous, commerce, action) {
++  const batches = indexRows(commerce.rentBatches, 'id');
++  if (!batches) return '租金批次编号重复或无效';
++  for (const batch of previous?.rentBatches || []) {
++    const next = batches.get(batch.id);
++    const items = Array.isArray(next?.items) && indexRows(next.items, 'id');
++    if (!items || items.size !== (batch.items || []).length)
++      return '历史租金批次和发放明细必须保留';
++    if (Object.keys({ ...batch, ...next }).some(key => key !== 'items' && !isDeepStrictEqual(batch[key], next[key])))
++      return '原租金批次资料必须保留';
++    for (const item of batch.items || []) {
++      const updated = items.get(item.id);
++      if (!updated) return '历史租金发放明细必须保留';
++      if (isDeepStrictEqual(item, updated)) continue;
++      const payments = item.payments || [], nextPayments = updated.payments;
++      if (!Array.isArray(nextPayments) || payments.some((row, index) => !isDeepStrictEqual(row, nextPayments[index])))
++        return '原租金发放记录必须保留';
++      if (['已发放', '已取消'].includes(item.status)) return '已发放或已取消的租金明细不可改写';
++      const entry = nextPayments.at(-1);
++      const unchanged = Object.keys({ ...item, ...updated }).filter(key =>
++        !['status', 'version', 'notes', 'paidAt', 'payments'].includes(key));
++      if (action !== '租金发放登记' || nextPayments.length !== payments.length + 1 ||
++          updated.version !== item.version + 1 || unchanged.some(key => !isDeepStrictEqual(item[key], updated[key])) ||
++          !['已发放', '发放失败', '待发放', '已取消'].includes(updated.status) ||
++          entry?.status !== updated.status || typeof entry.at !== 'string' || !entry.at.trim() ||
++          typeof entry.notes !== 'string' || !entry.notes.trim() || entry.notes !== updated.notes ||
++          updated.paidAt !== (updated.status === '已发放' ? entry.at : ''))
++        return '请通过租金发放登记追加记录，并保留原明细';
++    }
++  }
++}
++
++export function checkOrderExpenseReferences(previous, commerce, receipts = []) {
++  if (!receipts.length) return;
++  const before = new Map((previous?.orders || []).map(row => [row.id, row]));
++  const after = new Map(commerce.orders.map(row => [row.id, row]));
++  const dependencies = [...financialFields, 'payment', 'product', 'status', 'draft', 'entitlementStatus',
++    'cardId', 'cardTypeId', 'cardTypeName', 'proMaterialMode', 'corrections'];
++  for (const [id, linked] of Map.groupBy(receipts.filter(row => row.orderId && !row.voidedAt), row => row.orderId)) {
++    const prior = before.get(id), next = after.get(id);
++    if (!prior) continue;
++    if (!next) return '已有费用凭据关联的订单必须保留';
++    if (dependencies.every(field => isDeepStrictEqual(prior[field], next[field]))) continue;
++    try { orderExpenseTerms(next, linked); }
++    catch { return '订单修改与已登记费用凭据不一致，请先核对费用凭据的核算方式和金额'; }
++  }
++}
++
+ function stockAccounts(accounts) {
+   const index = new Map();
+   for (const account of accounts) {
+diff --git a/server/local-business.mjs b/server/local-business.mjs
+index 071c3dae4943414ab7ee999fe3441c5eeb1a1f46..44ce03cf49d34d3e4ef59f5e25b0fa3b4ad24f59 100644
+--- a/server/local-business.mjs
++++ b/server/local-business.mjs
+@@ -93,7 +93,11 @@ import {
+ import {
+   checkAppleLedger,
+   checkBankReturns,
++  checkCustomerReferences,
+   checkOrderFinancialHistory,
++  checkOrderFinancialRevision,
++  checkOrderExpenseReferences,
++  checkRentHistory,
+   checkRelayInventory,
+   checkStockDeliveries
+ } from './local-business-integrity.mjs';
+@@ -2054,19 +2058,23 @@ export function createLocalBusinessStore(databasePath) {
+                 row.subscriptionAnchor = subscriptionChainRoot(prior, priorById).id;
+               }
+             }
+-            if (cards && prior && action === '更正订单' && row.source !== '线上代充') {
++            if (cards && prior && action !== '补偿撤回更正') {
+               if (orderFieldChanged(row, prior, 'paidAmount', 'paidCurrency') &&
+                   (!positiveOrderAmount(row.paidAmount) || !validCurrencyCode(row.paidCurrency)))
+                 throw new LocalDataError(400, '请填写有效的实际代付及币种');
+               if (orderFieldChanged(row, prior, 'saleAmount', 'saleCurrency') &&
+                   (!validMoney(row.saleAmount) || !validCurrencyCode(row.saleCurrency)))
+                 throw new LocalDataError(400, '请填写有效的客户实收及币种');
+-              if (orderFieldChanged(row, prior, 'start', 'expiry') &&
++              if (action === '更正订单' && orderFieldChanged(row, prior, 'start', 'expiry') &&
+                   (['start', 'expiry'].some(field => orderFieldChanged(row, prior, field) &&
+                     !Number.isFinite(subscriptionTime(row[field]))) ||
+                    (row.start && row.expiry && !(subscriptionTime(row.expiry) > subscriptionTime(row.start)))))
+                 throw new LocalDataError(400, '请填写有效的订阅起止时间');
+             }
++            if (cards && prior) {
++              const issue = checkOrderFinancialRevision(prior, row, action);
++              if (issue) throw new LocalDataError(409, issue);
++            }
+             if (personalProduct(row.product) || personalProduct(prior?.product)) {
+               if (prior && prior.product !== row.product) throw new LocalDataError(409, '原订单产品不可更换');
+               const issue = personalOrderError(row, prior, commerce.orders, commerce.customers);
+@@ -2136,14 +2144,6 @@ export function createLocalBusinessStore(databasePath) {
+                 if (prior.product && row.product !== prior.product)
+                   throw new LocalDataError(409, '原订单产品不可更换');
+               }
+-              if (prior && row.costBasis === 'actual' &&
+-                  ['costBasis', 'actualCostAmount', 'actualCostCurrency', 'appleRecoverableCostAmount']
+-                    .some((field) => (prior[field] ?? '') !== (row[field] ?? ''))) {
+-                const correction = row.corrections?.at(-1);
+-                if (action !== '更正订单' || typeof correction?.reason !== 'string' ||
+-                    !correction.reason.trim() || correction.previous?.version !== prior.version)
+-                  throw new LocalDataError(400, '实际总成本需要有依据的订单更正记录');
+-              }
+               if (!prior) {
+                 if (!row.product || !['银行卡', '苹果内购'].includes(row.payment))
+                   throw new LocalDataError(400, '请填写订单产品和付款方式');
+@@ -2258,8 +2258,11 @@ export function createLocalBusinessStore(databasePath) {
+             }
+           }
+           const error =
++            checkCustomerReferences(priorCommerce, commerce) ||
++            checkRentHistory(priorCommerce, commerce, action) ||
+             checkBankReturns(priorCommerce, commerce) ||
+             checkOrderFinancialHistory(priorCommerce, commerce) ||
++            checkOrderExpenseReferences(priorCommerce, commerce, current(orderExpenseDomain)?.items) ||
+             checkFinanceSnapshots(priorCommerce, commerce, { action, verifyAutomaticSnapshot, actor, verifiedCardBackfillId,
+               currentCostSettings: action === historicalFeeAction ? orderCostSnapshot(current('settings')?.costSettings) : undefined });
+           if (error) throw new LocalDataError(409, error);
+@@ -2445,6 +2448,8 @@ export function createLocalBusinessStore(databasePath) {
+           throw new LocalDataError(409, '订单已变化，请刷新后核对用卡');
+         if (domain === 'tenant-cards' && commerceVersion !== undefined && readDocument('commerce').version !== commerceVersion)
+           throw new LocalDataError(409, '订单已变化，请重新查询卡号');
++        if (domain === orderExpenseDomain && commerceVersion !== undefined && readDocument('commerce').version !== commerceVersion)
++          throw new LocalDataError(409, '原订单或成本已变化，请刷新后重新核对费用凭据');
+         const next = version + 1;
+         put.run(domain, next, encrypt(key, domain, next, JSON.stringify(data)));
+         if (operation) putDocument(operation.domain, 1, { fingerprint: operation.fingerprint, domains: [domain] });
+diff --git a/test/commerce-order-integrity.test.mjs b/test/commerce-order-integrity.test.mjs
+index 722300e13bdfd0edab1eed7da69ddd14e9565888..fac6f34045b60c71cd33e3e692b56b1845b81bc8 100644
+--- a/test/commerce-order-integrity.test.mjs
++++ b/test/commerce-order-integrity.test.mjs
+@@ -30,7 +30,7 @@ const inventory = (accounts) => ({
+   tableSettings: [],
+   undo: []
+ });
+-const commerce = (orders, customers = []) => ({
++const commerce = (orders, customers = [{ id: 'buyer-1', name: 'Synthetic buyer', active: true }]) => ({
+   customers,
+   tenants: [],
+   orders,
+@@ -345,7 +345,7 @@ test('customer refunds remain append-only and cannot exceed the recorded receipt
+       assert.equal(store.audit().length, 3);
+     }
+ 
+-    const unrelated = commerce([current], [{ id: 'customer-1', name: '测试客户' }]);
++    const unrelated = commerce([current], [...twoRefunds.customers, { id: 'customer-1', name: '测试客户' }]);
+     store.saveBatch([commerceWrite(3, unrelated, '新增资料')]);
+     assert.deepEqual(store.load('commerce'), { version: 4, data: unrelated });
+   } finally {

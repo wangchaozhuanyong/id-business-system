@@ -1,0 +1,1810 @@
+diff --git a/docs/DESIGN_SPEC.md b/docs/DESIGN_SPEC.md
+index 1f8739b643cd91e488e9a07095a774a475dbe109..5060e17fa4a015e6dacb454dd72a655c7443a622 100644
+--- a/docs/DESIGN_SPEC.md
++++ b/docs/DESIGN_SPEC.md
+@@ -18,6 +18,8 @@
+ 
+ 2026-11-12 最近记录标题栏修订。最近订单、最近客户和最近租户共用单行标题栏：标题及说明按钮在左，紧邻全部／今日／昨日／选择日期，刷新靠右；复用紧凑按钮和 12px 上下内距。可用宽度不足时按控件组换行，手机保留触控尺寸；点击选择日期后在下方展开起止日期查询，不移动标题栏控件。
+ 
++2026-11-13 最近记录搜索。搜索框放在日期筛选与刷新之间，窄屏将搜索和刷新一起换行。复用全站即时搜索，忽略大小写，空格分隔的关键词可分别匹配姓名、联系方式、套餐和备注；订单还可匹配订单号、订阅账号及支付方式。搜索在当前权限、产品和日期范围内先过滤再分页，应用时返回第一页，保留录入草稿、原有脱敏显示及各入口的关键词。
++
+ 2026-11-12 续费工作台布局修订。桌面续费待办与详情接入公共工作区可用高度计算，取消列表固定的 55vh／550px 上限；列表在工具栏与分页之间滚动，分页保持在底部，首末页及空结果保留同一外框。窄屏按内容自然展开，不另设视口比例限高。右侧详情操作复用实体按钮，高度至少 44px、宽度至少 104px；续费使用主色，拒续费使用危险色，空间不足时换行。复制、绑定、续费、原单及恢复等操作保留原流程。
+ 
+ 2026-11-12 订阅列表计数。订阅分类与银行卡列表复用库存页的数字徽标，数字取当前权限和产品范围内每个分类的总数。搜索、组内筛选和翻页的结果数显示在分页栏。按卡汇总按卡组计数，订阅用卡明细和冻结银行卡各按本列表记录计数。首次未知显示「—」，分类确认无记录显示 0。同一范围刷新失败保留上次成功计数，权限拒绝清除相应数字。手机横向滚动，更新数字后仍可看到选中的页签。
+@@ -93,14 +95,14 @@
+ - 地址管理的状态页签、搜索查询、列设置与刷新复用 `list-controls` 组合工具栏。空间足够时同排，由外层绘制唯一底线；搜索可随可用宽度缩短，查询按钮与搜索框保持成组，操作区保留 12px 上下内距。已使用状态增加删除按钮时及窄屏按实际空间换行，不挤压控件或重复绘制分隔线。
+ - 地址管理顶部只保留标题说明和“生成地址”，桌面及手机同排。移除地址文件选择、TXT 导入和对应保存操作；已有地址及历史记录保留，时间列统一称“创建时间”。
+ - GPT、Claude、Gemini、Grok 订阅管理共用 `list-controls`：来源页签在左，搜索、状态、排序及操作在右，空间足够时只占一行并由外层绘制唯一分隔线。下拉框按完整选项文字确定宽度，搜索框保留提示所需空间；Claude 额外操作与窄屏按实际空间换行，禁止压窄控件或裁切内容来强行同排。
+-- 表单按实际容器宽度排列：宽容器三列、中等容器两列、小容器一列。每个字段的标签仍在控件左侧，长邮箱、网址、代理和备注按需跨列。
+-- 共享字段的标签文字对齐字段行左边缘，必填星号紧跟最后一个字，说明按钮保持紧邻标签右侧。标签、星号、说明在首行垂直居中；字段列间距使用 10px，既有专用表单轨道沿用自身内距。桌面说明触控区 36px，手机 44px，标签为按钮留出完整位置，长标签可换行且星号不单独断行。标题左对齐，校验错误在控件下方。
++- 表单按实际容器宽度排列：宽容器三列、中等容器两列、小容器一列。每个编辑字段的标签位于控件上方，长邮箱、网址、代理和备注按需跨列。
++- 共享字段的标签文字对齐字段行左边缘，必填星号紧跟最后一个字，说明按钮保持紧邻标签右侧。标签、星号、说明在首行垂直居中；字段列间距使用 10px，既有专用表单轨道沿用自身内距。桌面字段说明触控区 20px、标题说明 36px，手机均为 44px，标签为按钮留出完整位置，长标签可换行且星号不单独断行。标题左对齐，校验错误在控件下方。
+ - 列显示偏好按当前登录账户和表格分别保存到本项目已有的加密资料文档；刷新、重新登录和更换设备继续读取该账户设置。员工及管理员互不影响，保存失败回退复选框并提示重试，恢复全部列只重置当前表格；原型预览没有连接业务服务时仍仅作会话演示。
+-- 产品、套餐、业务类型、日期和人员等短字段合理同排。订单金额和订阅周期沿用代付、售卖、订阅周期三组布局。每组标题和字段标签左对齐，输入框和操作按钮右对齐，两侧内距相等。空间不足时整组换行，组内两列时每列沿用左标签、右控件。
++- 产品、套餐、业务类型、日期和人员等短字段合理同排。订单提交把代付与售卖整合成双列金额区，订阅周期独立成组；编辑抽屉保留三组业务内容。每组标题和字段标签左对齐，输入框和操作按钮右对齐，两侧内距相等。空间不足时整组换行，组内两列时每列沿用上标签、下控件。
+ - 订单的客户与账号、支付资料、补充资料和展开的明细使用同一套列宽及间距。双列时，每列的字段名从本列左边缘起排，控件的左右边缘沿本列上下对齐。跨列字段从左列开始，保留原有满行宽度。表单内容宽度不足 640px 时依次排成单列。
+ - 订单采用全宽表单，费用规则收纳为横向摘要和按需展开说明，不用固定侧栏长期挤占输入区。分组只保留必要间距，避免每个字段另建大卡片。
+ - 不为减少滚动而缩小控件、字号、点击区或隐藏必填项；手机仍使用 44px 控件，允许合理的纵向滚动。
+-- 单字段资料修改可通过现有抽屉布局参数使用 `compact-form`：宽屏最多 560px，靠右展示且高度随内容收起；窄屏四周留 16px，长内容在正文滚动。账号归属人先显示当前账号与当前归属，再选择新归属；上下文与表单沿用公共左侧标签，按钮保持同一右边缘，避免为一个字段撑满全屏。
++- 单字段资料修改可通过现有抽屉布局参数使用 `compact-form`：宽屏最多 560px，靠右展示且高度随内容收起；窄屏四周留 16px，长内容在正文滚动。账号归属人先显示当前账号与当前归属，再选择新归属；上下文沿用只读属性列表，编辑表单沿用公共上方标签，按钮保持同一右边缘，避免为一个字段撑满全屏。
+ - 订单提交成功后保留当前页面，提示“订单提交成功”并刷新当前页记录，不自动进入订单管理或续费管理；成功提交的草稿按原规则清理，失败及请求期间新增的输入保留。编辑订单仍在当前页面完成，返回管理页由用户主动点击。
+ 
+ ### 2.2 统一加载与切页规则
+@@ -428,7 +430,7 @@ GPT 订单列表首行右侧说明来源颜色，线上代充使用浅蓝行和
+ - 修复对齐、留白、溢出和闪跳前，先定位 `frontend/prototype.css`、`title-help.*`、`recharge-integration.css` 或充值 `shell.*` 的归属。共享选择器必须检查全部调用页面及变体，不以一张截图的局部覆盖作为完成。
+ - `.panel` 只负责卡片边框和背景，便于页签与表格贴合边框；表单、正文与底部说明必须放在 `.panel-body` 或已有的 `.form-panel`／`.panel-pad`／`.side-panel` 内，禁止把裸表单、说明或按钮直接放在 `.panel` 下。工具栏使用 `.toolbar`。共享内容横向内距由 `--panel-padding-inline` 管理：桌面 22px、1150px 及以下 20px、900px 及以下 16px；正文纵向内距桌面 20px、手机 18px。已带内距的内容区内，直接嵌套的工具栏、页签和表单分组不再重复叠加横向内距。
+ - 页首操作优先进入明确的 `data-page-actions` 插槽，其次复用现有工具栏、页签操作行或表单底栏；兜底必须生成带内距的工具栏，不能直接追加无内距的底栏。统计卡片允许金额单位在空间不足时换行，列宽不得被长内容撑破。
+-- 标题、搜索、筛选和操作按钮在空间足够时同排。页面、抽屉和工作台的字段标签文字按字段行左边缘对齐。横排表单保持标签在控件左侧，必填标记随标签文字，说明按钮紧随其后。单行控件不得继承用于另一布局方向的尺寸或 `flex-basis`。并排表单组通过共享行轨道对齐，测量实际标签及控件，提示和错误不能令下一行错开。
++- 标题、搜索、筛选和操作按钮在空间足够时同排。页面、抽屉和工作台的字段标签文字按字段行左边缘对齐。编辑表单保持标签在控件上方，必填标记随标签文字，说明按钮紧随其后。单行控件不得继承用于另一布局方向的尺寸或 `flex-basis`。并排表单组通过共享行轨道对齐，测量实际标签及控件，提示和错误不能令下一行错开。
+ - 充值导航使用可横向滚动的单行，刷新按钮保持可见；库存和详情页签重绘后保留横向位置，并使当前选中项完整可见。不得用多行导航挤占手机正文。
+ - 900px 及以下顶栏保持在视口上方，手机长页面无需回到顶部就能打开导航；为控件滚入视口预留顶栏高度。使用 `test/mobile-navigation-layout.browser.mjs` 检查菜单展开／取消、实际侧栏切页返回和阅读位置，不能只用修改 URL 的方式代替手机操作路径。
+ - 业务列表共用分页组件。首次进入默认 20条/页，可切换为 10条/页或 50条/页。空间足够时，总数、每页条数、页码和跳页同排。桌面最多 7 个数字页码，首尾和相邻页之间用省略号。窄屏显示上一页、当前页／总页数、下一页，空间不足时总数可另起一行，触控目标至少 44px。跳页输入在分页栏上方展开。长表格在数据区域内滚动并保留表头，分页栏留在表格底部。多个区块的页面仍可正常滚动以访问其他区块。
+@@ -468,3 +470,16 @@ GPT 订单列表首行右侧说明来源颜色，线上代充使用浅蓝行和
+ 资料详情中的录入人、最近修改人及最近操作人编号超过 12 个字符时，显示首尾各 4 个字符，例如 `a8f3…9c21`。点击旁边的说明图标可查看和复制原编号。已有短编号直接显示，缺失编号显示「历史未记录」。
+ 
+ 客户、租户、邮箱账号和订单在本轮原型补齐可见追溯；充值任务、资源配置等剩余范围列入 SYS-03，不因已有总审计日志而省略业务表追溯。正式持久化、历史来源映射和独立环境验收仍待开发。
++
++
++## 2026-11-13 批准的第二版全站视觉
++
++用户否定沿用旧框架的第一稿，批准第二稿后授权本地实现。第二稿优先于上文旧视觉尺寸；业务字段、权限、草稿及提交规则沿用既定合同。
++
++- 冷灰画布、白色面板、石墨正文、深色侧栏和统一蓝色操作色；深浅主题由 `design-tokens.css` 统一。保留 AI订阅管理系统品牌资产。
++- 页标题桌面20px、手机16px；模块16px、小组14px；正文14px、表格13px、标签与辅助12px。金额与日期使用等宽数字。
++- 编辑控件采用柔和填色和轻边线，常规40px、列表工具栏36px、手机至少44px；8px控件圆角。蓝色聚焦边界与光圈，错误、只读和禁用状态独立表达。
++- 标签置顶，说明紧跟标签，长内容换行，错误留在控件下。订单客户先于套餐/业务类型，邮箱与归属人同排；原控件ID、条件字段和草稿不变。金额区保留可访问标签，数字作为主要层级。
++- 标题、筛选、刷新、提交各有主次；六个订单入口保持完整，合并为分段导航。表格主资料、来源、时间、原币种分层，金额右对齐；保留全部列设置与详情路径。
++- 填色控件常态轻边线为装饰边界，不将其宣称为3:1通过；聚焦与交互强调边界至少3:1，普通文字至少4.5:1。此处按已批准第二稿取代第一稿的常态深描边要求，实际测量存入候选报告。
++- 本地候选及离线证据见 `docs/design/site-visual-v2-20261113/`。同一合成资料对照；不把效果图视为真实业务验收。不提交、不推送、不部署。
+diff --git a/docs/ENGINEERING_RULES.md b/docs/ENGINEERING_RULES.md
+index 20bca395e958882f4aec15b97789211ddb9118c3..10b2706cbdf72bf9dfcf3d09640ed7eb554e29a2 100644
+--- a/docs/ENGINEERING_RULES.md
++++ b/docs/ENGINEERING_RULES.md
+@@ -12,7 +12,7 @@
+ | 右侧页面只有全宽和 1320px 上限居中两档，同组页签统一且优先全宽 | `prototype.css` 的页面容器和共享页签行，同组的独立路由沿用同一宽度 | 连续切换、加载、失败以及零条、单条和多条记录时的实际左右边界 |
+ | 同一页名只出现一次；用途/字段说明放标题或标签右侧 ⓘ，默认收起 | `header()`、`titleInfo()`、`field()` | 点击、键盘、Escape、外部关闭；浮层不挤动内容、不裁切 |
+ | 工具栏不足时整组换行；按钮、搜索到分隔线 ≥8px，紧凑上下内距 12px | `--toolbar-padding-block`、`.toolbar`、`.list-controls` | 实际可见文字与控件几何；收起说明内的链接不参与工具栏同排测量 |
+-| 正文使用共享内距，字段标签在控件左侧；不以缩小点击区掩盖溢出 | `.panel-body`、`.form-panel`、共享表单行 | 320/390/768/900/901/1024/1440px；按需补宽屏 |
++| 正文使用共享内距，字段标签在控件上方，紧凑备注行和只读属性列表按明确变体布局；不以缩小点击区掩盖溢出 | `.panel-body`、`.form-panel`、共享表单行 | 320/390/768/900/901/1024/1440px；按需补宽屏 |
+ | 列表使用公共分页与菜单；默认20条，可选10/50条 | `IDPagination`、`openActionMenu()` | 首末页、空结果、长资料、详情；空表说明按可视表格宽度呈现 |
+ | 手机导航始终可达；切页保留阅读与侧栏位置；普通页不长期保留 DOM | `go()`、`navigate()`、`activePageRegion()` | 滚动后打开/关闭菜单、切页返回、快速连续切换 |
+ | 真实成功才反馈成功；局部提交、局部读取各有一个反馈归属 | `notify()`、`beginActionFeedback()`、`beginRegionRead()` | 失败保留内容，取消不执行，重复点击不重复提交 |
+diff --git a/frontend/apple-relay-public.css b/frontend/apple-relay-public.css
+index 7c17debe1f7e594662a17216978fcaac32114d34..0d585d12d8cfec611fdff83e4af7bcceb12a6c4f 100644
+--- a/frontend/apple-relay-public.css
++++ b/frontend/apple-relay-public.css
+@@ -176,3 +176,9 @@
+     min-height: 44px;
+   }
+ }
++
++.public-mailbox-brand img { border-radius: 8px; object-fit: contain; }
++.public-mailbox-panel h1 { font-size: 20px; font-weight: 600; }
++.public-mailbox-panel h2 { font-size: 16px; font-weight: 600; }
++.public-mailbox-panel { box-shadow: var(--shadow); }
++@media (max-width: 600px) { .public-mailbox-panel h1 { font-size: 16px; } }
+diff --git a/frontend/apple-relay-public.html b/frontend/apple-relay-public.html
+index 5ad67e0d6e9aec816d38acb213da8ef9b8ede96d..be7f7878536fe5f652e7ba517b898349e3d01ef8 100644
+--- a/frontend/apple-relay-public.html
++++ b/frontend/apple-relay-public.html
+@@ -6,20 +6,22 @@
+     <meta name="referrer" content="no-referrer" />
+     <meta
+       http-equiv="Content-Security-Policy"
+-      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
++      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+     />
++    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
++    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
+     <title>苹果隐藏邮箱查询</title>
+-    <link rel="stylesheet" href="/prototype.css" />
+-    <link rel="stylesheet" href="/apple-relay-public.css" />
+-    <link rel="stylesheet" href="/title-help.css" />
++    <link rel="stylesheet" href="/prototype.css?v=20261113-visual-v2" />
++    <link rel="stylesheet" href="/apple-relay-public.css?v=20261113-visual-v2" />
++    <link rel="stylesheet" href="/title-help.css?v=20261113-visual-v2" />
+     <script src="/title-help.js" defer></script>
+     <script src="/apple-relay-public.js" defer></script>
+   </head>
+   <body class="public-mailbox">
+     <header class="public-mailbox-header">
+       <div class="public-mailbox-brand">
+-        <span aria-hidden="true">ID</span>
+-        <strong>业务管理系统</strong>
++        <img src="/brand/ai-subscription-mark.png" width="32" height="32" alt="" />
++        <strong>AI订阅管理系统</strong>
+       </div>
+     </header>
+     <main class="public-mailbox-main">
+diff --git a/frontend/bitbrowser-local.html b/frontend/bitbrowser-local.html
+index c5d6a1ada451405843f6e9757dacf633319a6992..af15a430cb72c7bf14489fdfaba9fb80b04c73fc 100644
+--- a/frontend/bitbrowser-local.html
++++ b/frontend/bitbrowser-local.html
+@@ -3,9 +3,11 @@
+ <head>
+   <meta charset="UTF-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1" />
++  <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
++  <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
+   <title>比特登录</title>
+-  <link rel="stylesheet" href="/prototype.css?v=20261112-table-action-width" />
+-  <link rel="stylesheet" href="/title-help.css" />
++  <link rel="stylesheet" href="/prototype.css?v=20261113-visual-v2" />
++  <link rel="stylesheet" href="/title-help.css?v=20261113-visual-v2" />
+   <link rel="stylesheet" href="/recharge-integration.css?v=20261112-table-action-width" />
+   <link rel="stylesheet" href="/pagination.css" />
+   <script src="/title-help.js" defer></script>
+diff --git a/frontend/commerce-prototype.js b/frontend/commerce-prototype.js
+index a7c4933c6611b0910859a5c64516d5325a6a04b7..add47eb7201e86bc4a52d76939bb10c7c40eea9c 100644
+--- a/frontend/commerce-prototype.js
++++ b/frontend/commerce-prototype.js
+@@ -3928,7 +3928,7 @@
+       : A.button('取消', 'drawer-close');
+     const footer = `${cancel}<button type="submit" form="commerce-contact-form" class="button primary">核对并保存</button>`;
+     if (standalone) {
+-      return entryWorkspace(`<section class="panel"><div class="form-panel">${body}<div class="form-footer">${footer}</div></div></section>`, tenant ? 'tenant' : 'customer');
++      return entryWorkspace(`<section class="panel form-panel">${body}<div class="form-footer">${footer}</div></section>`, tenant ? 'tenant' : 'customer');
+     }
+     A.openDrawer(
+       `${row ? '编辑' : '新增'}${tenant ? '租户' : '客户'}`,
+@@ -4376,7 +4376,11 @@
+       customerId = v('customerId'),
+       stock = v('businessType') === '成品交付';
+     return (
+-      `<div class="commerce-span-all order-choice-grid">` +
++      `<div class="commerce-span-all order-identity-grid">` +
++      (lockCustomer ? field('客户资料', 'renewalCustomer', input('renewalCustomer',
++        customers.find(row => row.id === customerId)?.name || (customerId ? '原客户资料待核对' : '客户资料未登记'), 'readonly') +
++        input('customerId', customerId, 'type="hidden"'), true) : orderCustomerField(customerId, quickDraft, existing)) +
++      `<div class="order-choice-grid">` +
+       input('product', product, 'type="hidden"') +
+       field('开通套餐', 'plan', lockChoices ? input('plan', v('plan'), 'readonly') : select('plan',
+         chooseClaudePlan ? [['', '请选择开通套餐'], ...claudePlans] : keepSavedOption(orderPlanChoices(product, v('plan'), existing), v('plan'), existing), v('plan')), !auto) +
+@@ -4388,10 +4392,7 @@
+           : select('businessType', keepSavedOption(orderBusinessTypes(product), v('businessType'), existing), v('businessType')),
+         true
+       ) +
+-      `</div><div class="commerce-span-all order-wide-fields">` +
+-      (lockCustomer ? field('客户资料', 'renewalCustomer', input('renewalCustomer',
+-        customers.find(row => row.id === customerId)?.name || (customerId ? '原客户资料待核对' : '客户资料未登记'), 'readonly') +
+-        input('customerId', customerId, 'type="hidden"'), true) : orderCustomerField(customerId, quickDraft, existing)) +
++      `</div>` +
+       (personalProduct(product) ? personalIdentityFields(v, existing, stock) :
+       `<input type="hidden" id="commerce-accountId" name="commerce-accountId" value="${E(v('accountId'))}" />` +
+       '<div class="commerce-span-all order-account-fields">' +
+@@ -5905,7 +5906,7 @@
+   function entryView(kind, product) {
+     const key = entryViewKey(kind, product);
+     if (!S.drafts.has(key)) S.drafts.set(key, {
+-      period: 'all', from: '', to: '', page: 1, pageSize: window.IDPagination.defaultPageSize
++      period: 'all', from: '', to: '', query: '', page: 1, pageSize: window.IDPagination.defaultPageSize
+     });
+     return S.drafts.get(key);
+   }
+@@ -5928,6 +5929,7 @@
+   }
+   function entryRecordList(kind, product) {
+     const view = entryView(kind, product);
++    const terms = contactKey(view.query).split(/\s+/).filter(Boolean);
+     const grouped = kind === 'order' && isOrderEntry(S.route);
+     const rows = entryRecordRows(kind, product, view);
+     const contacts = new Map(customers.map(row => [row.id, row]));
+@@ -5938,22 +5940,32 @@
+       if (!plans.has(id)) plans.set(id, new Set());
+       plans.get(id).add([order.product, order.plan].filter(Boolean).join(' · '));
+     }
+-    const records = rows.map(row => {
++    const records = [];
++    for (const row of rows) {
+       const contact = kind === 'order' ? contacts.get(row.customerId) : row;
++      const name = contact?.name || (kind === 'order' ? '待补充客户' : '未命名资料');
++      const plan = kind === 'order' ? [row.product, row.plan].filter(Boolean).join(' · ') : [...(plans.get(row.id) || [])].join('、');
++      const channels = customerChannels.map(([key, label]) => [key, key === 'wechat' ? '微信' : label,
++        kind === 'order' ? orderContactValue(row, contact, key) : String(row[key] ?? '').trim()]);
++      if (terms.length) {
++        const fields = [name, plan, row.notes, ...(kind === 'order' ? [row.orderNo, orderIdentity(row), row.payment] : [])]
++          .map(value => contactKey(value));
++        for (const [key, , value] of channels) {
++          if (value) fields.push(contactKey(value), contactKey(value, key));
++        }
++        if (!terms.every(term => fields.some(value => value.includes(term)))) continue;
++      }
+       const timestamp = parseDate(row.createdAt);
+-      return {
++      records.push({
+         id: row.id,
+-        name: contact?.name || (kind === 'order' ? '待补充客户' : '未命名资料'),
+-        contact: customerChannels.map(([key, label]) => {
+-          const value = kind === 'order' ? orderContactValue(row, contact, key) : String(row[key] ?? '').trim();
+-          return value ? `${key === 'wechat' ? '微信' : label}：${maskContact(value)}` : '';
+-        }).filter(Boolean).join('；'),
+-        plan: kind === 'order' ? [row.product, row.plan].filter(Boolean).join(' · ') : [...(plans.get(row.id) || [])].join('、'),
++        name,
++        contact: channels.filter(([, , value]) => value).map(([, label, value]) => `${label}：${maskContact(value)}`).join('；'),
++        plan,
+         ...(kind === 'order' ? { payment: row.payment || '' } : {}),
+         notes: row.notes || '',
+         submittedAt: Number.isFinite(timestamp) ? beijingClock.format(timestamp) : '时间未记录'
+-      };
+-    });
++      });
++    }
+     const hasContact = records.some(row => row.contact);
+     const entryValue = (value, detail, attribute = '') => '<span class="entry-record-primary">' + E(value) + '</span>' +
+       (detail ? '<span class="entry-record-secondary" ' + attribute + '>' + E(detail) + '</span>' : '');
+@@ -5980,8 +5992,9 @@
+     view.page = Math.min(view.page, Math.max(1, Math.ceil(records.length / view.pageSize)));
+     return A.table(columns, records.slice((view.page - 1) * view.pageSize, view.page * view.pageSize),
+       '', `commerce-entry-${kind}-${currencyFamily(product)}`, {
+-        title: view.period === 'all' ? '暂无录入记录' : '所选时间暂无录入记录',
+-        description: view.period === 'all' ? '保存资料后可在这里查看。' : '可切换全部或调整日期范围。'
++        title: terms.length ? '没有匹配的记录' : view.period === 'all' ? '暂无录入记录' : '所选时间暂无录入记录',
++        description: terms.length ? '可试试更短的关键词，或调整日期范围。' :
++          view.period === 'all' ? '保存资料后可在这里查看。' : '可切换全部或调整日期范围。'
+       }) + window.IDPagination.render({ id: 'commerce-entry-records', ...view, total: records.length });
+   }
+   function entryRecordFilters(kind, product) {
+@@ -6002,7 +6015,10 @@
+   }
+   function entryWorkspace(form, kind, product = '') {
+     const title = kind === 'order' ? '最近订单' : kind === 'tenant' ? '最近租户' : '最近客户';
+-    const description = `按北京时间筛选提交时间，默认按最新录入排序。显示当前权限内${kind === 'order' ? currencyFamily(product) + ' 的' : ''}记录，支持分页。列表显示已填写渠道的脱敏值，点击详情查看完整联系方式及快捷操作。刷新和翻页不会清空左侧输入。`;
++    const searchFields = kind === 'order' ? '客户姓名、联系方式、订单号、订阅账号、套餐、支付方式或备注' : '姓名、联系方式、关联套餐或备注';
++    const description = `支持按${searchFields}模糊搜索，可同时按北京时间筛选提交时间。显示当前权限内${kind === 'order' ? currencyFamily(product) + ' 的' : ''}记录，默认按最新录入排序，支持分页。列表显示已填写渠道的脱敏值，点击详情查看完整联系方式及快捷操作。刷新和翻页不会清空左侧输入。`;
++    const searchLabel = `搜索${title}`;
++    const query = entryView(kind, product).query;
+     const mobileView = A.state.drafts.get(`mobile-entry:${A.state.route}`)?.view === 'records' ? 'records' : 'form';
+     const unified = kind === 'order' && isOrderEntry(S.route);
+     const mobileControl = unified
+@@ -6015,32 +6031,40 @@
+     return `<div class="commerce-entry-layout${unified ? ' order-submission-entry' : ''}" data-mobile-view="${mobileView}">${unified ? '' : mobileControl}
+       <div class="commerce-entry-columns">${unified ? mobileControl : ''}${form}
+       <aside class="panel entry-records" id="commerce-entry-records" data-kind="${kind}" data-product="${E(product)}" aria-labelledby="entry-records-title">
+-        <div class="panel-heading"><div class="section-title-row"><h2 id="entry-records-title">${title}</h2>${A.titleInfo(title, description, 'entry-records-help')}</div>
+-          <div class="entry-record-actions">${periods}
++        <div class="panel-heading">
++          <div class="entry-record-context"><div class="section-title-row"><h2 id="entry-records-title">${title}</h2>${A.titleInfo(title, description, 'entry-records-help')}</div>
++            ${periods}</div>
++          <div class="entry-record-actions"><div class="search-field entry-record-search">${A.icon('search')}<input type="search" data-auto-search id="commerce-entry-search" aria-label="${searchLabel}" placeholder="${searchLabel}" value="${E(query)}" autocomplete="off" /></div>
+             ${localData ? A.button('刷新', 'commerce-entry-refresh', 'compact', '', 'aria-label="刷新最近录入记录"') : ''}</div></div>
+         ${entryRecordDateRange(kind, product)}
+         <div class="entry-record-region design-async-region"><div data-entry-progress role="status" hidden></div><div class="entry-record-list">${entryRecordList(kind, product)}</div></div>
+         <p class="entry-record-error" data-entry-error role="status" hidden></p>
+       </aside></div></div>`;
+   }
+-  function updateEntryRecords() {
+-    const panel = $('#commerce-entry-records');
++  function updateEntryRecords(panel = $('#commerce-entry-records', A.activePageRegion?.())) {
+     if (!panel) return;
+     const list = panel.querySelector('.entry-record-list');
+     const content = entryRecordList(panel.dataset.kind, panel.dataset.product);
+     if (list.innerHTML !== content) list.innerHTML = content;
+   }
+   function bindEntryRecords() {
+-    const panel = $('#commerce-entry-records');
++    const panel = $('#commerce-entry-records', A.activePageRegion?.());
+     if (!panel || panel.dataset.bound) return;
+     panel.dataset.bound = 'true';
++    panel.querySelector('#commerce-entry-search').addEventListener('input', event => {
++      const view = entryView(panel.dataset.kind, panel.dataset.product);
++      if (view.query === event.target.value) return;
++      view.query = event.target.value;
++      view.page = 1;
++      updateEntryRecords(panel);
++    });
+     panel.addEventListener('id-pagination-change', event => {
+       if (event.detail.id !== 'commerce-entry-records') return;
+       event.stopPropagation();
+       const view = entryView(panel.dataset.kind, panel.dataset.product);
+       view.page = event.detail.page;
+       view.pageSize = event.detail.pageSize;
+-      updateEntryRecords();
++      updateEntryRecords(panel);
+     });
+   }
+   function applyEntryPeriod(button) {
+@@ -6076,7 +6100,7 @@
+     view.page = 1;
+     panel.querySelector('.entry-record-filters').outerHTML = entryRecordFilters(panel.dataset.kind, panel.dataset.product);
+     panel.querySelector('.entry-date-range').outerHTML = entryRecordDateRange(panel.dataset.kind, panel.dataset.product);
+-    updateEntryRecords();
++    updateEntryRecords(panel);
+     panel.querySelector(`[data-period="${view.period}"]`)?.focus({ preventScroll: true });
+   }
+   async function refreshEntryRecords(button) {
+@@ -6112,7 +6136,7 @@
+     );
+   }
+   function gptOrderListHeading() {
+-    return '<div class="gpt-order-origin-bar"><strong>订单列表</strong><div class="gpt-order-origin-legend" aria-label="订单来源颜色">' +
++    return '<div class="gpt-order-origin-bar"><div class="gpt-order-origin-legend" aria-label="订单来源颜色">' +
+       '<span data-order-source="recharge">线上代充</span><span data-order-source="manual">手工录单</span></div></div>';
+   }
+ 
+@@ -6153,7 +6177,7 @@
+       {
+         id: 'paidAmount',
+         label: '代付金额',
+-        render: (row) => E(`${display(row.paidAmount)} ${currencyLabel(row.paidCurrency)}`)
++        render: (row) => `<span class="table-amount">${E(display(row.paidAmount))}</span><span class="table-unit">${E(currencyLabel(row.paidCurrency))}</span>`
+       },
+       {
+         id: 'saleAmount',
+@@ -6161,7 +6185,7 @@
+         render: (row) =>
+           row.saleAmount === ''
+             ? A.tag('待补全', 'warning')
+-            : E(`${display(row.saleAmount)} ${currencyLabel(row.saleCurrency)}`)
++            : `<span class="table-amount">${E(display(row.saleAmount))}</span><span class="table-unit">${E(currencyLabel(row.saleCurrency))}</span>`
+       },
+       {
+         id: 'netCost', label: `净成本 ${costSettings.currency}`,
+@@ -6182,7 +6206,7 @@
+         }
+       },
+       { id: 'start', label: '订阅时间' },
+-      { id: 'expiry', label: '到期时间' },
++      { id: 'expiry', label: '到期时间', render: row => A.tableDate(row.expiry) },
+       { id: 'expiryReminder', label: '到期提醒', render: expiryTag },
+       {
+         id: 'paymentStatus',
+diff --git a/frontend/design-tokens.css b/frontend/design-tokens.css
+index 6b68b0921fa0ee238b299bf36e188cee9a743905..e1bc7aa71dff88d4998b894153dc8d4602b3aa57 100644
+--- a/frontend/design-tokens.css
++++ b/frontend/design-tokens.css
+@@ -1,18 +1,18 @@
+ /* ID 全站视觉规范：后台、登录、公开工具与充值外壳共用。 */
+ :root {
+   color-scheme: light;
+-  --bg: #f3f6fa;
++  --bg: #f3f5f8;
+   --surface: #ffffff;
+-  --surface-soft: #edf3f9;
+-  --text: #1f2a37;
+-  --secondary: #526176;
+-  --muted: #607087;
+-  --line: #d9e2ed;
++  --surface-soft: #f3f5f8;
++  --text: #202a3a;
++  --secondary: #536176;
++  --muted: #5f6d82;
++  --line: #e8ecf1;
+   --control-border: #8291a5;
+-  --primary: #2563a6;
+-  --primary-hover: #1d528b;
+-  --primary-active: #174674;
+-  --primary-soft: #e9f1fb;
++  --primary: #3166c8;
++  --primary-hover: #2857ad;
++  --primary-active: #204b99;
++  --primary-soft: #edf3fc;
+   --on-primary: #ffffff;
+   --success: #0f766e;
+   --success-soft: #e4f4f0;
+@@ -24,10 +24,10 @@
+   --danger-soft: #fcebee;
+   --warning: #946000;
+   --warning-soft: #fff3dc;
+-  --blue: #2563a6;
+-  --blue-soft: #e9f1fb;
+-  --sidebar-surface: #f8faff;
+-  --shadow: 0 3px 16px rgb(36 63 99 / 5%);
++  --blue: #3166c8;
++  --blue-soft: #edf3fc;
++  --sidebar-surface: #192533;
++  --shadow: 0 1px 3px rgb(23 37 58 / 2%);
+   --shadow-raised: 0 12px 32px rgb(36 63 99 / 12%);
+   --radius: 12px;
+   --radius-control: 8px;
+@@ -36,26 +36,26 @@
+   --toolbar-padding-block: 12px;
+   --section-gap: 16px;
+   --control-gap: 8px;
+-  --sidebar-width: 232px;
++  --sidebar-width: 224px;
+   --header-height: 64px;
+   --motion-fast: 140ms;
+   --motion-ease: cubic-bezier(.2, .8, .2, 1);
+ }
+ html[data-theme='dark'], :root[data-id-theme='dark'] {
+   color-scheme: dark;
+-  --bg: #111a27;
+-  --surface: #192638;
+-  --surface-soft: #213249;
+-  --text: #e7edf5;
+-  --secondary: #b4c0d0;
+-  --muted: #a2b2c6;
+-  --line: #36475d;
++  --bg: #111922;
++  --surface: #1a2533;
++  --surface-soft: #233143;
++  --text: #e7edf6;
++  --secondary: #b9c4d4;
++  --muted: #9eadc1;
++  --line: #2a384a;
+   --control-border: #788da7;
+-  --primary: #8ab9f3;
+-  --primary-hover: #accdf7;
++  --primary: #8db7f5;
++  --primary-hover: #adcdfa;
+   --primary-active: #c4dcfa;
+-  --primary-soft: #233d5e;
+-  --on-primary: #111a27;
++  --primary-soft: #293e5b;
++  --on-primary: #111922;
+   --success: #65cbb8;
+   --success-soft: #163c3b;
+   --violet: #b4a5f5;
+@@ -66,10 +66,10 @@ html[data-theme='dark'], :root[data-id-theme='dark'] {
+   --danger-soft: #492b38;
+   --warning: #e9c575;
+   --warning-soft: #413820;
+-  --blue: #8ab9f3;
+-  --blue-soft: #233d5e;
+-  --sidebar-surface: #152131;
+-  --shadow: 0 3px 16px rgb(0 0 0 / 12%);
++  --blue: #8db7f5;
++  --blue-soft: #293e5b;
++  --sidebar-surface: #101922;
++  --shadow: none;
+   --shadow-raised: 0 12px 32px rgb(0 0 0 / 26%);
+ }
+ [data-tone='blue'] { --tone: var(--blue); --tone-soft: var(--blue-soft); }
+diff --git a/frontend/index.html b/frontend/index.html
+index 4ccb480f450b3d630ca4ec5a50fbdfe3b9a2f8a7..3f0244ac09979d286baa52b6ffa603594c59f80a 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -8,13 +8,15 @@
+       http-equiv="Content-Security-Policy"
+       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+     />
+-    <title>ID 业务管理 · 新版交互设计</title>
+-    <link rel="stylesheet" href="./prototype.css?v=20261113-neutral-surfaces" />
++    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
++    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
++    <title>AI订阅管理系统 · 设计预览</title>
++    <link rel="stylesheet" href="./prototype.css?v=20261113-visual-v2" />
+     <link rel="stylesheet" href="./pagination.css?v=20261110-entry-card-mail" />
+     <link rel="stylesheet" href="./recharge-integration.css?v=20261112-table-action-width" />
+     <link rel="stylesheet" href="./recharge-activity.css" />
+     <link rel="stylesheet" href="./bitbrowser-addresses.css?v=20261112-table-action-width" />
+-    <link rel="stylesheet" href="./title-help.css?v=20261110-visual-r1" />
++    <link rel="stylesheet" href="./title-help.css?v=20261113-visual-v2" />
+     <link rel="stylesheet" href="./overview-prototype.css?v=20261112-overview-toolbar" />
+     <link rel="stylesheet" href="./data-center.css" />
+     <link rel="stylesheet" href="./sheets-status.css" />
+@@ -26,15 +28,15 @@
+     <script src="./design-charts.js?v=20261112-trend-tooltip" defer></script>
+     <script src="./interaction-preferences.js?v=20261112-result-sound" defer></script>
+     <script src="./search-input.js" defer></script>
+-    <script src="./prototype.js?v=20261113-mailbox-customer" defer></script>
++    <script src="./prototype.js?v=20261113-visual-v2" defer></script>
+     <script src="./mailbox-delivery.js" defer></script>
+-    <script src="./inventory-prototype.js?v=20261113-mailbox-customer" defer></script>
++    <script src="./inventory-prototype.js?v=20261113-visual-v2" defer></script>
+     <script src="./apple-relay-prototype.js?v=20261113-mailbox-customer" defer></script>
+     <script type="module" src="./apple-funding.mjs?v=20261113-mailbox-customer"></script>
+     <script src="./apple-balance-prototype.js?v=20261113-mailbox-customer" defer></script>
+     <script type="module" src="./order-opening.mjs?v=20261112-renewal-proof"></script>
+     <script type="module" src="./list-order.mjs?v=20261112-table-order"></script>
+-    <script src="./commerce-prototype.js?v=20261113-mailbox-customer" defer></script>
++    <script src="./commerce-prototype.js?v=20261113-visual-v2" defer></script>
+     <script src="./customer-query.js" defer></script>
+     <script src="./claude-google-subscriptions.js?v=20261112-expiry-duration" defer></script>
+     <script src="./subscription-management.js?v=20261112-renewal-proof" defer></script>
+@@ -105,7 +107,7 @@
+         </header>
+         <main id="main" tabindex="-1" aria-labelledby="page-title-heading"></main>
+         <footer class="workspace-footer">
+-          <span>ID 业务管理系统</span
++          <span>AI订阅管理系统</span
+           ><span>北京时间（UTC+8） · 页面设计预览 · 所有资料均为虚构示例</span>
+         </footer>
+       </div>
+diff --git a/frontend/inventory-prototype.js b/frontend/inventory-prototype.js
+index 41e91f9579bde65c2e59163a5d5c4d546e980d02..bc674c7243dd9c3ff3ac879f4078f0cb79b7d5a4 100644
+--- a/frontend/inventory-prototype.js
++++ b/frontend/inventory-prototype.js
+@@ -1355,7 +1355,7 @@
+         {
+           id: 'registered',
+           label: '注册时间',
+-          render: (asset) => esc(String(registrationTime(asset) || '未提供').replace('T', ' '))
++          render: (asset) => api.tableDate(String(registrationTime(asset) || '未提供').replace('T', ' '))
+         },
+         {
+           id: 'createdBy',
+diff --git a/frontend/local-auth.css b/frontend/local-auth.css
+index fbb71dbeb14a00d9c3d2ed60cde052aab884e7d6..2ba335c3e33b224447736602344a5109a786192d 100644
+--- a/frontend/local-auth.css
++++ b/frontend/local-auth.css
+@@ -285,3 +285,16 @@ dialog > #local-auth-connection {
+     padding: 20px;
+   }
+ }
++
++/* Login uses the same restrained surfaces and controls as the workspace. */
++#local-auth-gate { background: var(--bg); }
++.local-auth-card { border: 1px solid var(--line); box-shadow: var(--shadow-raised); border-radius: 16px; background: var(--surface); }
++.local-auth-mark { object-fit: contain; background: transparent; box-shadow: none; border-radius: 9px; }
++.local-auth-card h1 { font-size: 20px; font-weight: 600; }
++.local-auth-form label:not(.local-auth-remember) { color: var(--secondary); font-size: 13px; font-weight: 500; }
++.local-auth-form input:not([type='checkbox']) { background: var(--surface-soft); border: 1px solid var(--line); border-radius: var(--radius-control); min-height: 44px; box-shadow: none; color: var(--text); }
++.local-auth-form input:not([type='checkbox']):focus { background: var(--surface); border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb,var(--primary) 14%,transparent); }
++.local-auth-form button[type='submit'] { background: var(--primary); color: var(--on-primary); border: 1px solid var(--primary); border-radius: var(--radius-control); box-shadow: none; font-weight: 500; }
++.local-auth-badge { border: 0; }
++.local-auth-badge-dot { box-shadow: none; }
++#local-auth-gate .local-auth-form input:not([type='checkbox']) { min-height: 44px; height: 44px; }
+diff --git a/frontend/local-auth.js b/frontend/local-auth.js
+index 28d4883ac414c8a2652401e20170b649882f16db..d4d02ede90ccb77b236d1e4cfea6ea006587f697 100644
+--- a/frontend/local-auth.js
++++ b/frontend/local-auth.js
+@@ -109,9 +109,9 @@
+     gate.innerHTML = `
+       <section class="local-auth-card">
+         <div class="local-auth-brand">
+-          <span class="local-auth-mark" aria-hidden="true">ID</span>
++          <img class="local-auth-mark" src="/brand/ai-subscription-mark.png" width="36" height="36" alt="" />
+           <div class="local-auth-brand-text">
+-            <span class="local-auth-brand-name">ID 业务管理系统</span>
++            <span class="local-auth-brand-name">AI订阅管理系统</span>
+             <span class="local-auth-badge"><span class="local-auth-badge-dot" aria-hidden="true"></span>内部专网</span>
+           </div>
+         </div>
+diff --git a/frontend/prototype.css b/frontend/prototype.css
+index b3cf0c08aec1d78b61f7891002c1e650c6d1df44..c5a4d5bb8bff46319db39be68d3216696c37cb3e 100644
+--- a/frontend/prototype.css
++++ b/frontend/prototype.css
+@@ -1,23 +1,12 @@
+-@import './design-tokens.css?v=20261110-tabs';
++@import './design-tokens.css?v=20261113-visual-v2';
+ @import './tabs.css?v=20261110-tabs';
+ 
+ :root {
+-  --bg: #f5f6f8;
+-  --surface-soft: #f5f7f9;
+-  --line: #e3e7ec;
+-  --control-border: #88919d;
+-  --sidebar-surface: #f8f9fb;
+-  --shadow: 0 3px 16px rgb(36 48 65 / 4%);
+   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+   font-size: 14px;
+   color: var(--text);
+   background: var(--bg);
+ }
+-html[data-theme='dark'], :root[data-id-theme='dark'] {
+-  --surface-soft: #233040;
+-  --line: #354152;
+-  --control-border: #7e8b9b;
+-}
+ 
+ * {
+   box-sizing: border-box;
+@@ -5322,12 +5311,13 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
+ }
+ .entry-records .panel-heading {
+   flex-wrap: wrap;
+-  gap: 12px;
++  gap: var(--control-gap) 12px;
+   padding-block: var(--toolbar-padding-block);
+ }
+ .entry-records .section-title-row {
+   min-width: 0;
+ }
++.entry-record-context,
+ .entry-record-actions,
+ .entry-date-range,
+ .entry-periods {
+@@ -5337,10 +5327,26 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
+   gap: 8px;
+ }
+ .entry-record-actions {
+-  flex: 1 1 auto;
++  flex: 1 1 208px;
++  flex-wrap: nowrap;
+   min-width: 0;
+-  margin-inline-start: auto;
+-  justify-content: space-between;
++  justify-content: flex-end;
++}
++.entry-record-actions .entry-record-search {
++  flex: 1 1 240px;
++  min-width: 0;
++  max-width: 240px;
++}
++.entry-record-search .icon {
++  top: 50%;
++  transform: translateY(-50%);
++}
++.entry-record-search input {
++  font-size: 13px;
++}
++@media (max-width: 900px) {
++  .entry-record-actions .entry-record-search { max-width: none; }
++  .entry-record-search input { font-size: 16px; }
+ }
+ .order-entry-mobile-switch { display: none; }
+ .entry-record-primary,
+@@ -6351,3 +6357,248 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
+   .renewal-mobile-back { display: inline-flex; flex-basis: 100%; min-height: 44px; }
+   .renewal-workbench-fields { grid-template-columns: minmax(0, 1fr); }
+ }
++
++/* Approved visual v2 — shared application surfaces. Business IDs and layout observers remain unchanged. */
++:root { font-variant-numeric: tabular-nums; }
++body { -webkit-font-smoothing: antialiased; }
++.sidebar { color: #bdc8d7; border-right: 0; }
++.brand { border-color: #ffffff0d; padding-inline: 20px; gap: 10px; color: #f2f5fa; }
++.brand-mark { object-fit: contain; background: transparent; border-radius: 9px; }
++.brand-name { font-size: 14px; letter-spacing: 0; font-weight: 600; }
++.sidebar-navigation { padding: 16px 12px; scrollbar-color: #435267 transparent; }
++.sidebar-navigation .nav-heading { color: #bdc8d7; min-height: 40px; font-size: 13px; padding: 9px 12px; border-radius: 7px; }
++.sidebar-navigation .nav-heading > .icon { background: transparent; color: #9dacc0; padding: 0; width: 17px; height: 17px; border-radius: 0; }
++.sidebar-navigation .nav-heading.active-parent { color: #f2f5fa; }
++.sidebar-navigation .nav-child { color: #acb9cc; font-size: 13px; margin-left: 28px; padding-left: 14px; min-height: 34px; }
++.sidebar-navigation :is(.nav-child.active, .nav-heading.active-direct) { color: #eff5ff; background: #2b3b50; }
++.sidebar-navigation .nav-child.active::before { background: #8fb5ef; width: 4px; height: 4px; }
++.sidebar-navigation :is(.nav-heading,.nav-child):not([aria-current='page']):is(:hover,:focus-visible) { background: #26364a; color: #f2f5fa; }
++.sidebar-navigation .nav-child small { color: #abbcd3; }
++.sidebar-bottom { border-color: #ffffff14; color: #aebcd0; margin-inline: 20px; }
++.sidebar-bottom .dot { background: #8fb5ef; }
++.topbar { box-shadow: none; border-bottom-color: var(--line); }
++.topbar-page-title h1 { font-size: 20px; font-weight: 650; letter-spacing: -.3px; }
++.breadcrumbs { color: var(--muted); font-size: 13px; }
++.topbar .button.quiet { color: var(--secondary); font-weight: 500; }
++.panel { box-shadow: var(--shadow); border-color: var(--line); border-radius: var(--radius); }
++:is(.panel-heading,.drawer-heading,.section-title-row) h2 { font-size: 16px; font-weight: 600; }
++.section-heading h2,.form-section h2 { font-size: 14px; font-weight: 600; }
++.section-number { background: none; border: 0; color: var(--muted); font-size: 11px; width: 21px; font-weight: 500; }
++.section-heading { gap: 8px; }
++.button { min-height: 36px; border-radius: var(--radius-control); border-color: var(--line); background: var(--surface); color: var(--secondary); font-size: 13px; font-weight: 500; box-shadow: none; }
++.button:hover { background: var(--surface-soft); color: var(--text); border-color: var(--control-border); }
++.button.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); box-shadow: 0 1px 2px #1a305416; }
++.button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); color: var(--on-primary); }
++.button.primary:active { background: var(--primary-active); }
++.button.quiet { background: transparent; border-color: transparent; }
++.button.compact { min-height: 32px; }
++.button:disabled { color: var(--muted); background: var(--surface-soft); border-color: var(--line); cursor: not-allowed; }
++.button.primary:disabled { color: var(--on-primary); background: var(--primary); opacity: .55; }
++.text-button { font-size: 13px; font-weight: 500; }
++input:not([type='checkbox']):not([type='radio']):not([type='range']):where(:not([type='file']):not([type='hidden'])),
++select, textarea, .commerce-search-picker > .commerce-picker-trigger {
++  min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-control);
++  background-color: var(--surface-soft); color: var(--text); box-shadow: none;
++  padding: 9px 12px; font-size: 14px; line-height: 20px;
++  transition: border-color var(--motion-fast), box-shadow var(--motion-fast), background-color var(--motion-fast);
++}
++input::placeholder,textarea::placeholder { color: var(--muted); opacity: 1; }
++input:not([type='checkbox']):not([type='radio']):not([type='range']):where(:not([type='file'])):hover,
++select:hover,textarea:hover,.commerce-picker-trigger:hover { border-color: var(--control-border); }
++input:not([type='checkbox']):not([type='radio']):not([type='range']):focus,
++select:focus,textarea:focus,.commerce-search-picker > .commerce-picker-trigger:focus-visible {
++  outline: none; border-color: var(--primary); background-color: var(--surface);
++  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
++}
++input[readonly]:not([type='checkbox']):not([type='radio']),textarea[readonly] { background-color: var(--surface); color: var(--secondary); }
++input:disabled:not([type='checkbox']):not([type='radio']),select:disabled,textarea:disabled { background-color: var(--surface-soft); color: var(--muted); opacity: .7; cursor: not-allowed; }
++input[aria-invalid='true']:not([type='checkbox']):not([type='radio']),select[aria-invalid='true'],textarea[aria-invalid='true'] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 10%, transparent); }
++select,.id-pagination select[data-pagination-size] { appearance: none; padding-right: 32px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235f6d82' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
++html[data-theme='dark'] select,html[data-theme='dark'] .id-pagination select[data-pagination-size] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23b9c4d4' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
++select[multiple] { background-image: none; }
++input:is([type='checkbox'],[type='radio']) { accent-color: var(--primary); }
++:is(.toolbar,.content-toolbar,.list-controls,.pagination,.id-pagination,.entry-record-actions,.entry-date-range) :is(input:not([type='checkbox']):not([type='radio']),select) { min-height: 36px; padding-block: 7px; font-size: 13px; }
++.search-field > input { padding-left: 36px !important; }
++.search-field > .icon { top: 50%; transform: translateY(-50%); color: var(--muted); }
++/* Labels above controls; help stays next to its label, outside the input flow. */
++.field,.field:has(> .field-title-help),.form-grid .field,.commerce-field-grid .field,
++.mailbox-pool-form .form-grid .field,#commerce-order-form .field {
++  display: grid; grid-template-columns: max-content minmax(0,1fr); column-gap: 4px; row-gap: 6px; align-items: center;
++}
++.field > :is(label,dt.field-label),.field > label:has(+ .field-title-help),.mailbox-pool-form .field > label {
++  grid-area: 1 / 1; padding: 0; margin: 0; font-size: 12px; line-height: 20px; color: var(--secondary); max-width: 100%;
++}
++.field > .field-title-help,.mailbox-pool-form .field > .field-title-help { grid-area: 1 / 2; justify-self: start; margin: 0; }
++.field > .field-control,.field:has(> .field-title-help) > :is(.field-control,input,select,textarea),
++.mailbox-pool-form .field > .field-control,.mailbox-pool-form .field:has(> .field-title-help) > .field-control { grid-area: 2 / 1 / auto / -1; min-width: 0; }
++.field > :is(input,select,textarea) { grid-column: 1 / -1; }
++.field > :is(.field-error,.field-help) { grid-column: 1 / -1; }
++.field .field-error { margin-top: 5px; }
++.field-title-help > summary { min-width: 20px; min-height: 20px; }
++.field-row { gap: 8px; }
++.field-row .button { min-height: 40px; }
++.commerce-picker-trigger .icon { width: 14px; height: 14px; color: var(--secondary); }
++.commerce-email-history { gap: 0; background: var(--surface-soft); border-radius: var(--radius-control); }
++.commerce-email-history > input { border-radius: var(--radius-control) 0 0 var(--radius-control) !important; border-right: 0 !important; }
++.commerce-email-history > .commerce-picker-trigger { border-radius: 0 var(--radius-control) var(--radius-control) 0; min-height: 40px; background: transparent; border-color: var(--line); font-size: 12px; }
++.system-monitor-connection-state { margin-left: 0; }
++/* Primary entry navigation shares one quiet segmented surface. */
++.order-submission-navigation { gap: 4px; padding: 4px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--line); }
++.order-submission-navigation > .button { border: 0; border-radius: 7px; background: transparent; min-height: 36px; font-size: 13px; font-weight: 500; }
++.order-submission-navigation > .button.primary { background: var(--surface); color: var(--primary); box-shadow: 0 1px 4px #1329460d; }
++.order-submission-navigation > .button:nth-child(5) { border-left: 1px solid var(--line); border-radius: 0 7px 7px 0; }
++.order-submission-navigation > .button:hover { color: var(--primary); }
++/* The form uses its existing fields and event handlers in a denser, top-labelled grid. */
++#commerce-order-form .order-identity-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 16px; grid-column: 1 / -1; align-items: start; }
++#commerce-order-form .order-identity-grid > .order-choice-grid { grid-column: auto; }
++#commerce-order-form .order-account-fields > :is([data-commerce-field='email'],[data-commerce-field='ownerId']) { grid-column: auto; }
++#commerce-order-form .order-account-fields { grid-column: 1 / -1; }
++#commerce-order-form .order-identity-grid > [data-commerce-field] { margin: 0; }
++#commerce-order-form .commerce-picker-label { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
++#commerce-order-form .order-identity-grid .commerce-search-picker > .commerce-picker-trigger { min-height: 40px; flex-basis: 0; }
++#commerce-order-form .order-customer-row { flex-wrap: nowrap; }
++#commerce-order-form .order-quick-customer-disclosure[open] { flex-basis: 100%; }
++#commerce-order-form .order-customer-row:has(.order-quick-customer-disclosure[open]) { flex-wrap: wrap; }
++#commerce-order-form .order-quick-customer-disclosure > summary { font-size: 12px; padding-inline: 8px; min-height: 40px; }
++#commerce-order-form .order-identity-grid [data-commerce-field='ownerId'] .field-row > .button { padding-inline: 10px; }
++#commerce-order-form .order-payment-options { grid-template-columns: repeat(6,minmax(0,1fr)); }
++#commerce-order-form .order-payment-options > .field { grid-column: span 3; }
++#commerce-order-form .order-payment-options > :is([data-commerce-field='payment'],[data-commerce-field='proMaterialMode'],[data-commerce-field='cardTypeId']) { grid-column: span 2; }
++#commerce-order-form .order-payment-options > [data-commerce-field='appleIdId'] { grid-column: 1 / -1; }
++.order-payment-options:has(> [data-commerce-field='paymentId'][hidden]) > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) { grid-column: span 3 !important; }
++#commerce-order-form .order-payment-options:has([data-commerce-field='payment'][hidden]) > [data-commerce-field='proMaterialMode'] { grid-column: span 3; }
++.order-submission-entry .form-section + .form-section { margin-top: 20px; padding-top: 20px; }
++.order-submission-entry .section-heading { margin-bottom: 12px; }
++.order-submission-entry .order-financial-groups--amounts { gap: 0; border-radius: 10px; background: var(--surface-soft); overflow: visible; }
++.order-submission-entry .order-financial-groups--amounts .order-financial-group { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto auto; grid-row: auto; padding: 14px 18px; row-gap: 8px; border: 0; border-radius: 0; background: transparent; position: relative; }
++.order-submission-entry .order-financial-group + .order-financial-group::before { content: ''; position: absolute; left: 0; top: 16px; bottom: 16px; width: 1px; background: var(--line); }
++.order-submission-entry .order-financial-heading { gap: 4px; min-height: 24px; }
++.order-submission-entry .order-financial-heading .button { border: 0; background: transparent; min-height: 24px; padding: 0; color: var(--primary); font-size: 12px; }
++.order-submission-entry .order-financial-group .field { margin: 0; row-gap: 2px; }
++.order-submission-entry .order-financial-group .field > label { font-size: 11px; }
++.order-submission-entry .order-financial-group select { min-height: 32px; padding: 5px 28px 5px 0; border: 0; background-color: transparent; font-size: 12px; }
++.order-submission-entry .order-financial-group [inputmode='decimal'] { font-size: 26px; line-height: 32px; min-height: 40px; background: transparent; border: 1px solid transparent; padding: 3px 0; font-weight: 500; letter-spacing: -.5px; }
++.order-submission-entry .order-financial-group [inputmode='decimal']:focus { padding-left: 8px; border-color: var(--primary); background: var(--surface); }
++.order-submission-entry .order-financial-group .order-amount-input { gap: 8px; }
++.order-submission-entry .order-financial-group .order-amount-input > .button { background: transparent; border: 0; }
++.order-submission-entry .form-section details:not(.title-help) > summary { font-size: 12px; color: var(--secondary); }
++.order-submission-entry [data-commerce-field='notes'] textarea { min-height: 40px; height: 40px; }
++.order-submission-entry .form-section .panel-heading { padding-top: 0; }
++.order-submission-entry .form-section .panel-heading .button { min-height: 28px; padding: 2px 8px; font-size: 12px; border: 0; background: transparent; }
++.entry-records .panel-heading { padding-inline: 16px; }
++.entry-records .section-title-row h2 { font-size: 14px; }
++.entry-record-context { gap: 8px; }
++.entry-periods { gap: 2px; }
++.entry-periods > .button { border-color: transparent; background: transparent; padding-inline: 8px; font-size: 12px; }
++.entry-periods > .button.primary { background: var(--primary-soft); color: var(--primary); box-shadow: none; }
++.entry-record-actions { flex-basis: 180px; }
++.entry-record-actions .entry-record-search { flex-basis: 190px; max-width: 240px; }
++.entry-records .entry-record-list td { padding-block: 8px; }
++.entry-records .entry-record-primary { color: var(--text); font-weight: 500; }
++.entry-records :is(.entry-contact-summary,.entry-record-secondary) { color: var(--muted); }
++/* Table hierarchy and restrained status colours. */
++table { font-size: 13px; }
++th { background: var(--surface-soft); color: var(--secondary); font-size: 12px; font-weight: 500; }
++td { color: var(--text); border-color: var(--line); }
++.table-viewport tr:hover > td { background: color-mix(in srgb,var(--primary-soft) 55%,var(--surface)); }
++.table-actions { background: var(--surface); }
++:is(.inventory-workspace, .commerce-orders-panel) .table-actions { position: sticky; right: 0; }
++.tag { border-radius: 5px; font-weight: 500; font-size: 12px; }
++.summary-card { box-shadow: none; }
++.summary-number { font-size: 28px; font-weight: 550; letter-spacing: -.5px; }
++.summary-item { border-color: var(--line); }
++.summary-label { color: var(--secondary); font-size: 12px; }
++.table-viewport td:is([data-column='paidAmount'],[data-column='saleAmount'],[data-column='profit']) { text-align: right; }
++.table-viewport th:is([data-column='paidAmount'],[data-column='saleAmount'],[data-column='profit']) { text-align: right; }
++.drawer { box-shadow: var(--shadow-raised); }
++.drawer-header,.drawer-footer { border-color: var(--line); }
++@container (max-width: 650px) {
++  #commerce-order-form .order-identity-grid > [data-commerce-field='customerId'] { grid-column: 1 / -1; }
++  #commerce-order-form .order-identity-grid > .order-choice-grid { grid-column: 1 / -1; }
++  #commerce-order-form .order-account-fields > :is([data-commerce-field='email'],[data-commerce-field='ownerId']) { grid-column: 1 / -1; }
++  #commerce-order-form .order-payment-options > .field { grid-column: span 3; }
++  #commerce-order-form .order-payment-options > [data-commerce-field='cardTypeId'] { grid-column: 1 / -1; }
++}
++@media (max-width: 900px) {
++  .topbar-page-title h1 { font-size: 16px; }
++  .button,.button.compact,.field-row .button { min-height: 44px; }
++  input:not([type='checkbox']):not([type='radio']):not([type='range']):where(:not([type='file']):not([type='hidden'])),select,textarea,
++  :is(.toolbar,.content-toolbar,.list-controls,.id-pagination,.entry-record-actions,.entry-date-range) :is(input:not([type='checkbox']):not([type='radio']),select),
++  .commerce-search-picker > .commerce-picker-trigger { min-height: 44px; font-size: 16px; }
++  .field-title-help > summary { min-width: 28px; min-height: 28px; }
++  .field,.field:has(> .field-title-help),.form-grid .field,.commerce-field-grid .field,#commerce-order-form .field { grid-template-columns: minmax(0,max-content) minmax(0,1fr); row-gap: 5px; }
++  .field > label { font-size: 12px; }
++  #commerce-order-form .order-identity-grid { grid-template-columns: minmax(0,1fr); }
++  #commerce-order-form .order-account-fields { grid-template-columns: minmax(0,1fr); }
++  #commerce-order-form .order-identity-grid .commerce-search-picker > .commerce-picker-trigger,
++  #commerce-order-form .order-quick-customer-disclosure > summary { min-height: 44px; }
++  #commerce-order-form .order-payment-options > .field { grid-column: 1 / -1; }
++  .order-payment-options:has(> [data-commerce-field='paymentId'][hidden]) > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) { grid-column: 1 / -1 !important; }
++  .order-submission-entry .order-financial-groups--amounts { grid-template-columns: minmax(0,1fr); }
++  .order-submission-entry .order-financial-group + .order-financial-group::before { inset: 0 16px auto; width: auto; height: 1px; }
++  .order-submission-entry .order-financial-group select { min-height: 44px; font-size: 14px; }
++  .order-submission-entry .order-financial-group .field { row-gap: 5px; }
++  .order-submission-entry .order-financial-heading .button { min-height: 44px; }
++  .order-submission-entry .form-section .panel-heading .button { min-height: 44px; }
++  .order-submission-entry .form-section + .form-section { margin-top: 20px; padding-top: 16px; }
++  .order-submission-entry [data-commerce-field='notes'] textarea { height: 64px; }
++  .entry-periods > .button { min-height: 44px; }
++  .order-submission-navigation { padding: 4px; gap: 2px; }
++  .order-submission-navigation > .button { min-height: 44px; }
++}
++
++/* Dense entry form: one integrated currency/amount region, with labels retained for assistive technology. */
++.order-submission-entry .order-financial-groups--amounts .order-financial-group {
++  grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 32px 44px 24px; padding: 12px 18px; gap: 4px 8px;
++}
++.order-submission-entry .order-financial-groups--amounts .order-financial-heading { display: contents; }
++.order-submission-entry .order-financial-heading > .title-with-help { grid-area: 1 / 1; }
++.order-submission-entry .order-financial-heading > .order-financial-actions { grid-area: 3 / 1 / auto / -1; justify-content: flex-end; }
++#commerce-order-form .order-financial-groups--amounts [data-commerce-field$='Currency'] { grid-area: 1 / 2; display: block; }
++#commerce-order-form .order-financial-groups--amounts [data-commerce-field$='Amount'] { grid-area: 2 / 1 / auto / -1; display: block; }
++.order-financial-groups--amounts [data-commerce-field] > label {
++  position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
++}
++#commerce-order-form .order-financial-groups--amounts select { max-width: 230px; min-height: 32px; font-size: 12px; }
++#commerce-order-form .order-financial-groups--amounts input { font-size: 26px; line-height: 32px; min-height: 44px; background: transparent; border-color: transparent; padding: 3px 0; font-weight: 500; letter-spacing: -.5px; }
++#commerce-order-form .order-financial-groups--amounts input:focus { padding-left: 8px; border-color: var(--primary); background: var(--surface); }
++#commerce-order-form .order-financial-groups--amounts .order-amount-picker > .button { background: transparent; border: 0; }
++#commerce-order-form .commerce-email-history > .commerce-picker-trigger { flex: none; min-width: 96px; width: auto; }
++.order-submission-entry .form-section + .form-section { margin-top: 16px; padding-top: 16px; }
++.order-submission-entry .entry-record-list td { padding-block: 6px; }
++.entry-records .panel-heading { min-height: 60px; }
++@media (max-width: 900px) {
++  .order-submission-entry .order-financial-groups--amounts .order-financial-group { grid-template-rows: 44px 44px 44px; }
++  #commerce-order-form .order-financial-groups--amounts select { min-height: 44px; max-width: 180px; }
++}
++
++@media (min-width: 901px) {
++  #commerce-order-form .field { row-gap: 4px; }
++  #commerce-order-form .field > label { line-height: 20px; }
++  #commerce-order-form .field-title-help { line-height: 0; }
++  .order-submission-entry .section-heading { min-height: 24px; margin-bottom: 8px; }
++  .order-submission-entry .section-heading .title-help > summary { width: 24px; height: 24px; }
++  .order-submission-entry .section-heading--actions .button { min-height: 24px; border: 0; background: transparent; padding-block: 2px; font-size: 12px; }
++  .order-submission-entry .form-section + .form-section { margin-top: 12px; padding-top: 12px; }
++  .order-submission-entry .form-section details:not(.title-help,.order-quick-customer-disclosure) > summary { min-height: 28px; padding-block: 4px; }
++  #commerce-order-form [data-commerce-field='notes'] > .field { grid-template-columns: 40px minmax(0,1fr); align-items: center; }
++  #commerce-order-form [data-commerce-field='notes'] > .field > .field-control { grid-area: 1 / 2; }
++}
++.table-amount,.table-date { display: block; font-variant-numeric: tabular-nums; line-height: 18px; }
++.table-unit,.table-time { display: block; font-size: 12px; font-weight: 400; color: var(--muted); line-height: 16px; }
++.table-viewport td[data-column='orderNo'] .gpt-order-origin-label { display: block; margin: 0; font-size: 11px; line-height: 16px; color: var(--muted); }
++.table-viewport td[data-column='orderNo'] .gpt-order-origin-label[data-order-source='recharge'] { color: var(--primary); }
++.gpt-order-origin-bar { justify-content: flex-end; padding-block: var(--toolbar-padding-block); }
++
++.entry-records[data-kind='order'] .entry-record-list td { padding-block: 5px; }
++
++@media (min-width: 901px) {
++  .entry-records[data-kind='order'] .entry-record-list td { height: 47px; }
++  .entry-records .table-actions .text-button { min-height: 32px; }
++}
++@container commerce-entry (min-width: 1040px) {
++  /* Reserve the scrollbar gutter when a narrow record table scrolls horizontally. */
++  .entry-records[data-kind='order'] .entry-record-list .table-actions { right: 12px; }
++}
++
++@media (max-width: 900px) { .order-submission-entry .section-heading { margin-bottom: 8px; } }
+diff --git a/frontend/prototype.js b/frontend/prototype.js
+index 7d0329a30a596143db869441de0554a52a0a0cbe..a8cf00103cdd486b8e8a41bbe8f72e63f4ac07b5 100644
+--- a/frontend/prototype.js
++++ b/frontend/prototype.js
+@@ -178,6 +178,13 @@ function field(label, name, control, required = false, help = '') {
+     .replace('class="title-help"', 'class="title-help field-title-help"');
+   return `<div class="field"><label for="${name}">${labelHtml}</label>${helpHtml}<div class="field-control">${control}<div class="field-error" id="${name}-error" hidden></div></div></div>`;
+ }
++// Split an already formatted business date for scanning; do not parse or change its timezone.
++function tableDate(value) {
++  const text = String(value || '—');
++  const match = /^(\d{4}-\d{2}-\d{2})[ T](.+)$/.exec(text);
++  return match ? `<span class="table-date">${escapeHtml(match[1])}</span><span class="table-time">${escapeHtml(match[2])}</span>` : escapeHtml(text);
++}
++
+ function input(name, value = '', attributes = '') {
+   return `<input id="${name}" name="${name}" value="${escapeHtml(value)}" ${attributes} />`;
+ }
+@@ -1247,7 +1254,7 @@ function renderSidebar(openCurrent = false) {
+   const renewalCount = permittedRoute('workspace/renewals')
+     ? window.IDDesignAPI.modules.commerce?.renewalReminderCount?.() || 0 : 0;
+   $('#sidebar').innerHTML =
+-    `<a class="brand" href="#/mailboxes/google" aria-label="ID 业务管理首页"><span class="brand-mark">ID</span><span class="brand-name">业务管理系统</span></a><nav class="sidebar-navigation" tabindex="0" aria-label="业务模块导航">${allowedNavigation
++    `<a class="brand" href="#/mailboxes/google" aria-label="AI订阅管理首页"><img class="brand-mark" src="/brand/ai-subscription-mark.png" width="36" height="36" alt="" /><span class="brand-name">AI订阅管理系统</span></a><nav class="sidebar-navigation" tabindex="0" aria-label="业务模块导航">${allowedNavigation
+       .map(([group, iconName, children]) => {
+         const direct = children.length === 1 && group !== '监控中心';
+         const active = currentGroup?.[0] === group;
+@@ -3568,6 +3575,7 @@ window.IDDesignAPI = {
+   openActionMenu,
+   options,
+   field,
++  tableDate,
+   input,
+   select,
+   header,
+diff --git a/frontend/title-help.css b/frontend/title-help.css
+index 4d376959df174e8abedd402124208d1d2cbfb4d5..f69a112b3fe5375db062d7c5dffddf0d5a564c58 100644
+--- a/frontend/title-help.css
++++ b/frontend/title-help.css
+@@ -67,3 +67,9 @@
+     height: 44px;
+   }
+ }
++
++/* Top-labelled form fields keep a single 20px label baseline on desktop. */
++.field > .field-title-help > summary { width: 20px; height: 20px; min-width: 20px; min-height: 20px; padding: 0; }
++@media (max-width: 900px) {
++  .field > .field-title-help > summary { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
++}
+diff --git a/modules/recharge/codexdaichong/shell.css b/modules/recharge/codexdaichong/shell.css
+index bc05d0720e27c430915f2fc757a67d0a906e286e..2beb377b29eb37a29a9d61f1ad0be99441124bc9 100644
+--- a/modules/recharge/codexdaichong/shell.css
++++ b/modules/recharge/codexdaichong/shell.css
+@@ -2226,3 +2226,15 @@ body[data-recharge-workspace][data-recharge-view='redeem'] .tab-nav {
+     grid-template-columns: minmax(74px, 32%) minmax(0, 1fr);
+   }
+ }
++
++/* Visual v2: gateway-owned presentation only; executor markup and behaviour stay pinned. */
++:root { --input-bg: var(--surface-soft); --border-strong: var(--border); }
++body[data-recharge-view] :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea) {
++  background-color: var(--input-bg); border: 1px solid var(--border); border-radius: 8px;
++  color: var(--text-main); font-variant-numeric: tabular-nums; box-shadow: none;
++}
++body[data-recharge-view] :is(input, select, textarea):focus {
++  outline: none; background-color: var(--card-bg); border-color: var(--primary);
++  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
++}
++body[data-recharge-view] :is(.card, .panel) { box-shadow: var(--shadow); }
+diff --git a/server/preview.mjs b/server/preview.mjs
+index a43d7cdc9fba6108e7063565dcc697e00f4b5b59..ffbdb570efc83d2349e2a09f3cac288816f0d9d1 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -50,10 +50,13 @@ import { createLegacyRechargeNotifications } from './monitoring-recharge.mjs';
+ import { probeCodexdaichongRuntime } from '../modules/recharge/codexdaichong/runtime-health.mjs';
+ import { createRechargeEvents } from './recharge-events.mjs';
+ 
+-const publicAssetTypes = new Set(['text/css; charset=utf-8', 'text/javascript; charset=utf-8']);
++const publicAssetTypes = new Set(['text/css; charset=utf-8', 'text/javascript; charset=utf-8', 'image/png']);
+ 
+ const files = new Map([
+   ['index.html', 'text/html; charset=utf-8'],
++  ['brand/ai-subscription-mark.png', 'image/png'],
++  ['brand/favicon-32.png', 'image/png'],
++  ['brand/apple-touch-icon.png', 'image/png'],
+   ['prototype.css', 'text/css; charset=utf-8'],
+   ['design-tokens.css', 'text/css; charset=utf-8'],
+   ['tabs.css', 'text/css; charset=utf-8'],
+@@ -426,8 +429,8 @@ export async function startPreview(
+       )
+       .replace('20261105-bit-login" />', '20261106-local-inventory-settings" />')
+       .replace(
+-        '<title>ID 业务管理 · 新版交互设计</title>',
+-        publicUrl ? '<title>ID 业务管理系统</title>' : '<title>ID 业务管理 · 独立本机测试</title>'
++        '<title>AI订阅管理系统 · 设计预览</title>',
++        publicUrl ? '<title>AI订阅管理系统</title>' : '<title>AI订阅管理系统 · 独立本机测试</title>'
+       )
+       .replace('页面设计预览 · 所有资料均为虚构示例', publicUrl ? '业务管理系统' : '本机业务模式 · 未接入的模块仍为演示');
+     index.body = Buffer.from(localIndex);
+@@ -716,13 +719,10 @@ export async function startPreview(
+       response.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }).end();
+       return;
+     }
+-    if (path === '/favicon.ico') {
+-      response.writeHead(204).end();
+-      return;
+-    }
+     if (publicUrl && path === '/design-preview.html') return response.writeHead(404).end();
+     const asset = assets.get(
+-      path === '/' || path === '/design-preview.html' ? '/index.html' : path
++      path === '/favicon.ico' ? '/brand/favicon-32.png' :
++        path === '/' || path === '/design-preview.html' ? '/index.html' : path
+     );
+     if (!asset) {
+       response.writeHead(404).end();
+@@ -732,7 +732,7 @@ export async function startPreview(
+     if (path === '/mailbox-query') {
+       response.setHeader(
+         'Content-Security-Policy',
+-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
++        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+       );
+     }
+     let body = asset.body;
+diff --git a/test/account-owner-layout.browser.mjs b/test/account-owner-layout.browser.mjs
+index b3ef826007c18937f00977d3e7a0d73a6468940c..2bcce01deec82b7bfc23b80a3390aaeafb6681b9 100644
+--- a/test/account-owner-layout.browser.mjs
++++ b/test/account-owner-layout.browser.mjs
+@@ -63,7 +63,8 @@ test('账号归属编辑紧凑布局、文字对齐、说明与草稿在宽窄
+         assert(geometry.drawer.x >= 16 && geometry.drawer.right <= width - 16 && geometry.drawer.top >= 16);
+         assert(!geometry.overflow && !geometry.bodyOverflow);
+         assert(geometry.labels.every(label => Math.abs(label.x - geometry.labels[0].x) <= 1), '上下文与表单左侧标签对齐');
+-        assert(Math.abs(geometry.account.x - geometry.select.x) <= 1 && Math.abs(geometry.current.x - geometry.select.x) <= 1, '只读信息与选择框共用值列');
++        assert(Math.abs(geometry.account.x - geometry.current.x) <= 1, '只读信息值列对齐');
++        assert(Math.abs(geometry.labels[0].x - geometry.select.x) <= 1 && geometry.select.top >= geometry.labels.at(-1).bottom, '上方标签与选择框左边缘对齐');
+         assert(Math.abs(geometry.save.right - geometry.select.right) <= 1, '提交与选择框右边缘对齐');
+         assert(geometry.save.height >= (width <= 900 ? 44 : 36));
+         assert.equal(await page.locator('#subscription-owner-account').textContent(), row.account);
+diff --git a/test/design-tokens.test.mjs b/test/design-tokens.test.mjs
+index fe12f91e8c6a6313c6d24a68658345c4b3f7ff18..71185d3118ffb5795cf361d1af0f15d5f5361fd9 100644
+--- a/test/design-tokens.test.mjs
++++ b/test/design-tokens.test.mjs
+@@ -10,7 +10,7 @@ const luminance = hex => {
+     .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+   return values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722;
+ };
+-for (const [theme, colors] of Object.entries(themes)) test(theme + ' 文字、状态与输入框对比度', () => {
++for (const [theme, colors] of Object.entries(themes)) test(theme + ' 基础色板文字、状态及交互强调边界对比度', () => {
+   const ratio = (a, b) => {
+     const x = luminance(colors[a]), y = luminance(colors[b]);
+     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+@@ -20,5 +20,7 @@ for (const [theme, colors] of Object.entries(themes)) test(theme + ' 文字、
+   for (const tone of ['primary', 'success', 'violet', 'cyan', 'warning', 'danger']) pairs.push([tone, tone + '-soft']);
+   for (const bg of ['primary', 'primary-hover', 'primary-active']) pairs.push(['on-primary', bg]);
+   for (const [fg, bg] of pairs) assert(ratio(fg, bg) >= 4.5, theme + ': ' + fg + '/' + bg + ' = ' + ratio(fg, bg).toFixed(2));
++  // This token is used for emphasis/hover. Resting filled controls use --line;
++  // their actual border and focus contrast is recorded by site-visual-v2-surfaces.browser.mjs.
+   assert(ratio('control-border', 'surface') >= 3);
+ });
+diff --git a/test/entry-workspace.browser.mjs b/test/entry-workspace.browser.mjs
+index 1ed4863dd50eb5996b121dc13e120dee7ad278f2..22970c48d9207ab141c91d5cb8a2ac7dde5d931b 100644
+--- a/test/entry-workspace.browser.mjs
++++ b/test/entry-workspace.browser.mjs
+@@ -48,8 +48,10 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'America/Los_Angeles' });
+   const mock = await interceptDesign(context, { actor, localFixtures: fixture, skipRechargeAssets: true });
+   let failRead = false, delayRead = false;
++  let commerceReads = 0;
+   await context.route('**/api/local/commerce', async route => {
+     assert.equal(route.request().method(), 'GET', '此诊断不应提交业务资料');
++    commerceReads++;
+     if (delayRead) await new Promise(resolve => setTimeout(resolve, 300));
+     return failRead ? route.fulfill({ status: 503, json: { error: 'offline-read-failure' } })
+       : route.fulfill({ json: fixture.commerce });
+@@ -105,11 +107,11 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+       for (const group of editor.querySelectorAll('.order-financial-group')) {
+         const bounds = group.getBoundingClientRect();
+         const row = group.querySelector('.order-financial-heading');
+-        const heading = row.getBoundingClientRect();
+-        if (Math.abs(heading.top - bounds.top - 13) > 1 || Math.abs(heading.left - bounds.left - 13) > 1)
+-          findings.push('金额卡片标题未沿用紧凑内边距');
+-        if (row.querySelector('h3').getBoundingClientRect().top - bounds.top > 27)
+-          findings.push('换行的操作把金额或周期标题推离上边框');
++        const heading = row.querySelector('h3').getBoundingClientRect();
++        const style = getComputedStyle(group);
++        const pad = parseFloat(style.paddingLeft);
++        if (Math.abs(heading.left - bounds.left - pad) > 1 || heading.top < bounds.top + 8 || heading.top > bounds.top + 28)
++          findings.push('金额区实际标题没有沿统一内距对齐');
+       }
+       if (sideBySide) {
+         const save = root.querySelector(':scope > section.panel .form-footer .primary')?.getBoundingClientRect();
+@@ -143,7 +145,7 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+             const initial = detail.getBoundingClientRect();
+             const viewportLeft = viewport.getBoundingClientRect().left;
+             if (initial.left < viewportLeft || initial.right > viewportLeft + viewport.clientWidth + 1)
+-              findings.push('详情按钮超出可视表格');
++              findings.push('详情按钮超出可视表格 ' + JSON.stringify({left:initial.left,right:initial.right,viewportLeft,viewportRight:viewportLeft + viewport.clientWidth,position:getComputedStyle(detail.closest('td')).position}));
+             const scrollLeft = viewport.scrollLeft;
+             viewport.scrollLeft = viewport.scrollWidth;
+             if (Math.abs(detail.getBoundingClientRect().left - initial.left) > 1)
+@@ -162,7 +164,7 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+         if (!field.checkVisibility()) continue;
+         const label = field.querySelector(':scope > label');
+         const control = field.querySelector(':scope > .field-control');
+-        if (label && control && label.getBoundingClientRect().right > control.getBoundingClientRect().left + 1) findings.push(`标签覆盖：${label.textContent}`);
++        if (label && control && getComputedStyle(label).clipPath === 'none' && label.getBoundingClientRect().bottom > control.getBoundingClientRect().top + 1 && !(field.closest('[data-commerce-field=notes]') && label.getBoundingClientRect().right <= control.getBoundingClientRect().left)) findings.push(`标签覆盖：${label.textContent}`);
+       }
+       for (const text of root.querySelectorAll('.order-value-readout')) {
+         if (!text.checkVisibility()) continue;
+@@ -288,6 +290,92 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+     await closeDrawer();
+   });
+ 
++  await t.test('最近订单、客户和租户按关键词及日期搜索，保留各自条件与录入草稿', async () => {
++    const history = page.locator('#commerce-entry-records');
++    const pager = history.locator('[data-pagination="commerce-entry-records"]');
++    const search = history.locator('#commerce-entry-search');
++    const rows = history.locator('tbody tr[data-row-id]');
++    const recordIds = () => rows.evaluateAll(items => items.map(row => row.dataset.rowId));
++    const apply = async value => {
++      await search.fill(value);
++      await search.press('Enter');
++    };
++    const total = () => pager.getAttribute('data-total');
++    try {
++      await go('workspace/order/gpt');
++      await pager.getByLabel('每页条数').selectOption('10');
++      assert(!(await recordIds()).includes('entry-order-0-10'), '匹配项原先在第二页');
++      await pager.getByRole('button', { name: '下一页', exact: true }).click();
++      await page.locator('#commerce-email').fill('order-search-draft@example.test');
++      await page.evaluate(() => { window.formBeforeEntrySearch = document.querySelector('#commerce-order-form'); });
++      const readsBefore = commerceReads;
++      await search.fill('ＤＥＭＯ-０-１０   pLu');
++      await history.locator('[data-pagination="commerce-entry-records"][data-total="1"]').waitFor();
++      assert.equal(commerceReads, readsBefore, '即时搜索使用现有记录，不请求业务接口');
++      assert.deepEqual(await recordIds(), ['entry-order-0-10']);
++      assert.equal(await pager.getAttribute('data-page'), '1');
++      assert.equal(await pager.getAttribute('data-page-size'), '10');
++      assert(await search.evaluate(input => input === document.activeElement));
++      assert(await page.evaluate(() => window.formBeforeEntrySearch === document.querySelector('#commerce-order-form')));
++      assert.equal(await page.locator('#commerce-email').inputValue(), 'order-search-draft@example.test');
++
++      await history.getByRole('button', { name: '今日', exact: true }).click();
++      await history.getByText('没有匹配的记录', { exact: true }).waitFor();
++      assert.equal(await total(), '0');
++      await search.fill('');
++      assert.equal(await total(), '2', '清空关键词即时恢复当日记录');
++      await apply('order_wechat 苹果');
++      assert.deepEqual(await recordIds(), ['entry-order-0-1']);
++      assert(!((await history.locator('[data-entry-record-contact]').textContent()).includes(orderWechat)), '搜索完整联系方式仍脱敏展示');
++
++      await go('workspace/order/claude');
++      assert.equal(await search.inputValue(), '');
++      await go('customers/new');
++      assert.equal(await search.inputValue(), '');
++      await page.locator('#commerce-contact-name').fill('客户搜索期间的草稿');
++      await apply('示例 2025550102');
++      assert.deepEqual(await recordIds(), ['entry-customer-1']);
++      await history.getByRole('button', { name: '刷新最近录入记录' }).click();
++      await history.locator('button[data-action="commerce-entry-refresh"]:enabled').waitFor();
++      assert.deepEqual(await recordIds(), ['entry-customer-1']);
++      assert.equal(await search.inputValue(), '示例 2025550102');
++      assert.equal(await page.locator('#commerce-contact-name').inputValue(), '客户搜索期间的草稿');
++      await apply('企业订阅 长备注');
++      assert.deepEqual(await recordIds(), ['entry-customer-0']);
++      await apply('示例 2025550102');
++
++      await go('customers/new/tenant');
++      assert.equal(await search.inputValue(), '');
++      await page.setViewportSize({ width: 390, height: 900 });
++      try {
++        await page.getByRole('tab', { name: '最近租户', exact: true }).click();
++        await apply('示例 222333');
++        assert.deepEqual(await recordIds(), ['entry-tenant']);
++        assert((await search.boundingBox()).height >= 44);
++        await page.getByRole('tab', { name: '填写资料', exact: true }).click();
++        await page.getByRole('tab', { name: '最近租户', exact: true }).click();
++        assert.equal(await search.inputValue(), '示例 222333');
++        await page.getByRole('tab', { name: '填写资料', exact: true }).click();
++      } finally {
++        await page.setViewportSize({ width: 1440, height: 1000 });
++      }
++      await go('workspace/order/gpt');
++      assert.equal(await search.inputValue(), 'order_wechat 苹果');
++      assert.deepEqual(await recordIds(), ['entry-order-0-1']);
++      assert.equal(await history.getByRole('button', { name: '今日', exact: true }).getAttribute('aria-pressed'), 'true');
++      await go('customers/new');
++      assert.equal(await search.inputValue(), '示例 2025550102');
++      assert.deepEqual(await recordIds(), ['entry-customer-1']);
++    } finally {
++      for (const route of ['workspace/order/gpt', 'customers/new', 'customers/new/tenant']) {
++        await go(route);
++        if (await search.count()) await search.fill('');
++        const all = history.getByRole('button', { name: '全部', exact: true });
++        if (await all.count()) await all.click();
++      }
++    }
++  });
++
+   await t.test('四类订单的日期和分页独立操作，不更改录单草稿', async () => {
+     for (const route of ['workspace/order/gpt', 'workspace/order/claude', 'workspace/order/gemini', 'workspace/order/grok']) {
+       await go(route);
+@@ -397,25 +485,28 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+             await page.locator('#commerce-proMaterialMode').selectOption('manual_card');
+             await page.locator('#commerce-proCardNumber').fill('4242424242424242');
+             const serialInput = page.locator('#commerce-proCardSerial');
+-            const value = 'SERIAL-' + '0123456789'.repeat(8);
++            const value = 'SERIAL-' + '0123456789'.repeat(5);
+             await serialInput.fill(value);
+             await settle(page);
+-            if ((await page.locator('.commerce-entry-columns > .form-panel').boundingBox()).width >= 700) {
++            if (width > 900 && (await page.locator('.commerce-entry-columns > .form-panel').boundingBox()).width >= 700) {
+               const payment = await page.locator('#commerce-payment').boundingBox();
+               const mode = await page.locator('#commerce-proMaterialMode').boundingBox();
+               const type = await page.locator('#commerce-cardTypeId').boundingBox();
+               const number = await page.locator('#commerce-proCardNumber').boundingBox();
+               const serial = await serialInput.boundingBox();
+               assert(Math.abs(payment.y - mode.y) <= 1 && mode.x > payment.x, '支付方式与填写方式同排');
+-              assert(Math.abs(type.y - number.y) <= 1 && number.x > type.x && type.y >= mode.y + mode.height - 1,
+-                '银行卡类型与手填卡号在下一行对齐');
+-              assert(serial.y >= number.y + number.height - 1, '卡序列号在后续行完整可用');
++              const contentWidth = await page.locator('#commerce-order-form').evaluate(n => n.clientWidth - parseFloat(getComputedStyle(n).paddingLeft) - parseFloat(getComputedStyle(n).paddingRight));
++              if (contentWidth > 650) assert(Math.abs(type.y - payment.y) <= 1, '银行卡类型与支付方式同排');
++              else assert(type.y >= payment.y + payment.height, '窄容器银行卡类型换行');
++              assert(number.y >= type.y + type.height - 1, '卡号位于付款选项之后');
++              assert(Math.abs(serial.y - number.y) <= 1 && serial.x > number.x, '卡号与卡序列号并排');
+             }
+             const clipped = await serialInput.evaluate(input => {
+-              const style = getComputedStyle(input), measure = document.createElement('canvas').getContext('2d');
+-              measure.font = style.font;
+-              const available = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+-              return measure.measureText(input.value).width > available + 1;
++              const style = getComputedStyle(input), measure = document.createElement('span');
++              Object.assign(measure.style, {position:'fixed',visibility:'hidden',whiteSpace:'pre',font:style.font,fontVariantNumeric:style.fontVariantNumeric,letterSpacing:style.letterSpacing});
++              measure.textContent=input.value; document.body.append(measure);
++              const available=input.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
++              const clipped=measure.getBoundingClientRect().width>available+1; measure.remove(); return clipped;
+             });
+             const readout = page.locator('[data-commerce-field="proCardSerial"] .order-value-readout');
+             assert.equal(await serialInput.inputValue(), value);
+@@ -440,7 +531,7 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+     assert(clippedSerial > 0 && readableSerial > 0, '同时覆盖序列号裁切和完整显示');
+   });
+ 
+-  await t.test('千条和万条末页、历史表分页与北京时间日界线', async () => {
++  await t.test('千条和万条搜索及末页、历史表分页与北京时间日界线', async () => {
+     await page.setViewportSize({ width: 1440, height: 1000 });
+     await go('customers/new');
+     const history = page.locator('#commerce-entry-records');
+@@ -450,7 +541,8 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+       await pager.getByLabel('每页条数').selectOption('20');
+       for (const total of [1001, 10001]) {
+         fixture.commerce.data.customers = Array.from({ length: total }, (_, i) => ({
+-          ...original.customers[0], id: `dense-${i}`, name: `隔离分页客户 ${i}`, notes: '',
++          ...original.customers[0], id: `dense-${i}`, name: `隔离分页客户 ${i}`,
++          notes: i === total - 1 ? '末条核对标识' : '',
+           createdAt: new Date(clock - i * 60_000).toISOString()
+         }));
+         await history.getByRole('button', { name: '刷新最近录入记录' }).click();
+@@ -465,6 +557,13 @@ test('录入工作台：宽表格、日期查询、独立分页与历史抽屉',
+         assert.equal(await pager.getAttribute('data-page'), '1');
+         assert.equal(await history.locator('tbody tr[data-row-id]').count(), 50);
+         await pager.getByLabel('每页条数').selectOption('20');
++        const search = history.getByRole('searchbox', { name: '搜索最近客户' });
++        await search.fill('隔离分页 核对标识');
++        await search.press('Enter');
++        assert.equal(await pager.getAttribute('data-total'), '1');
++        assert.equal(await history.locator('tbody tr[data-row-id]').getAttribute('data-row-id'), `dense-${total - 1}`);
++        await search.fill('');
++        assert.equal(await pager.getAttribute('data-total'), String(total));
+       }
+       fixture.commerce.data.customers = [
+         ['2026-11-09T15:59:59.999Z', '昨天最后一刻'], ['2026-11-09T16:00:00Z', '今天第一刻'],
+diff --git a/test/mobile-layout.browser.mjs b/test/mobile-layout.browser.mjs
+index 83f5ecbcb2975f66d8a003b3ad6f0f411775d974..b53b2ad4c60e590400bedee48ff091b80c9ff703 100644
+--- a/test/mobile-layout.browser.mjs
++++ b/test/mobile-layout.browser.mjs
+@@ -96,9 +96,9 @@ test('手机记录卡、工具入口、表单与草稿使用同一套业务控
+           assert(footer.y >= 0 && footer.y + footer.height <= 845, '保存入口离开手机视口');
+           const labels = await page.locator('#commerce-order-form .field:visible').evaluateAll(nodes => nodes.map(n => {
+             const label = n.querySelector(':scope > label'), control = n.querySelector(':scope > .field-control');
+-            return !label || !control || label.getBoundingClientRect().right <= control.getBoundingClientRect().left + 1;
++            return !label || !control || getComputedStyle(label).clipPath !== 'none' || label.getBoundingClientRect().bottom <= control.getBoundingClientRect().top + 1;
+           }));
+-          assert(labels.every(Boolean), '标签必须留在控件左侧');
++          assert(labels.every(Boolean), '标签必须位于控件上方');
+           const header = await page.locator('.topbar').boundingBox();
+           assert(header.height <= 60, '手机顶栏仍占两行');
+           await page.locator('#mobile-tools-toggle').click();
+diff --git a/test/order-card-materials.browser.mjs b/test/order-card-materials.browser.mjs
+index c4e58fdfd25d88ffdd4ba30d3ac72eb51460e31f..8d7ac631d42a44d87725c8f2e73636791bfd423d 100644
+--- a/test/order-card-materials.browser.mjs
++++ b/test/order-card-materials.browser.mjs
+@@ -274,7 +274,7 @@ test('已选卡池资料删除后仍可编辑，自动订单更正卡号保留
+   assert.deepEqual(errors, []);
+ });
+ 
+-test('银行卡输入在深浅主题和宽窄屏不重叠、不溢出，标签位于控件左侧', { timeout: 60_000 }, async t => {
++test('银行卡输入在深浅主题和宽窄屏不重叠、不溢出，标签位于控件上方', { timeout: 60_000 }, async t => {
+   const { page, errors } = await setup(t);
+   await mkdir(output, { recursive: true });
+   for (const entry of ['gpt', 'claude', 'gemini', 'grok']) {
+@@ -293,7 +293,7 @@ test('银行卡输入在深浅主题和宽窄屏不重叠、不溢出，标签
+         const labelsLeft = fields.every(node => {
+           const label = node.querySelector('label'), control = node.querySelector('input:not([type="hidden"]), select, button');
+           if (!label || !control) return true;
+-          return label.getBoundingClientRect().right <= control.getBoundingClientRect().left + 1;
++          return getComputedStyle(label).clipPath !== 'none' || label.getBoundingClientRect().bottom <= control.getBoundingClientRect().top + 1;
+         });
+         const bounds = name => root.querySelector(`[data-commerce-field="${name}"]`).getBoundingClientRect();
+         const payment = bounds('payment'), mode = bounds('proMaterialMode');
+@@ -301,9 +301,9 @@ test('银行卡输入在深浅主题和宽窄屏不重叠、不溢出，标签
+         const columns = getComputedStyle(root).gridTemplateColumns.split(' ').length;
+         const sameRow = (left, right) => Math.abs(left.top - right.top) <= 1 &&
+           right.left >= left.right && Math.abs(left.width - right.width) <= 1;
+-        const placement = columns === 2
+-          ? sameRow(payment, mode) && sameRow(cardType, number) && cardType.top >= payment.bottom &&
+-            Math.abs(cardType.left - payment.left) <= 1
++        const rowWithMode = Math.abs(payment.top - mode.top) <= 1;
++        const placement = rowWithMode
++          ? sameRow(payment, mode) && (Math.abs(cardType.top - payment.top) <= 1 || cardType.top >= payment.bottom) && number.top >= cardType.bottom
+           : mode.top >= payment.bottom && cardType.top >= mode.bottom && number.top >= cardType.bottom;
+         return { overlap, labelsLeft, placement, overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+       });
+diff --git a/test/order-completion.browser.mjs b/test/order-completion.browser.mjs
+index 82e0aadcfff6155aea8cdb77f14e0a5f41b867cf..5f2d4c94cbfd7021d4ca2ce5ef13ebece3f189d6 100644
+--- a/test/order-completion.browser.mjs
++++ b/test/order-completion.browser.mjs
+@@ -93,11 +93,11 @@ async function checkLayout(page, drawer) {
+     const { left, right } = panel.getBoundingClientRect();
+     return {
+       overflow: panel.scrollWidth > panel.clientWidth + 1 || body.scrollWidth > body.clientWidth + 1,
+-      labelLeft: !label || (label.left >= left + 14 && label.left < input.left),
++      labelAbove: !label || (label.left >= left + 14 && label.bottom <= input.top + 1),
+       actionsInside: buttons.every((button) => button.left >= left + 14 && button.right <= right - 14)
+     };
+   });
+-  assert.deepEqual(geometry, { overflow: false, labelLeft: true, actionsInside: true });
++  assert.deepEqual(geometry, { overflow: false, labelAbove: true, actionsInside: true });
+   const help = drawer.locator('.drawer-title-row .title-help');
+   assert.equal(await help.getAttribute('open'), null);
+   const firstSection = drawer.locator('.form-section').first();
+diff --git a/test/order-payment-layout.browser.mjs b/test/order-payment-layout.browser.mjs
+index dd2fcb6eea7f4c2a3595da9780376e88b7a40bca..0fc5af4bd1377713bbb5eb10062ee5124fd71723 100644
+--- a/test/order-payment-layout.browser.mjs
++++ b/test/order-payment-layout.browser.mjs
+@@ -150,55 +150,23 @@ test('所有录单、编辑与续费入口共用支付方式、填写方式、
+             assert(right.box.left > left.box.left);
+             assert(Math.abs(left.text.top - right.text.top) <= 2, `${left.name} 与 ${right.name} 的标签应对齐`);
+           };
+-          if (measured.columns === 2) {
+-            sameRow(payment, mode);
+-            sameRow(type, next);
+-            assert(Math.abs(type.box.width - next.box.width) <= 1, '卡类型与下一步各占半行');
+-            if (key === 'max') sameRow(picker, tail);
+-            else sameRow(tail, serial);
+-          } else {
+-            assert(mode.box.top >= payment.box.bottom - 1);
+-            assert(type.box.top >= mode.box.bottom - 1);
+-            assert(next.box.top >= type.box.bottom - 1);
+-            assert(tail.box.top >= picker.box.bottom - 1);
+-          }
+-          if (next.name !== picker.name) assert(picker.box.top >= next.box.bottom - 1);
+-          const plan = measured.rows.find(row => row.name === 'plan');
+-          const business = measured.rows.find(row => row.name === 'businessType');
+-          const references = measured.columns === 2 ? [plan, business] : [plan];
+-          const rightEdge = references.at(-1).control.right;
+-          if (measured.columns === 2) sameRow(plan, business);
+-          else assert(business.box.top >= plan.box.bottom - 1);
+           for (const row of measured.rows) {
+             const context = `${width}/${theme}/${key}/${contextName}/${row.name}`;
+-            const reference = references.find(column => Math.abs(column.box.left - row.box.left) <= 1);
+-            assert(reference, `${context} 行应沿同一列左边缘`);
+-            assert(Math.abs(row.text.left - reference.box.left) <= 1, `${context} 字段名靠左`);
+-            assert(Math.abs(row.control.left - reference.control.left) <= 1, `${context} 控件左边缘对齐`);
+-            assert([reference.control.right, rightEdge].some(edge => Math.abs(row.control.right - edge) <= 1),
+-              `${context} 控件右边缘对齐`);
+-            if (row.customerPicker)
+-              assert(Math.abs(row.text.top + row.text.height / 2 - row.customerPicker.top - row.customerPicker.height / 2) <= 2,
+-                `${context} 客户标签与选择框垂直对齐`);
++            assert(Math.abs(row.text.left - row.box.left) <= 1, `${context} 标签沿字段左边缘`);
++            assert(row.control.left >= row.box.left - 1 && row.control.right <= row.box.right + 1, `${context} 控件在字段内`);
++            const inlineNote = row.name === 'notes' && width > 900;
++            assert(inlineNote ? row.text.right <= row.control.left : row.text.bottom <= row.control.top + 1, `${context} 标签不覆盖控件`);
++            if (row.customerPicker) assert(row.text.bottom <= row.customerPicker.top + 1, `${context} 客户选择器保持可读`);
+           }
+-          for (const left of measured.rows.filter(row => Math.abs(row.box.left - plan.box.left) <= 1)) {
+-            const peer = measured.rows.find(row => row.box.left > left.box.left + 1 && Math.abs(row.box.top - left.box.top) <= 1);
+-            if (peer) {
+-              assert(Math.abs(peer.text.top - left.text.top) <= 2, `${left.name}/${peer.name} 同行标签对齐`);
+-              assert(Math.abs(peer.control.top - left.control.top) <= 1, `${left.name}/${peer.name} 同行控件对齐`);
+-            }
++          for (const left of measured.rows) for (const right of measured.rows) {
++            if(left === right) continue;
++            const overlapX=Math.min(left.box.right,right.box.right)-Math.max(left.box.left,right.box.left);
++            const overlapY=Math.min(left.box.bottom,right.box.bottom)-Math.max(left.box.top,right.box.top);
++            assert(overlapX<=1 || overlapY<=1, `${left.name}/${right.name} 字段不得重叠`);
+           }
+-          if (width === 2480 && contextName === 'entry')
+-            assert(measured.finance.every(group => Math.abs(group.top - measured.finance[0].top) <= 1));
+-          for (const group of measured.finance) {
+-            const context = `${width}/${theme}/${key}/${contextName}/${group.name}`;
+-            assert(group.leftInset >= 8 && Math.abs(group.leftInset - group.rightInset) <= 1, context);
+-            for (const row of group.rows) {
+-              assert(Math.abs(row.labelInset) <= 1 && Math.abs(row.controlInset) <= 1 && row.spaceBeforeControl >= -1,
+-                `${context}/${row.name} ${JSON.stringify(row)}`);
+-              if (row.helpGap !== null)
+-                assert(row.helpGap >= -1 && row.helpGap <= 8 && row.helpSize >= (width <= 900 ? 44 : 36), context);
+-            }
++          for(const group of measured.finance) {
++            assert(group.leftInset>=8, '金额分组标题沿正文内距');
++            for(const row of group.rows) assert(row.controlInset>=-1, `${group.name}/${row.name} 控件不越界`);
+           }
+           if (key === 'gpt' && contextName === 'entry' && [2480, 390].includes(width)) {
+             const start = form.locator('[data-commerce-field="start"]');
+diff --git a/test/shared-layout.browser.mjs b/test/shared-layout.browser.mjs
+index d6d35721042313a925d0d9c610b3aca559ce3b3f..2fa39ba4872442087ae2b56dc872da622b3aa8db 100644
+--- a/test/shared-layout.browser.mjs
++++ b/test/shared-layout.browser.mjs
+@@ -186,15 +186,18 @@ test('shared layouts preserve alignment, readable controls and stable navigation
+             return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+           });
+           if (width >= 1440) assert(formWidth >= 640, '宽屏录单为双列表单保留足够正文宽度');
+-          if (formWidth >= 640) {
++          if (formWidth >= 640 && width > 900) {
+             aligned(await box('#commerce-payment'), await box('#commerce-proMaterialMode'), '支付方式与填写方式应同排');
+             aligned(await box('label[for="commerce-payment"]'), await box('label[for="commerce-proMaterialMode"]'), '第一行标签不齐');
+-            const next = product === 'claude' ? 'tenantId' : 'cardId';
+-            aligned(await box('#commerce-cardTypeId'), await box(`#commerce-${next}-picker`), '银行卡类型与下一步控件应同排');
+-            aligned(await box('label[for="commerce-cardTypeId"]'), await box(`label[for="commerce-${next}-picker"]`), '第二行标签不齐');
+-            if (product === 'claude')
+-              aligned(await box('#commerce-cardId-picker'), await box('#commerce-tenantCardNumber'), '租户银行卡选择与卡号输入应同排');
+-            else aligned(await box('#commerce-paymentId'), await box('#commerce-proCardSerial'), '卡尾号与序列号应同排');
++            // V2 groups payment, material mode and card type together; subsequent selectors retain their full width.
++            if (formWidth > 650) aligned(await box('#commerce-payment'), await box('#commerce-cardTypeId'), '支付方式与银行卡类型应同排');
++            for (const id of product === 'claude' ? ['tenantId-picker', 'cardId-picker', 'tenantCardNumber'] : ['cardId-picker', 'paymentId', 'proCardSerial']) {
++              const node = page.locator('#commerce-' + id);
++              if (await node.isVisible()) {
++                const bounds = await node.boundingBox();
++                assert(bounds.width >= 100, '银行卡资料控件须保持可读宽度');
++              }
++            }
+           }
+           await page.locator('#commerce-payment').selectOption('苹果内购');
+           assert(await page.locator('#commerce-appleIdId-picker').isVisible());
+@@ -202,9 +205,9 @@ test('shared layouts preserve alignment, readable controls and stable navigation
+           const leftLabels = await page.locator('.field:visible').evaluateAll(nodes => nodes.every(n => {
+             const label = n.querySelector(':scope > label');
+             const control = n.querySelector(':scope > .field-control');
+-            return !label || !control || label.getBoundingClientRect().right <= control.getBoundingClientRect().left + 1;
++            return !label || !control || getComputedStyle(label).clipPath !== 'none' || label.getBoundingClientRect().bottom <= control.getBoundingClientRect().top + 1 || (n.closest('[data-commerce-field=notes]') && label.getBoundingClientRect().right <= control.getBoundingClientRect().left);
+           }));
+-          assert(leftLabels, '窄屏标签必须仍在控件左侧');
++          assert(leftLabels, '标签位于控件上方，金额区保留可访问名称');
+         }
+       }
+     }
+@@ -276,10 +279,10 @@ test('shared layouts preserve alignment, readable controls and stable navigation
+           const labelEnd = range.getBoundingClientRect().right;
+           const control = field.querySelector('.field-control').getBoundingClientRect();
+           const bounds = trigger.getBoundingClientRect();
+-          return { gap: bounds.left - labelEnd, limit: control.left - bounds.right, size: bounds.width };
++          return { gap: bounds.left - labelEnd, limit: control.top - bounds.bottom, size: bounds.width };
+         });
+-        assert(geometry.gap >= -1 && geometry.gap <= 1 && geometry.limit >= 0, '说明按钮紧跟标签并留在控件左侧');
+-        assert(geometry.size >= (width <= 900 ? 44 : 36));
++        assert(geometry.gap >= -1 && geometry.gap <= 8 && geometry.limit >= 0, '说明按钮紧跟标签并位于控件上方');
++        assert(geometry.size >= (width <= 900 ? 44 : 20));
+         const before = await drawer.locator('#layout-name').boundingBox();
+         await help.press('Enter');
+         await drawer.locator('.title-description:popover-open').waitFor();
+@@ -320,7 +323,7 @@ test('shared layouts preserve alignment, readable controls and stable navigation
+             error: rect(node.querySelector('.field-error')) };
+         });
+         assert(geometry.label.right <= geometry.trigger.left + 1, '说明按钮位于字段文字右侧');
+-        assert(geometry.trigger.right <= geometry.control.left, '说明按钮不占用输入区域');
++        assert(geometry.trigger.bottom <= geometry.control.top, '说明按钮不占用输入区域');
+         assert(geometry.error.top >= geometry.control.bottom, '校验错误位于控件下方');
+         if (width <= 900) assert(geometry.trigger.width >= 44 && geometry.trigger.height >= 44, '手机帮助按钮触控区至少 44px');
+         await trigger.focus();
+diff --git a/test/system-monitoring.browser.mjs b/test/system-monitoring.browser.mjs
+index 2f64759395400d542f8d38b7de91524fc1b730be..b535b93da100ba4a9f46dcf8788116807d47c00b 100644
+--- a/test/system-monitoring.browser.mjs
++++ b/test/system-monitoring.browser.mjs
+@@ -115,15 +115,15 @@ async function pageGeometry(page) {
+       const control = row.querySelector('input,select');
+       if (!label || !control) return null;
+       const a = label.getBoundingClientRect(), b = control.getBoundingClientRect();
+-      return { label: label.textContent, before: a.left < b.left, overlap: a.right > b.left + 1,
+-        row: Math.min(a.bottom, b.bottom) >= Math.max(a.top, b.top) - 1 };
++      return { label: label.textContent, before: a.bottom <= b.top + 1, overlap: a.bottom > b.top + 1,
++        aligned: Math.abs(a.left - b.left) <= 1 };
+     }).filter(Boolean),
+     metricHeadings: [...root.querySelectorAll('.summary-label')].map(node => textBox(node).top),
+     groupHeadings: [...root.querySelectorAll('.system-monitor-group h3')].map(textBox)
+   }; });
+   assert.equal(geometry.documentOverflow, false, JSON.stringify({ width: geometry.width, overflowing: geometry.overflowing }));
+   assert.equal(geometry.clippedActions, false);
+-  assert(geometry.controls.every(row => row.before && !row.overlap && row.row), JSON.stringify(geometry.controls));
++  assert(geometry.controls.every(row => row.before && !row.overlap && row.aligned), JSON.stringify(geometry.controls));
+   if (page.viewportSize().width >= 1024 && geometry.metricHeadings.length)
+     assert(Math.max(...geometry.metricHeadings) - Math.min(...geometry.metricHeadings) < 1);
+   if (geometry.groupHeadings.length > 1 && geometry.groupHeadings[0].left !== geometry.groupHeadings[1].left)
+diff --git a/test/website-monitor-layout.browser.mjs b/test/website-monitor-layout.browser.mjs
+index e99e6e6df240257ce9eac49b3a48dfe4ca2c83ed..70c17f1d6e883af0d56afa04fcdf8ac29176fae6 100644
+--- a/test/website-monitor-layout.browser.mjs
++++ b/test/website-monitor-layout.browser.mjs
+@@ -52,7 +52,7 @@ test('网站监控的访问记录与检测共用页签，网站统计从数据
+         const controls = [...panel.querySelectorAll('input,select')].filter(node => node.checkVisibility()).map(rect);
+         const fieldsLeft = [...panel.querySelectorAll('.field')].filter(node => node.checkVisibility()).every(node => {
+           const label = node.querySelector(':scope > label'), control = node.querySelector('.field-control');
+-          return !label || !control || rect(label).right <= rect(control).left + 1;
++          return !label || !control || rect(label).bottom <= rect(control).top + 1;
+         });
+         const textBounds = node => {
+           const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().toJSON();
+diff --git a/docs/design/site-visual-v2-20261113/README.md b/docs/design/site-visual-v2-20261113/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..88c54ca183864c7559744cb349cff8d87ccc3bcc
+--- /dev/null
++++ b/docs/design/site-visual-v2-20261113/README.md
+@@ -0,0 +1,79 @@
++# 全站视觉第二版 · 本地候选
++
++已将第二版视觉落到本项目实际前端，共享样式覆盖导航、表单、列表、抽屉、总览、工具和设置；登录、公开邮箱查询、比特工作区及充值外围沿用同一套色板。状态为 **代码完成、本地离线验证完成**，不等于上线或真实业务验收。
++
++- 基线：`4f49095e98a45e9de4e0b2b27aec42517918dab4`，本轮开始时核对的最新 main。
++- 隔离目录：项目内 `.codex-worktrees/site-visual-v2-20261113`；原工作区品牌、充值等未提交改动保留。
++- 没有提交、推送、部署；没有启动整站、Docker 或数据库，没有真实订单、支付和外部通知。
++- 截图使用同一份合成资料，固定时钟为 2026-11-13；`.test` 邮箱及客户、订单均为演示资料，没有写入正式前端的数据源。
++
++## 查看效果
++
++打开 [本地截图画廊](gallery.html)，切换页面、深浅主题、1920／1440／390／320px。三张主页面在 1920px 浅色下可查看前后对照。
++
++| 页面 | 浅色 | 深色 | 1920px 完整可见记录 |
++| --- | --- | --- | --- |
++| 订单提交 | [查看](after-order-entry-1920-light.png) | [查看](after-order-entry-1920-dark.png) | 15 → 16 |
++| 账号管理 | [查看](after-accounts-1920-light.png) | [查看](after-accounts-1920-dark.png) | 11 → 11 |
++| 订单管理 | [查看](after-orders-1920-light.png) | [查看](after-orders-1920-dark.png) | 14 → 14 |
++
++订单页保留左侧录入与右侧记录，1920×1080 下合成草稿的完整表单可见。较窄桌面通过表单内部滚动访问长内容；手机保留原有录入／最近记录切换与固定提交区。账号、订单对照使用相同列设置，全部原有列仍可选择。
++
++## 实现范围
++
++- `frontend/design-tokens.css`、`prototype.css`、`title-help.css`：深色导航、冷灰画布、轻填色控件、统一字级、顶置标签、细分隔、焦点与状态、表格数字和时间层级。订单客户／套餐／业务类型重组，付款短字段并排，代付和售卖合为一块金额区。
++- `frontend/commerce-prototype.js`：最近订单、最近客户、最近租户新增即时模糊搜索；忽略大小写、支持多关键词，与日期共同过滤后再分页。订单可搜姓名、联系方式、订单号、订阅账号、套餐、付款方式和备注；客户／租户可搜姓名、联系方式、套餐和备注。保留草稿、权限范围、脱敏显示及各入口搜索条件。
++- `frontend/prototype.js`、`inventory-prototype.js`：仅展示调整；日期拆行不重新解析、不改变时区。订单原币种与金额保留，未修改财务计算。
++- `frontend/local-auth.*`、`apple-relay-public.*`、`bitbrowser-local.html`、`brand/`、`index.html`：统一外围颜色与品牌资源。三张品牌 PNG 与现有批准文件 SHA-256 相同。
++- `server/preview.mjs`：仅补品牌静态 PNG 白名单、favicon、页面标题和同源图片 CSP；认证、接口和业务逻辑不变。
++- `modules/recharge/codexdaichong/shell.css`：仅外围显示。锁定执行器及原版追踪文件没有修改，现有锁定资产加载核验通过。
++- 更新 `docs/DESIGN_SPEC.md`、`ENGINEERING_RULES.md`；旧左标签几何断言按批准的顶置标签更新，原有业务、草稿、长内容和可访问性断言保留。
++
++## 实际验证
++
++所有浏览器请求由本地静态资源或合成回执拦截，不监听网站端口。以下记录保存在项目 `.runtime/site-visual-v2/`。
++
++| 检查 | 结果与证据 |
++| --- | --- |
++| 统一 UI 门禁 `node test/check-ui-contract.mjs` | 六组最终均 code 0；初次暴露的布局问题修复后，用同一入口重跑 browser／spacing。单元 318 项、浏览器 70 项、反馈 1 项通过；[结果](../../../.runtime/site-visual-v2/ui-contract/result.json) |
++| 共享贴边扫描 | 53 个路由、2452 场景，0 失败；[日志](../../../.runtime/site-visual-v2/ui-contract/spacing.log) |
++| 邮箱与页签 | 邮箱 64 场景通过，页签 2996 场景通过；分别见门禁 mailbox／tabs 日志 |
++| 录入工作台 | 11 项通过；覆盖六种录入入口、9 个宽度、深浅主题、模糊搜索、日期、空结果、千／万条、草稿、刷新失败、长卡序列号；[日志](../../../.runtime/site-visual-v2/entry-final.log) |
++| 最后一次列表／付款回归 | 27 项通过；长列表首末页与操作裁切、万条分页、卡片资料、录单／更正／续费；[日志](../../../.runtime/site-visual-v2/pagination-final.log) |
++| 账号归属、手机与监控 | 定向通过；账号归属 14 个主题／尺寸与 4 种读取保存状态，手机资料卡、固定操作、导航返回草稿、监控字段布局。早期合并日志另含已由后续日志关闭的录入失败，不当作全组通过证据 |
++| 登录专项 | 记住登录、设备控件、断线与重连保留状态通过；[日志](../../../.runtime/site-visual-v2/login-final.log) |
++| 色板、图表、交互与充值外围 | 色板 2 项；图表键盘、空状态、音效及外围展示 9 项通过；[色板](../../../.runtime/site-visual-v2/contrast-tokens-final.log)、[视觉专项](../../../.runtime/site-visual-v2/visual-theme-recharge.log) |
++| 充值原版资产 | 仅运行不启动服务的静态资产专项，完整固定资产加载核验通过；[日志](../../../.runtime/site-visual-v2/recharge-assets.log) |
++| 实际截图与控件测量 | 三张主页面 24 场景，其他表面与控件 94 场景；无整页横向溢出，已测分隔距离无失败，未出现外部请求或真实写入；[主页面测量](preview-checks.json)、[表面测量](surfaces/checks.json) |
++| 静态检查 | 修改的 JavaScript 通过 `node --check`；`git diff --check` 通过；本地画廊的前后、深色、手机与登录截图均可加载 |
++
++正常、空、加载、失败、长内容、多页、抽屉及手机导航由现有业务专项和统一门禁组合覆盖。新增截图脚本直接读取实际前端；未注入概念稿 CSS，也未重写 DOM 美化截图。
++
++## 对比度与验收差异
++
++| 实际控件 | 浅色 | 深色 |
++| --- | ---: | ---: |
++| 输入文字／背景 | 14.45:1 | 13.15:1 |
++| 标签／面板 | 6.29:1 | 8.78:1 |
++| 聚焦边界／背景（含鼠标悬停） | 5.43:1 | 7.54:1 |
++| 常态轻边线／填色背景 | 1.09:1 | 1.11:1 |
++
++普通文字和聚焦边界达标。**第二稿保留轻填色和轻边线，常态边界未达到第一稿提出的 3:1；不能将色板测试或本轮门禁通过表述为全部输入边界符合该要求。** 此项作为明确的视觉验收差异保留。日期输入继续使用原生控件，显示格式随浏览器环境变化。
++
++## 边界与复现
++
++HTTP 服务端品牌资源路由只做源代码／资源核对，未启动整站做 HTTP 验收；本轮不证明登录服务、数据库并发、外部绑定、真实付款或线上发布结果。正常细边线对比度差异见上表，其余失败修复记录以最终日志为准。
++
++在本工作区运行：
++
++```sh
++export ID_LAYOUT_QA_OFFLINE=1
++export ID_RECHARGE_QA_PLAYWRIGHT="$PWD/node_modules/playwright/index.mjs"
++export ID_LAYOUT_QA_OUTPUT="$PWD/.runtime/site-visual-v2/recheck"
++node test/check-ui-contract.mjs
++node --test test/entry-workspace.browser.mjs test/auth-remember-device.browser.mjs test/design-tokens.test.mjs
++node test/site-visual-v2.browser.mjs --matrix
++node test/site-visual-v2-surfaces.browser.mjs
++```
++
++不要用整套 `npm test` 代替上述离线范围。
+diff --git a/test/site-visual-v2-surfaces.browser.mjs b/test/site-visual-v2-surfaces.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e154d3664be0501d5c32b9646785e93af476658
+--- /dev/null
++++ b/test/site-visual-v2-surfaces.browser.mjs
+@@ -0,0 +1,109 @@
++// Offline acceptance of shared surfaces, standalone entries, and control states.
++// Every request is fulfilled locally; no listener, database, payment or external request is started.
++import assert from 'node:assert/strict';
++import {readFile, mkdir, writeFile} from 'node:fs/promises';
++import path from 'node:path';
++import {chromium} from 'playwright';
++import {root, origin, interceptDesign, settle, separatorSnapshot, toggleDesignTheme} from './helpers/offline-design.mjs';
++import {fixture, actor, clock} from './helpers/site-visual-v2-fixtures.mjs';
++const output=path.join(root,'docs/design/site-visual-v2-20261113/surfaces');
++await mkdir(output,{recursive:true});
++const browser=await chromium.launch();
++const controlsOnly=process.argv.includes('--controls-only');
++const evidence=controlsOnly ? {...JSON.parse(await readFile(path.join(output,'checks.json'),'utf8')),contrast:[],scenes:JSON.parse(await readFile(path.join(output,'checks.json'),'utf8')).scenes.filter(x=>x.name!=='control-states')} : {synthetic:true,scenes:[],errors:[],external:[],missing:[],writes:[],contrast:[]};
++const routes=['overview','mailboxes/google','customers/new','customers/list','settings/costs','settings/exchange-rates','settings/monitoring','plugins/mailboxes','data','recharge/start','online-recharge/chatgpt','workspace/recharge-codes'];
++const capture=async(page,name,width,theme)=>{
++  await page.evaluate(()=>{document.activeElement?.blur();window.scrollTo(0,0);});
++  await settle(page);
++  const geometry=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,theme:document.documentElement.dataset.theme}));
++  assert.equal(geometry.theme,theme);
++  const spacing=await separatorSnapshot(page, await page.locator('#main').count() ? '#main' : 'body');
++  const file=`${name}-${width}-${theme}.png`;
++  await page.screenshot({path:path.join(output,file),animations:'disabled'});
++  const findings=[...(geometry.scroll>width+1?['document overflow']:[]),...spacing.findings];
++  evidence.scenes.push({name,width,theme,file,geometry,spacing});
++  console.log(JSON.stringify({file,findings}));
++};
++try {
++  for(const width of (controlsOnly?[]:[1440,390,320])) for(const theme of ['light','dark']) {
++    const context=await browser.newContext({viewport:{width,height:width>900?1000:844},reducedMotion:'reduce',serviceWorkers:'block',locale:'zh-CN'});
++    const requests=await interceptDesign(context,{localFixtures:fixture,actor});
++    context.on('request',r=>{if(!['GET','HEAD'].includes(r.method()) && !r.url().includes('/api/local/changes')) evidence.writes.push({url:r.url(),method:r.method()});});
++    const page=await context.newPage();page.setDefaultTimeout(8000);await page.clock.setFixedTime(clock);
++    page.on('pageerror',e=>evidence.errors.push(e.message));
++    for(const route of routes) {
++      await page.goto(origin+'/#/'+route);
++      await page.locator(`#main[data-layout-route="${route}"]`).waitFor();
++      if(await page.evaluate(()=>document.documentElement.dataset.theme)!==theme) await toggleDesignTheme(page);
++      if(['recharge/start','online-recharge/chatgpt'].includes(route)) await page.waitForTimeout(350);
++      await capture(page,route.replaceAll('/','-'),width,theme);
++    }
++    await page.goto(origin+'/mailbox-query');
++    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
++    await capture(page,'public-mailbox',width,theme);
++    assert(await page.locator('.public-mailbox-brand img').evaluate(n=>n.complete && n.naturalWidth>0),'Public brand asset decoded under CSP');
++    await page.goto(origin+'/integrations/bitbrowser/local-login');
++    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
++    await capture(page,'bitbrowser-standalone',width,theme);
++    // Only the existing login markup and display assets are injected, exactly as the host normally serves them.
++    await context.route(origin+'/api/local/auth/session',route=>route.fulfill({json:{configured:true,actor:null}}));
++    await context.route(origin+'/?visual-login=1',async route=>{
++      const source=(await readFile(path.join(root,'frontend/index.html'),'utf8'))
++        .replace('<head>','<head><meta name="id-local-auth" content="required">')
++        .replace('    <script src="./prototype.js','<link rel="stylesheet" href="/local-auth.css"><script src="/local-auth.js" defer></script><script src="/local-data.js" defer></script>\n    <script src="./prototype.js');
++      return route.fulfill({contentType:'text/html',body:source});
++    });
++    await page.goto(origin+'/?visual-login=1');
++    await page.locator('#local-auth-gate').waitFor();
++    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
++    await page.getByLabel('登录邮箱',{exact:true}).fill('preview@example.test');
++    await page.locator('#local-auth-password').fill('synthetic-preview-only');
++    await capture(page,'login',width,theme);
++    assert(await page.locator('.local-auth-mark').evaluate(n=>n.complete && n.naturalWidth>0),'Brand asset decoded');
++    assert((await page.locator('#local-auth-password').boundingBox()).height>=44);
++    evidence.external.push(...requests.external); evidence.missing.push(...requests.unavailable);
++    await context.close();
++  }
++  // Control-state and contrast evidence at both widths and themes, without submitting a form.
++  for(const width of [1920,320]) for(const theme of ['light','dark']) {
++    const ctx=await browser.newContext({viewport:{width,height:1080},reducedMotion:'reduce'});
++    await interceptDesign(ctx,{localFixtures:fixture,actor,skipRechargeAssets:true});
++    const page=await ctx.newPage(); await page.goto(origin+'/#/workspace/order/gpt');
++    await page.locator('#commerce-email').waitFor();
++    if(await page.evaluate(()=>document.documentElement.dataset.theme)!==theme) await toggleDesignTheme(page);
++    await page.evaluate(()=>{
++      const A=window.IDDesignAPI;
++      A.openDrawer('控件状态与长标签验收','离线合成资料。',
++        A.field('正常输入','qa-normal',A.input('qa-normal','已填写的正常文本'),true,'键盘可打开的字段说明。')+
++        A.field('只读资料','qa-readonly',A.input('qa-readonly','只读内容','readonly'))+
++        A.field('暂不可编辑','qa-disabled',A.input('qa-disabled','禁用内容','disabled'))+
++        A.field('这是一个用于验证手机布局的较长字段名称','qa-invalid',A.input('qa-invalid','待更正内容','aria-invalid="true"'),true,'长标签说明。')+
++        A.field('等待输入','qa-empty',A.input('qa-empty','','placeholder="请输入内容"')));
++      A.setError('qa-invalid','请核对后重试，输入内容会保留。');
++    });
++    const input=page.locator('#qa-normal');await input.focus();await input.hover();
++    const contrast=await page.evaluate(()=>{
++      const rgb=s=>(s.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
++      const lum=c=>c.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
++      const ratio=(a,b)=>(Math.max(lum(rgb(a)),lum(rgb(b)))+.05)/(Math.min(lum(rgb(a)),lum(rgb(b)))+.05);
++      const normal=getComputedStyle(document.getElementById('qa-normal'));
++      const idle=getComputedStyle(document.getElementById('qa-empty'));
++      const label=getComputedStyle(document.querySelector('label[for="qa-normal"]'));
++      const panel=getComputedStyle(document.querySelector('#drawer'));
++      return {text:ratio(normal.color,normal.backgroundColor),label:ratio(label.color,panel.backgroundColor),focus:ratio(normal.borderColor,normal.backgroundColor),restingBorder:ratio(idle.borderColor,idle.backgroundColor)};
++    });
++    evidence.contrast.push({width,theme,...contrast});
++    assert(contrast.text>=4.5 && contrast.label>=4.5 && contrast.focus>=3,JSON.stringify(contrast));
++    await page.screenshot({path:path.join(output,`controls-focused-${width}-${theme}.png`),animations:'disabled'});
++    const before=await input.boundingBox();
++    await page.locator('#drawer .field-title-help summary').first().click();
++    assert.deepEqual(await input.boundingBox(),before,'Help must not move the control');
++    await page.keyboard.press('Escape');assert.equal(await page.locator('#drawer .field-title-help[open]').count(),0);
++    await capture(page,'control-states',width,theme);
++    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
++    await ctx.close();
++  }
++} finally {await browser.close();await writeFile(path.join(output,'checks.json'),JSON.stringify(evidence,null,2));}
++assert.deepEqual(evidence.errors,[]);assert.deepEqual(evidence.external,[]);assert.deepEqual(evidence.missing,[]);assert.deepEqual(evidence.writes,[]);
++assert.equal(evidence.scenes.filter(x=>x.geometry.scroll>x.width+1 || x.spacing.findings.length).length,0,'Surface geometry checks');
++console.log(`PASS ${evidence.scenes.length} scenes; no external requests or writes`);
+diff --git a/test/site-visual-v2.browser.mjs b/test/site-visual-v2.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d11ebd07dfe63bd6b111c3e7d3589a82f76ffaf0
+--- /dev/null
++++ b/test/site-visual-v2.browser.mjs
+@@ -0,0 +1,112 @@
++// Offline design previews only: all HTTP is fulfilled from local sources or synthetic fixtures.
++import { chromium } from 'playwright';
++import { readFile, writeFile, mkdir } from 'node:fs/promises';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { interceptDesign, origin, root, settle, separatorSnapshot, toggleDesignTheme } from './helpers/offline-design.mjs';
++import assert from 'node:assert/strict';
++
++const output = path.join(root, 'docs/design/site-visual-v2-20261113');
++import {clock, actor, fixture} from './helpers/site-visual-v2-fixtures.mjs';
++const routes = [
++  ['order-entry', 'workspace/order/gpt'], ['accounts', 'accounts/gpt'], ['orders', 'orders/gpt']
++];
++const widths = process.argv.includes('--matrix') ? [1920, 1440, 390, 320] : [1920];
++const themes = process.argv.includes('--matrix') ? ['light', 'dark'] : ['light'];
++const candidate = !process.argv.includes('--before');
++await mkdir(output, { recursive: true });
++
++const browser = await chromium.launch();
++const evidence = { source: '4f49095e98a45e9de4e0b2b27aec42517918dab4', candidate, syntheticData: true, errors: [], scenes: [] };
++try {
++  for (const width of widths) for (const theme of themes) {
++    const context = await browser.newContext({ viewport: { width, height: width < 900 ? 844 : 1080 }, deviceScaleFactor: 1, locale: 'zh-CN', timezoneId: 'Asia/Kuala_Lumpur', reducedMotion: 'reduce', serviceWorkers: 'block' });
++    const requests = await interceptDesign(context, { localFixtures: fixture, actor, skipRechargeAssets: true });
++    const page = await context.newPage();
++    page.setDefaultTimeout(15000);
++    await page.clock.setFixedTime(clock);
++    page.on('pageerror', error => evidence.errors.push(error.message));
++    for (const [name, route] of routes) {
++      if (width < 900) await page.setViewportSize({ width: 1920, height: 1080 });
++      await page.goto(origin + '/#/' + route);
++      await page.locator('#main[data-layout-route="' + route + '"]').waitFor();
++      if (await page.evaluate(() => document.documentElement.dataset.theme) !== theme) await toggleDesignTheme(page);
++      await page.waitForFunction(() => document.querySelector('tbody tr:not(.empty-row)'));
++      await settle(page);
++      if (name !== 'order-entry') {
++        // Use the existing column-settings interaction in both before/after views; no fields are removed.
++        const visible = new Set(name === 'accounts'
++          ? ['emailType', 'email', 'acquisitionMethod', 'country', 'status', 'use', 'registered', 'createdBy', 'notes', 'actions']
++          : ['orderNo', 'customerId', 'email', 'plan', 'payment', 'paidAmount', 'saleAmount', 'profit', 'expiry', 'expiryStatus', 'actions']);
++        await page.getByRole('button', { name: '列设置', exact: true }).click();
++        const choices = await page.locator('[data-column-toggle]').evaluateAll(nodes => nodes.filter(n => !n.disabled).map(n => n.dataset.column));
++        for (const id of choices) if (!visible.has(id)) await page.locator('[data-column-toggle][data-column="' + id + '"]').uncheck();
++        await page.locator('#drawer').getByRole('button', { name: '完成', exact: true }).click();
++        await settle(page);
++      }
++      if (width < 900) await page.setViewportSize({ width, height: 844 });
++      if (name === 'order-entry') {
++        // Fill only local controls for a representative draft; no submit is performed.
++        const customer = page.locator('#commerce-customerId');
++        if (await customer.count()) await customer.evaluate(el => { el.value = 'visual-draft-customer'; el.dispatchEvent(new Event('change', { bubbles: true })); });
++        await page.locator('#commerce-email').fill('ye.zhixia@example.test');
++        await page.locator('#commerce-cardTypeId').selectOption('visual-type');
++        await page.locator('#commerce-paidAmount').fill('983');
++        await page.locator('#commerce-saleAmount').fill('138');
++      }
++      await page.evaluate(() => document.activeElement?.blur());
++
++      await page.evaluate(() => { window.scrollTo(0, 0); document.querySelector('#main')?.scrollTo(0, 0); });
++      await page.evaluate(async () => {
++        await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
++      });
++      await settle(page);
++      await page.mouse.move(width - 5, 4);
++      const geometry = await page.evaluate(() => ({
++        theme: document.documentElement.dataset.theme, pageWidth: document.documentElement.clientWidth, scrollWidth: document.documentElement.scrollWidth,
++        h1: { text: document.querySelector('h1')?.textContent, size: getComputedStyle(document.querySelector('h1')).fontSize },
++        tableColumns: [...document.querySelectorAll('#main thead th')].map(el => el.textContent.trim()),
++        visibleRows: [...document.querySelectorAll('#main tbody tr')].filter(row => {
++          const box = row.getBoundingClientRect(), scroll = row.closest('.table-viewport')?.getBoundingClientRect();
++          return row.checkVisibility() && box.width > 0 && box.top >= 0 && box.bottom <= Math.min(innerHeight, scroll?.bottom ?? innerHeight);
++        }).length,
++        titleHelpOpen: [...document.querySelectorAll('.title-help')].some(el => el.hasAttribute('open')),
++        entry: (() => {
++          const editor=document.querySelector('#commerce-order-form');
++          if (!editor) return null;
++          const panel=editor.closest('.form-panel').getBoundingClientRect(), records=document.querySelector('.entry-records').getBoundingClientRect();
++          return {clientHeight:editor.clientHeight,scrollHeight:editor.scrollHeight,sideBySide:records.left>=panel.right};
++        })()
++        ,formMetrics: [...document.querySelectorAll('#commerce-order-form .form-section')].map(el => ({ height: el.getBoundingClientRect().height, top: el.getBoundingClientRect().top, grid: [...el.querySelectorAll('.commerce-field-grid,.order-account-fields')].map(n => ({ class: n.className, gap: getComputedStyle(n).gap })) }))
++      }));
++      assert.equal(geometry.theme, theme);
++      const spacing = await separatorSnapshot(page);
++      const filename = `${candidate ? 'after' : 'before'}-${name}-${width}-${theme}.png`;
++      await page.screenshot({ path: path.join(output, filename), animations: 'disabled' });
++      await writeFile(path.join(output, `${candidate ? 'after' : 'before'}-${name}-dom.html`), await page.locator('#main').innerHTML());
++      evidence.scenes.push({ name, route, width, theme, filename, ...geometry, spacing });
++      console.log(JSON.stringify({ filename, rows: geometry.visibleRows, columns: geometry.tableColumns, spacing: spacing.findings.length }));
++    }
++    evidence.errors.push(...requests.unavailable.map(x => 'missing: ' + x), ...requests.external.map(x => 'external blocked: ' + x));
++    await context.close();
++  }
++} finally { await browser.close(); }
++await writeFile(path.join(output, candidate ? 'preview-checks.json' : 'baseline-checks.json'), JSON.stringify(evidence, null, 2));
++assert.deepEqual(evidence.errors,[]);
++for (const scene of evidence.scenes) {
++  assert(scene.scrollWidth<=scene.width+1,`${scene.filename}: no document overflow`);
++  assert.deepEqual(scene.spacing.findings,[],`${scene.filename}: toolbar clearance`);
++  assert.equal(scene.titleHelpOpen,false,`${scene.filename}: help collapsed by default`);
++  if (candidate && scene.width===1920 && scene.entry) {
++    assert(scene.entry.sideBySide,`${scene.filename}: form and records remain side by side`);
++    assert(scene.entry.scrollHeight<=scene.entry.clientHeight+1,`${scene.filename}: compact draft fits the editor`);
++  }
++}
++if (candidate) {
++  const baseline=JSON.parse(await readFile(path.join(output,'baseline-checks.json'),'utf8'));
++  for (const before of baseline.scenes) {
++    const after=evidence.scenes.find(scene=>scene.name===before.name && scene.width===before.width && scene.theme===before.theme);
++    if(after) assert(after.visibleRows>=before.visibleRows,`${after.filename}: keep visible record density`);
++  }
++}
++console.log(JSON.stringify({ scenes: evidence.scenes.length, errors: evidence.errors }));

@@ -1,0 +1,418 @@
+diff --git a/docs/RECHARGE_PARTNER_API.md b/docs/RECHARGE_PARTNER_API.md
+index 8e1b2a3d4efc9f6520fe1756c4fa164131945455..ea78f7f8eef0bb8d5498b64d6abc3014db5c92d1 100644
+--- a/docs/RECHARGE_PARTNER_API.md
++++ b/docs/RECHARGE_PARTNER_API.md
+@@ -53,6 +53,21 @@ MOYAO 在现有「GPT 自助充值」管理页填写 ID 系统发放的 HTTPS AP
+ 
+ 此前 MOYAO 的固定对接已存在真实回执。切换时须保留原连接和查询方式，核对旧兑换码、失败回执和仍在处理的任务。合作方接口使用可独立识别的批次和请求编号，商城按归属和协议读取对应回执。新接口仅接受已绑定给调用方的兑换码。旧专用接口必须拒绝已分给其他合作方的兑换码。
+ 
++## 源站隔离接入
++
++中转使用独立的 HTTPS 入口、运行身份、部署权限和日志。商城可以提交本店请求和查询回执。内部系统从私网主动连接中转，读取短时请求并调用本机已有充值接口。中转的进程只接受下列配置，公开授权页和回包使用中转域名。
++
++| 进程与命令 | 私有配置文件中的字段 |
++| --- | --- |
++| `node server/recharge-relay.mjs <配置文件>` | `publicOrigin`、`port`、`workerKey`、`shops`。每家店有独立 `id` 和已启用通道的 `legacyKey`、`partnerKey` |
++| `node server/recharge-relay-worker.mjs <配置文件>` | 同一个 `publicOrigin` 和 `workerKey`，另有 `privateAuthOrigin`、`verifiedProxyKey`、`partnerLoopback`、`legacyLoopback`、`shops`。店铺 ID 与中转对应，凭证为 ID 本机已有凭证；原商城通道同时提供对应 `legacyChannel` |
++
++配置文件由各自服务身份持有，权限为 0600 或 0400。中转入口由独立的 HTTPS 代理转发到本机回环端口。使用独立的高熵中转拉取凭证；原商城中转凭证是 32 字节随机值的 Base64URL 编码。合作方中转凭证保留原合作方编号并使用新的随机后缀。拉取凭证、内部回环地址、实际 ID 域名和原凭证均由对应信任边界管理。
++
++中转在内存中等待本次接口响应。超时、断开或重启后通过原兑换码或原请求查询实际状态；领取过的请求不会自动重派。店铺凭证只进入商城和中转配置，拉取凭证只进入中转与私网进程。运维日志省略请求体、认证请求头和拉取端连接资料。公网入口需要独立限流。
++
++正式切换时先冻结原通道的新受理，验证中转与原执行系统关联的是同一批店铺、兑换码及旧任务。再更新商城的中转配置与独立凭证，关闭原服务器面向商城和公网的充值入口，并验证商城侧没有源站地址、共享的运维权限或直达网络路由。关闭公网访问需保护其他合法业务入口和历史记录。此接入可在隔离夹具内用 `node --test test/recharge-partner-api.test.mjs test/vendure-recharge-loopback.test.mjs` 验证。
++
+ ## 正式发布与运维
+ 
+ - ID 的凭证、批次和授权请求优先复用现有加密业务文档与事务。应用服务鉴别合作方，服务端按兑换码及请求归属授权。账户密码、登录角色和数据库表结构沿用当前设计。
+diff --git a/server/tools/read-tool-config.mjs b/server/tools/read-tool-config.mjs
+index 4900acda1ebc51cc91d7e28199a7035cf8aaa6aa..ed9a08728b43a9a6c9483f6b3bd9c667a345bdca 100644
+--- a/server/tools/read-tool-config.mjs
++++ b/server/tools/read-tool-config.mjs
+@@ -13,6 +13,8 @@ const labels = new Map([
+   ['microsoft-mailbox', 'Microsoft 邮箱授权'],
+   ['login-security', '登录安全'],
+   ['vendure-task-service', '商城代充任务服务'],
++  ['recharge-relay', '商城充值中转'],
++  ['recharge-relay-worker', '商城充值任务拉取'],
+   ['legacy-mailbox-export', '旧邮箱池导出'],
+   ['legacy-mailbox-key', '旧邮箱池密钥']
+ ]);
+diff --git a/server/recharge-relay-protocol.mjs b/server/recharge-relay-protocol.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..56aaa54c5f42c5629824c3dcdea4a2f0ffa42e21
+--- /dev/null
++++ b/server/recharge-relay-protocol.mjs
+@@ -0,0 +1,181 @@
++import { createHash, timingSafeEqual } from 'node:crypto';
++
++export const legacyPrefix = '/api/id-business-v2/online-recharge/integrations/vendure';
++export const partnerPrefix = '/api/recharge/v1';
++export const authorizationPage = '/recharge/authorize';
++export const authorizationPath = authorizationPage + '/request';
++export const pullPath = '/relay/claim';
++export const completePath = '/relay/complete';
++export const relayKeyPattern = /^[A-Za-z0-9_-]{43}$/;
++export const partnerKeyPattern = /^rp_[a-f0-9]{24}\.[A-Za-z0-9_-]{43}$/;
++export const relayShopPattern = /^[a-z0-9-]{1,64}$/;
++export const relayIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
++const requestKeyPattern = /^[a-zA-Z0-9._-]{1,120}$/;
++const taskTokenPattern = /^[A-Za-z0-9_-]{1,100}$/;
++const plans = new Set(['plus', 'pro_5x', 'pro_20x']);
++const codeStatuses = new Set(['available', 'reserved', 'used', 'disabled']);
++const taskStatuses = new Set([
++  'queued', 'running', 'awaiting_authorization', 'expired',
++  'awaiting_credentials', 'awaiting_review', 'succeeded', 'failed'
++]);
++const runningStages = new Set(['started', 'processing', 'payment_details', 'paying', 'paid', 'subscription_check']);
++export const relayBodyLimit = 1_600_000;
++export const resultBodyLimit = 65_536;
++
++export class BadRelayRequest extends Error {
++  constructor(status = 400) {
++    super('Invalid recharge relay request');
++    this.status = status;
++  }
++}
++
++const record = value => value && typeof value === 'object' && !Array.isArray(value);
++const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
++export const exactFields = (value, allowed) => record(value) && Object.keys(value).every(key => allowed.includes(key));
++export const validRelayKey = value => matches(relayKeyPattern, value);
++export const validPartnerKey = value => matches(partnerKeyPattern, value);
++export const validRelayShop = value => matches(relayShopPattern, value);
++export const validRelayId = value => matches(relayIdPattern, value);
++
++export function secretMatches(expected, supplied) {
++  if (typeof supplied !== 'string' || supplied.length > 512) return false;
++  const digest = value => createHash('sha256').update(value).digest();
++  return timingSafeEqual(digest(expected), digest(supplied));
++}
++
++export function httpsOrigin(value) {
++  if (typeof value !== 'string') throw new Error('Missing relay origin');
++  const url = new URL(value);
++  if (url.protocol !== 'https:' || value !== url.origin) throw new Error('Invalid relay origin');
++  return url.origin;
++}
++
++export function loopbackOrigin(value) {
++  const url = new URL(value);
++  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || value !== url.origin)
++    throw new Error('Recharge adapter requires a localhost port');
++  return url.origin;
++}
++
++export function matchRechargeRoute(method, path) {
++  if (typeof path !== 'string') return null;
++  const legacyActions = ['config', 'verify', 'query', 'submit', 'task'];
++  if (method === 'POST' && path.startsWith(legacyPrefix + '/')) {
++    const action = path.slice(legacyPrefix.length + 1);
++    if (legacyActions.includes(action)) return { kind: 'legacy', action };
++  }
++  if (method === 'POST' && path === authorizationPath) return { kind: 'authorization', action: 'authorize' };
++  if (!path.startsWith(partnerPrefix + '/')) return null;
++  const endpoint = path.slice(partnerPrefix.length);
++  if (method === 'GET') {
++    if (endpoint === '/config') return { kind: 'partner', action: 'config' };
++    const id = endpoint.startsWith('/redemptions/') && endpoint.slice('/redemptions/'.length);
++    if (validRelayId(id)) return { kind: 'partner', action: 'task', id };
++  }
++  if (method === 'POST') {
++    if (endpoint === '/codes/verify') return { kind: 'partner', action: 'verify' };
++    if (endpoint === '/codes/query') return { kind: 'partner', action: 'query' };
++    if (endpoint === '/redemptions') return { kind: 'partner', action: 'redeem' };
++  }
++  return null;
++}
++
++const shortCode = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 190;
++const accountData = value => typeof value === 'string' && value.length > 0 && value.length <= 256_000;
++
++export function validateRechargeRequest(route, body, requestKey) {
++  let valid;
++  if (route.kind === 'authorization') {
++    valid = exactFields(body, ['id', 'ticket', 'session']) &&
++      validRelayId(body.id) && validRelayKey(body.ticket) &&
++      (body.session === undefined || accountData(body.session));
++  } else if (route.action === 'config' || (route.kind === 'partner' && route.action === 'task')) {
++    valid = exactFields(body, []);
++  } else if (route.action === 'task') {
++    valid = exactFields(body, ['id', 'taskToken']) && validRelayId(body.id) &&
++      matches(taskTokenPattern, body.taskToken);
++  } else if (route.action === 'submit') {
++    valid = exactFields(body, ['code', 'session', 'afterFailedTask']) &&
++      shortCode(body.code) && accountData(body.session) &&
++      (body.afterFailedTask === undefined || validRelayId(body.afterFailedTask));
++  } else {
++    valid = exactFields(body, ['code']) && (route.kind === 'legacy'
++      ? shortCode(body.code)
++      : matches(/^RA-[A-Fa-f0-9]{32}$/, body.code));
++  }
++  if (!valid || (route.action === 'redeem'
++    ? !matches(requestKeyPattern, requestKey)
++    : requestKey !== undefined)) throw new BadRelayRequest();
++}
++
++export async function readRelayJson(stream, contentType, length, limit) {
++  if (!/^application\/json(?:\s*;|$)/i.test(contentType ?? '')) throw new BadRelayRequest();
++  if (Number(length) > limit) throw new BadRelayRequest(413);
++  let bytes = 0;
++  const chunks = [];
++  for await (const chunk of stream) {
++    bytes += chunk.length;
++    if (bytes > limit) throw new BadRelayRequest(413);
++    chunks.push(chunk);
++  }
++  try {
++    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
++    if (record(value)) return value;
++  } catch { /* The response below deliberately excludes parser details. */ }
++  throw new BadRelayRequest();
++}
++
++export async function readRelayResponse(response, limit) {
++  if (!response.body) throw new BadRelayRequest();
++  return readRelayJson(
++    response.body, response.headers.get('content-type'), response.headers.get('content-length'), limit
++  );
++}
++
++function timestamp(value) {
++  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value))
++    throw new Error('Invalid recharge timestamp');
++  return new Date(value).toISOString();
++}
++
++function publicTask(data, legacy) {
++  if (!record(data) || !validRelayId(data.id) || !plans.has(data.plan) || !taskStatuses.has(data.status))
++    throw new Error('Invalid recharge task');
++  const stage = data.status === 'running'
++    ? (runningStages.has(data.stage) ? data.stage : 'processing') : data.status;
++  const task = { id: data.id, plan: data.plan, status: data.status, stage, updatedAt: timestamp(data.updatedAt) };
++  if (data.expiresAt !== undefined) task.expiresAt = timestamp(data.expiresAt);
++  if (legacy && data.taskToken !== undefined) {
++    if (!matches(taskTokenPattern, data.taskToken)) throw new Error('Invalid recharge receipt');
++    task.taskToken = data.taskToken;
++  }
++  return task;
++}
++
++export function relaySuccessBody(route, data) {
++  if (route.action === 'config') {
++    if (typeof data.maintenance !== 'boolean') throw new Error('Invalid recharge configuration');
++    return { maintenance: data.maintenance };
++  }
++  if (route.action === 'query' || route.action === 'verify') {
++    if (!plans.has(data.plan) || !codeStatuses.has(data.status)) throw new Error('Invalid recharge code');
++    return {
++      plan: data.plan, status: data.status,
++      ...(['manual_review_required', 'verified_retry_available'].includes(data.reason) && { reason: data.reason }),
++      ...(data.task && { task: publicTask(data.task, route.kind === 'legacy') })
++    };
++  }
++  if (route.action === 'submit' && data.rejected === true) return { rejected: true };
++  return publicTask(data, route.kind === 'legacy');
++}
++
++const failures = new Map([
++  [400, '请求资料无效'], [401, '服务凭据无效'], [403, '此操作不可用'], [404, '未找到可用的兑换码或请求'],
++  [409, '请求状态已变化，请查询原请求'], [410, '授权已过期，请查询原请求'], [413, '提交的资料过长'],
++  [422, '本次未受理，请核对授权资料'], [429, '请求过于频繁，请稍后重试'],
++  [503, '充值服务暂不可用，请查询原请求']
++]);
++export function relayFailure(status) {
++  const code = failures.has(status) ? status : 503;
++  return { status: code, body: { error: failures.get(code) } };
++}
+diff --git a/server/recharge-relay.mjs b/server/recharge-relay.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..04d2cd030b5daa3783f60c7143c33df525e83ab3
+--- /dev/null
++++ b/server/recharge-relay.mjs
+@@ -0,0 +1,186 @@
++import { randomUUID } from 'node:crypto';
++import { readFile } from 'node:fs/promises';
++import { createServer } from 'node:http';
++import { isIP } from 'node:net';
++import { pathToFileURL } from 'node:url';
++import { createSourceLimit } from './login-security.mjs';
++import { readToolConfig } from './tools/read-tool-config.mjs';
++import {
++  authorizationPage, BadRelayRequest, completePath, exactFields, httpsOrigin, matchRechargeRoute,
++  pullPath, readRelayJson, relayBodyLimit, relayFailure, relaySuccessBody, resultBodyLimit,
++  secretMatches, validPartnerKey, validRelayId, validRelayKey, validRelayShop, validateRechargeRequest
++} from './recharge-relay-protocol.mjs';
++
++const staticFiles = new Map([
++  [authorizationPage, ['recharge-partner-authorize.html', 'text/html']],
++  ['/recharge-partner-authorize.js', ['recharge-partner-authorize.js', 'text/javascript']],
++  ['/recharge-partner.css', ['recharge-partner.css', 'text/css']],
++  ['/design-tokens.css', ['design-tokens.css', 'text/css']]
++]);
++const contentPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
++const noStore = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
++const noIndex = { ...noStore, 'X-Robots-Tag': 'noindex, nofollow', 'Content-Security-Policy': contentPolicy };
++
++function send(res, { status, body }) {
++  if (res.destroyed || res.writableEnded) return;
++  res.writeHead(status, { ...noStore, 'Content-Type': 'application/json; charset=utf-8' });
++  res.end(body === undefined ? undefined : JSON.stringify(body));
++}
++
++function readJson(req, limit) {
++  return readRelayJson(req.iterator({ destroyOnReturn: false }), req.headers['content-type'],
++    req.headers['content-length'], limit);
++}
++
++function loadShops(input, workerKey) {
++  if (!Array.isArray(input) || !input.length || input.length > 100) throw new Error('Missing relay shops');
++  const tenants = new Set(), keys = new Set([workerKey]);
++  return input.map(shop => {
++    if (!exactFields(shop, ['id', 'partnerKey', 'legacyKey']) || !validRelayShop(shop.id) ||
++        tenants.has(shop.id) || !(shop.partnerKey || shop.legacyKey) ||
++        (shop.partnerKey !== undefined && !validPartnerKey(shop.partnerKey)) ||
++        (shop.legacyKey !== undefined && !validRelayKey(shop.legacyKey))) throw new Error('Invalid relay shop');
++    for (const key of [shop.partnerKey, shop.legacyKey].filter(Boolean)) {
++      if (keys.has(key)) throw new Error('Relay credentials must be distinct');
++      keys.add(key);
++    }
++    tenants.add(shop.id);
++    return { id: shop.id, partnerKey: shop.partnerKey, legacyKey: shop.legacyKey };
++  });
++}
++
++/** This process has no backend URL, backend credential or private network dependency. */
++export async function createRechargeRelay(config, { requestMs = 16_000 } = {}) {
++  if (!exactFields(config, ['publicOrigin', 'workerKey', 'shops', 'port']) || !validRelayKey(config.workerKey) ||
++      !Number.isInteger(requestMs) || requestMs < 50 || requestMs > 16_000) throw new Error('Invalid relay configuration');
++  const origin = httpsOrigin(config.publicOrigin);
++  const shops = loadShops(config.shops, config.workerKey);
++  const assets = new Map(await Promise.all([...staticFiles].map(async ([path, [file, type]]) =>
++    [path, { type, body: await readFile(new URL('../frontend/' + file, import.meta.url)) }]
++  )));
++  const pending = new Map();
++  const limit = maximum => createSourceLimit({ maximum, windowMs: 60_000 });
++  const shopLimit = limit(240), authorizationLimit = limit(180);
++  let reserved = 0;
++
++  function complete(job, result) {
++    pending.delete(job.wire.id);
++    clearTimeout(job.timer);
++    send(job.res, result);
++  }
++
++  function queue(res, job) {
++    const id = randomUUID();
++    const expiresAt = Date.now() + requestMs;
++    const entry = { res, leased: false, route: job.route, wire: { ...job.wire, id, expiresAt } };
++    entry.timer = setTimeout(() => complete(entry, relayFailure(503)), requestMs);
++    res.once('close', () => {
++      clearTimeout(entry.timer);
++      pending.delete(id);
++    });
++    pending.set(id, entry);
++  }
++
++  async function handle(req, res) {
++    const { method, url: path, headers } = req;
++    const asset = assets.get(path);
++    if (asset && (method === 'GET' || method === 'HEAD')) {
++      res.writeHead(200, { ...noIndex, 'Content-Type': asset.type + '; charset=utf-8' });
++      return res.end(method === 'HEAD' ? undefined : asset.body);
++    }
++    const worker = path === pullPath || path === completePath;
++    if (worker) {
++      if (headers.origin || headers.cookie || !secretMatches('Bearer ' + config.workerKey, headers.authorization))
++        return send(res, relayFailure(401));
++      if (path === pullPath && method === 'GET') {
++        const job = [...pending.values()].find(entry => !entry.leased && entry.wire.expiresAt > Date.now());
++        if (!job) return send(res, { status: 204 });
++        job.leased = true;
++        return send(res, { status: 200, body: job.wire });
++      }
++      if (path !== completePath || method !== 'POST') return send(res, relayFailure(404));
++      const result = await readJson(req, resultBodyLimit);
++      if (!exactFields(result, ['id', 'status', 'body', 'ticket']) || !validRelayId(result.id) ||
++          !Number.isInteger(result.status)) throw new BadRelayRequest();
++      const entry = pending.get(result.id);
++      if (!entry?.leased || entry.wire.expiresAt <= Date.now()) return send(res, relayFailure(404));
++      let reply = relayFailure(result.status);
++      if (result.status === 200 || (result.status === 201 && entry.route.action === 'redeem')) {
++        try {
++          const body = relaySuccessBody(entry.route, result.body);
++          if (entry.route.id && body.id !== entry.route.id) throw new Error();
++          if (entry.route.kind === 'authorization') {
++            if (body.id !== entry.wire.body.id) throw new Error();
++            body.partner = '合作商城';
++          }
++          if (result.ticket !== undefined) {
++            if (entry.route.action !== 'redeem' || body.status !== 'awaiting_authorization' ||
++                !validRelayKey(result.ticket)) throw new Error();
++            body.authorizationUrl = origin + authorizationPage + '#' + body.id + '.' + result.ticket;
++          } else if (entry.route.action === 'redeem' && body.status === 'awaiting_authorization') {
++            throw new Error();
++          }
++          reply = { status: result.status, body };
++        } catch { reply = relayFailure(503); }
++      }
++      complete(entry, reply);
++      return send(res, { status: 204 });
++    }
++
++    const route = matchRechargeRoute(method, path);
++    if (!route) return send(res, relayFailure(404));
++    // Use the actual peer. A TLS ingress can rate-limit real clients separately.
++    const clientIp = req.socket.remoteAddress;
++    if (!isIP(clientIp ?? '') || headers.cookie) return send(res, relayFailure(403));
++    let shop = null;
++    if (route.kind === 'authorization') {
++      if (headers.origin !== origin || (headers['sec-fetch-site'] && headers['sec-fetch-site'] !== 'same-origin'))
++        return send(res, relayFailure(403));
++      if (!authorizationLimit(clientIp)) return send(res, relayFailure(429));
++    } else {
++      if (headers.origin) return send(res, relayFailure(403));
++      shop = shops.find(entry => route.kind === 'legacy'
++        ? entry.legacyKey && secretMatches(entry.legacyKey, headers['x-vendure-recharge-key'])
++        : entry.partnerKey && secretMatches('Bearer ' + entry.partnerKey, headers.authorization));
++      if (!shop) return send(res, relayFailure(401));
++      if (!shopLimit(shop.id)) return send(res, relayFailure(429));
++    }
++    if (reserved + pending.size >= 32) return send(res, relayFailure(429));
++    reserved++;
++    try {
++      const large = route.action === 'submit' || route.kind === 'authorization';
++      const body = method === 'POST' ? await readJson(req, large ? relayBodyLimit : 4096) : {};
++      const requestKey = headers['idempotency-key'];
++      validateRechargeRequest(route, body, requestKey);
++      if (!res.destroyed) queue(res, {
++        route, wire: { method, path, body, shop: shop?.id ?? null, clientIp, requestKey }
++      });
++    } finally {
++      reserved--;
++    }
++  }
++  const server = createServer({ headersTimeout: 5000, requestTimeout: 10_000, maxHeaderSize: 8192 },
++    (req, res) => void handle(req, res).catch(error => {
++      send(res, relayFailure(error instanceof BadRelayRequest ? error.status : 503));
++      req.resume();
++    }));
++  server.maxConnections = 128;
++  return server;
++}
++
++if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
++  try {
++    if (process.argv.length !== 3) throw new Error();
++    const config = await readToolConfig(process.argv[2], 'recharge-relay');
++    if (!Number.isInteger(config?.port) || config.port < 1024 || config.port > 65535) throw new Error();
++    const server = await createRechargeRelay(config);
++    server.on('error', () => {
++      process.exitCode = 1;
++      console.error('充值中转无法监听。');
++    });
++    server.listen(config.port, '127.0.0.1');
++  } catch {
++    console.error('充值中转未启动，请核对专用配置。');
++    process.exitCode = 1;
++  }
++}

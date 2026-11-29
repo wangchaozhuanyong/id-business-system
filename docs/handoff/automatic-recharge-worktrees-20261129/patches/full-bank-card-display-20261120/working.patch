@@ -1,0 +1,2729 @@
+diff --git a/docs/DESIGN_SPEC.md b/docs/DESIGN_SPEC.md
+index fe11ca207c497be0a8d3b18555ecf4c0d5ed6248..c4241bcdf891821d00b92b5253c9c2a792ee4724 100644
+--- a/docs/DESIGN_SPEC.md
++++ b/docs/DESIGN_SPEC.md
+@@ -245,7 +245,7 @@ ChatGPT 充值、兑换开通、比特登录三个嵌入运行时显式登记保
+ - 新单只选择套餐，内部产品按套餐确定。首次开通使用客户自有账号，成品交付选择可交付库存。两种业务均可登记认证人，确认 KYC 时须选择有联系电话的认证人。续费不登记认证人，用卡人按本次实际付款选择。
+ - 续费办理入口集中在「续费管理」。已完成的线下续费通过「登记已完成续费」补录，系统关联原订阅并按本次实付记账。需要财务办理时，选择提醒范围内的原单并填写提交备注。财务登记实付后由业务补齐订阅周期。原单有在途申请时沿用该申请。租户、用卡、认证人和订单归属按实际业务记录。
+ - 原有付租及发放记录可按对象、账号、期间查看。尚在办理的历史批次继续使用原入口处理。
+-- 「租户数据 → 银行卡记录」显示卡尾号、可用状态和首次使用的原单。所有租户共享同一去重规则：已登记的卡号不得再次登记；保存订单占用一次，后续订单不得使用同一卡号（包括手填）。原单更正或退款保留首次使用记录。
++- 「租户数据 → 银行卡记录」显示完整银行卡号、可用状态和首次使用的原单。所有租户共享同一去重规则：已登记的卡号不得再次登记；保存订单占用一次，后续订单不得使用同一卡号（包括手填）。原单更正或退款保留首次使用记录。
+ - 登记时按完整卡号查询，重复保存定位到原银行卡记录。Claude 的「租户银行卡」支持选卡回填完整卡号，或输入完整卡号匹配租户。新卡选择租户后与订单一起保存，已用卡在列表标为「使用中」。
+ - Claude 同一账号只登记一次 KYC。认证人名下存在未标记死号的已认证账号时不能再登记；到期、退款、停用或解封中不释放。仅原账号在账号管理标记死号后可登记另一账号，原认证历史保留。身份不能唯一确认的旧记录待核对。
+ - 已标记死号的 Claude 原订单仍可补录或更正历史认证人、认证状态及其他登记资料。必须沿用订单更正入口，记录原因、原资料快照与版本；需要时可按原补偿流程撤回并保留记录。更正前后须可唯一核对为同一个死号账号。补录本身不恢复账号、不触发重新认证，不自动改变已使用或付款状态，也不占用认证人的新认证资格。正常及解封中账号继续遵守原 KYC 约束；恢复死号仍核对认证人是否已在其他账号使用。
+@@ -316,12 +316,13 @@ GPT 订单列表首行右侧说明来源颜色，线上代充使用浅蓝行和
+ - 完整卡号复用既有加密订单资料保存，内部沿用 `proMaterialMode`／`proCardNumber`／`proCardSerial` 字段以兼容历史订单。选择卡池或租户银行卡时，完整卡号由服务器核验留存。历史卡池卡删除前由外围网关将被订单引用的完整卡号留存到现有加密文档存储的 `order-card-archive` 域，留存失败不转发删除。订单、历史更正、统计和留存卡号不随卡池删除；已删除且从未留存的完整卡号不得推测补齐。
+ - 手工银行卡录单共用选填卡类型。通过同一类型字典新增、改名、停用类型，并可显式设置选中卡的类型。ChatGPT 充值银行卡池使用同一类型资料，已保存订单显示当时的类型快照。银行卡池批量导入每行一张，按「卡号 有效期 CVC 持卡人」的顺序用空格分隔，持卡人可选。有效期支持 MM/YY 和 MMYY，兼容旧的竖线格式。
+ - 订阅中心的「按银行卡」按稳定卡 ID 展示关联订阅与预计备款，历史换卡记录可查。「查看关联订单」直接列出该卡关联的订单编号、客户、到期时间与原订单入口，包含同一订阅的历史订单。弹窗展示完整卡号、类型和序列号。银行卡余额由人工在系统外核对，列表、续费待办和银行卡详情不展示余额，不设计余额读取功能或发起余额读取请求。预计金额使用原订单代付金额和当前有效国际汇率，另加通用付款固定费用与 2 美元，向上取整到美分。旧银行卡管理链接兼容跳转。订阅中心的「按苹果 ID」提供关联订阅、余额和充值登记。
++- 后台现有银行卡展示直接使用可核实的完整卡号。订单列表与详情、续费、财务、卡池和库存关联历史按原有页面权限及订单归属读取。仅有尾号或关联存在冲突时显示「完整卡号待核对」，未绑定时显示未登记或未绑定。已有尾号继续用于历史核对和筛选。
+ - 「按银行卡」的按卡汇总、订阅用卡明细、冻结列表和详情直接显示经服务端核对的完整卡号、银行卡类型与已登记的卡序列号。序列号按文本展示并保留前导零；未登记明确标注，缺失或冲突卡号待核对，不凭尾号补全或合并。下次续费已换卡时展示实际绑定卡的资料，不沿用旧卡类型和序列号。读取沿用管理员权限和审计，页面资料仅用于当前会话，不写入浏览器持久存储。
+ - 银行卡状态独立于订阅使用状态。已确认用卡的账号按平台和账号去重，点击数量查看关联订单。按稳定卡 ID 或经服务端核对的完整卡号标记冻结，卡片移入「冻结银行卡」，记录原因、时间和操作人。订单与回款仍可按原记录查询。自动卡池停用读回前显示「卡池待停用」，占用中的卡可以在任务释放后重试。
+ - 订阅中心的「按苹果 ID」按已开通的苹果内购订阅列出账号、套餐、状态、到期时间和原付款 ID。同一订阅的多期内购订单合并为一行，可查看历次订单及各期付款 ID。已开通但缺付款 ID 的订阅保留在列表，标为「未登记付款 ID」；已录付款 ID 但关联证据不足的标为「待核对」。
+ - 「账号管理 → 苹果 ID 余额」独立统计使用状态与健康状态，提供未使用、已使用、死号、解封中及导入记录。状态变更保留原因、操作人及时间。死号与解封中的苹果 ID 不用于新单或续费。原订阅账号继续保留既有 Apple ID 绑定和付款历史，可按规则使用银行卡。
+ - 银行卡另设死卡和解封中分类，按稳定关联或经核对的完整卡号更新关联账号。死卡和解封中的银行卡不可选用于新单和续费。当前付款卡与历史付款卡分别展示，既有订阅和历史订单继续按实际记录查询。
+-- 续费工作台用待办卡片和当前客户详情集中操作。手机打开详情后可返回原待办位置。复制联系资料附加个人后缀，复制银行卡先核对客户、账号或原单号及卡尾，再复制完整卡号并记录审计。已处理记录可查原单和续费新单。
++- 续费工作台用待办卡片和当前客户详情集中操作。手机打开详情后可返回原待办位置。复制联系资料附加个人后缀，复制银行卡先核对客户、账号或原单号及完整银行卡号，再复制卡号并记录审计。已处理记录可查原单和续费新单。
+ - 续费录单提示上次卡尾及状态。待办中缺卡可绑定，冻结或停用可更换，准备资料仅供后续使用。续费确认提交时按本次实际发生的付款登记，用卡资料可留空。
+ - 「订阅管理」默认列出各产品的订阅。已开通订单缺邮箱时以稳定订阅编号保留，客户归属缺项单独提示。付款本身不证明历史订单已开通。账号归属人与操作人分开；旧 Claude 地址跳转到新页，保留两种复制格式和个人后缀。订阅周期与查询码周期分别展示，凭据仅在明确复制时按关联来源读取。Gemini、Grok 继续在订单中核对实际权益。历史入库不创建虚构订单。
+ 
+@@ -345,7 +346,7 @@ GPT 订单列表首行右侧说明来源颜色，线上代充使用浅蓝行和
+ 
+ - 两个产品的新录单表单提供独立续费和成品交付，历史订单继续显示原业务类型。邮箱账号复用 GPT 的同栏输入与历史搜索，选中客户后优先带出该产品最近使用的账号。成品交付在同一位置选择可用库存账号。已有交付库存按原编号和客户归属续费。待核对的交付单保留所选账号，权益确认后由订单与库存事务登记实际交付。
+ - Grok 录单、编辑和续费表单统一在「邮箱账号」填写邮箱或 X @账号，移除「登录方式」「关联 X @账号」「X 绑定状态」三个录入控件；归属人与邮箱账号在宽屏并排，窄屏顺序排列。已有订单与库存的账号关联资料继续沿用；手填新账号时清除旧账号的关联状态，账号校验错误显示在可见输入框下方。
+-- Gemini 记录实际 Google 账号和 Google AI 套餐。Grok 记录登录方式、实际邮箱或 X `@账号`及绑定状态。已关联的库存和历史订单可带出平台账号编号。Grok 录单不再提供「切换前订单」及其联动的「原订阅自动续费」录入项；旧单已有的切换关联、续费状态和回款记录继续在详情展示，更正时保留。手填银行卡时，末行仅剩卡序列号则铺满该行；选卡时沿用卡尾号和卡序列号并排。
++- Gemini 记录实际 Google 账号和 Google AI 套餐。Grok 记录登录方式、实际邮箱或 X `@账号`及绑定状态。已关联的库存和历史订单可带出平台账号编号。Grok 录单不再提供「切换前订单」及其联动的「原订阅自动续费」录入项；旧单已有的切换关联、续费状态和回款记录继续在详情展示，更正时保留。手填银行卡时，末行仅剩卡序列号则铺满该行；选卡时完整银行卡号和卡序列号并排。
+ - 谷歌邮箱可从可用库存或本人尚未使用的领用记录登记来源。Grok 可用已核验且本人已领用的苹果隐藏邮箱，并支持 Outlook 实际登录地址。选用来源邮箱的账号确认后，系统按该资料编号登记使用。
+ - 录单直接选择银行卡或苹果内购，The X Subscription 使用银行卡。苹果内购使用 Id地区及 Apple ID 的 USD 台账，续费沿用原绑定。Gemini 需确认付款 Apple ID 对应目标 Google 账号。历史订单详情继续显示已有的购买渠道、账单资料、计费周期、自动续费和下次扣款时间。平台代付、客户实收和权益独立登记。客户退款后，Apple 实际到账才恢复原 ID 的余额。
+ - 订单保存在现有加密业务文档，账号、邮箱、订单及 Apple ID 按既有编号关联。有效订阅沿用客户历史、续费提醒和统计。历史金额、费用规则、汇率及退款各自保留。
+diff --git a/frontend/commerce-columns-prototype.spec.mjs b/frontend/commerce-columns-prototype.spec.mjs
+index c57c7233c234c0eb0b45c3b9da959c6bfd5fc53e..2664b4408c63cd41262eddd3c19b9b4ae7edac95 100644
+--- a/frontend/commerce-columns-prototype.spec.mjs
++++ b/frontend/commerce-columns-prototype.spec.mjs
+@@ -197,7 +197,8 @@ test('各产品共用银行卡资料列，旧单和 Apple 内购各自显示原
+   };
+   const render = (id, row) => pro.columns.find((column) => column.id === id).render(row);
+   assert.equal(render('proMaterialMode', manual), '手动填写银行卡');
+-  assert.equal(render('proCardNumber', manual), '•••• 4242');
++  assert.equal(render('proCardNumber', { ...manual, proCardNumber: '4242'.repeat(4) }), '4242'.repeat(4));
++  assert.equal(render('proCardNumber', manual), '完整卡号待核对');
+   assert.equal(render('proCardSerial', manual), '00042-QA');
+   assert.equal(render('proMaterialMode', { product: 'Claude Pro', payment: '银行卡' }), '原订单资料');
+   assert.equal(render('proMaterialMode', { product: 'Claude Pro', payment: '苹果内购' }), '不适用');
+diff --git a/frontend/commerce-prototype.js b/frontend/commerce-prototype.js
+index 79e189d8c16786657095f25e4149332be37180a4..d5d05912978c97fd85c03996af89535cad71738d 100644
+--- a/frontend/commerce-prototype.js
++++ b/frontend/commerce-prototype.js
+@@ -36,6 +36,7 @@
+   let priceLoad;
+   let orderPriceReferenceReturn = null;
+   let orderCards = [];
++  let orderBankNumbers = new Map();
+   const tenantCards = new Map();
+   const cardLoads = new WeakMap();
+   let bankCardTypes = { version: 0, items: [], assignments: {}, health: {} };
+@@ -657,6 +658,7 @@
+     if (response.version < localVersion) return;
+     localVersion = response.version;
+     if (Array.isArray(response.legacyOpeningOrderIds)) legacyOpeningOrders = new Set(response.legacyOpeningOrderIds);
++    if (Array.isArray(response.bankCardNumbers)) orderBankNumbers = new Map(response.bankCardNumbers.map(row => [row.id, row]));
+     applyCommerceSnapshot(response.data);
+     localPhase = 'ready';
+     updateEntryRecords();
+@@ -1179,7 +1181,17 @@
+     return localData ? orderCards : A.modules.operations?.getResources?.('cards') || [];
+   }
+   const cardTail = (card) => card?.last4 || card?.last6 || '';
+-  const cardLabel = (id) => cards().find((row) => row.id === id)?.name || '原付款银行卡';
++  const completeCardNumber = value => typeof value === 'string' && /^\d{12,19}$/.test(value) ? value : '';
++  const orderBankNumber = order => {
++    if (order?.payment !== '银行卡') return '';
++    if (Object.hasOwn(order, 'bankCardNumber')) return completeCardNumber(order.bankCardNumber);
++    const read = orderBankNumbers.get(order.id);
++    if (read && read.version === order.version) return completeCardNumber(read.number);
++    const number = completeCardNumber(order.proCardNumber);
++    const tail = order.paymentId || '';
++    return /^\d{4}(?:\d{2})?$/.test(tail) && !number.endsWith(tail) ? '' : number;
++  };
++  const bankNumberLabel = value => completeCardNumber(value) || '完整卡号待核对';
+   function poolUsage(id) {
+     const card = cards().find((row) => row.id === id);
+     if (!card || !localData) return '';
+@@ -1197,7 +1209,7 @@
+   }
+   const cardHealthLabels = { normal: '正常', dead: '死卡', unlocking: '解封中' };
+   const blockedCard = state => state === 'dead' || state === 'unlocking';
+-  function cardChoices(product, tenantId, selected, savedTail = '', historical = false) {
++  function cardChoices(product, tenantId, selected, savedNumber = '', historical = false) {
+     const gpt = cardPoolProduct(product);
+     const items = gpt ? cards() : (tenantCards.get(tenantId)?.items || []);
+     const allowed = row => !blockedCard(row.health || bankCardTypes.health[row.id]) || (historical && row.id === selected);
+@@ -1206,13 +1218,13 @@
+         const status = gpt ? (Number.isInteger(row.usageCount) ? `已用 ${row.usageCount} 次` : '') :
+           row.used ? '使用中' : row.frozen ? '已冻结' : !row.active ? '已停用' : '未使用';
+         const health = cardHealthLabels[row.health || bankCardTypes.health[row.id]];
+-        return [row.id, [row.label || row.name, `尾号 ${cardTail(row)}`,
++        return [row.id, [row.label || row.name, bankNumberLabel(row.number),
+           gpt ? bankCardTypeName(bankCardTypes.assignments[row.id]) : tenantBankCardType().name, status, health === '正常' ? '' : health].filter(Boolean).join(' · '),
+         { disabled: !gpt && row.id !== selected && (row.used || !row.active) }];
+       });
+     const selectedHealth = items.find(row => row.id === selected)?.health || bankCardTypes.health[selected];
+     if (selected && (historical || !blockedCard(selectedHealth)) && !options.some(([id]) => id === selected))
+-      options.unshift([selected, savedTail ? `已选银行卡 · 尾号 ${savedTail}` : '已选银行卡']);
++      options.unshift([selected, '已选银行卡 · ' + bankNumberLabel(savedNumber)]);
+     return [['', gpt ? '选择银行卡' : '选择租户银行卡'], ...options];
+   }
+   function orderCardSource(form) {
+@@ -1225,7 +1237,7 @@
+     if (isClaude({ product }) && (!mode || mode === 'tenant_card')) return { field: 'cardId', pool: false };
+     return null;
+   }
+-  function refreshOrderCardTail(form) {
++  function refreshOrderCardSelection(form) {
+     const source = orderCardSource(form);
+     const tail = form.elements['commerce-paymentId'];
+     const selected = source && form.elements[`commerce-${source.field}`]?.value;
+@@ -1233,6 +1245,10 @@
+     const rows = source.pool ? cards() : tenantCards.get(form.elements['commerce-tenantId']?.value)?.items || [];
+     const card = rows.find(row => row.id === selected);
+     tail.value = card ? cardTail(card) : selected === tail.dataset.savedCard ? tail.dataset.savedTail : '';
++    const display = form.querySelector('#commerce-selectedCardNumber');
++    const saved = selected === tail.dataset.savedCard ? orderBankNumber(orders.find(row =>
++      row.id === form.elements['commerce-id']?.value)) : '';
++    if (display) display.value = selected ? bankNumberLabel(saved || card?.number) : '';
+   }
+   async function loadOrderCards(form, force = false) {
+     const source = orderCardSource(form);
+@@ -1242,11 +1258,11 @@
+     if (!select || select.tagName !== 'SELECT') return;
+     const loadKey = source.pool ? `pool:${source.field}` : tenantId;
+     if (!loadKey || (!force && cardLoads.get(form)?.key === loadKey)) return;
+-    const request = { key: loadKey };
++    const actorId = currentOperator().id, request = { key: loadKey };
+     cardLoads.set(form, request);
+     try {
+       const snapshot = source.pool ? await localData.orderCards() : await localData.tenantCards(tenantId);
+-      if (cardLoads.get(form) !== request) return;
++      if (cardLoads.get(form) !== request || currentOperator().id !== actorId || !form.isConnected) return;
+       if (source.pool) orderCards = snapshot.items || [];
+       else tenantCards.set(tenantId, snapshot);
+       const current = orderCardSource(form);
+@@ -1271,10 +1287,10 @@
+         }
+         const retainedSelection = select.value;
+         select.innerHTML = A.options(cardChoices(source.pool ? 'GPT' : 'Claude', tenantId, retainedSelection,
+-          form.elements['commerce-paymentId'].value, historical), retainedSelection);
++          historical ? orderBankNumber(prior) : '', historical), retainedSelection);
+         const search = select.closest('.commerce-search-picker')?.querySelector('input[type="search"]');
+         if (search) filterPicker(search);
+-        refreshOrderCardTail(form);
++        refreshOrderCardSelection(form);
+         if (source.pool && source.field === 'cardId') refreshPoolUsage(form);
+         A.setError(`commerce-${source.field}`, unavailableHealth ? '原选银行卡已不可用，请重新选择' : '');
+         return true;
+@@ -1602,9 +1618,9 @@
+   }
+   function bankReturnSource(order) {
+     const mode = proMaterialMode(order);
+-    if (mode === 'manual_card') return `尾号 ${order.paymentId || String(order.proCardNumber || '').slice(-4)} · 卡序列号 ${order.proCardSerial || '未记录'}`;
++    if (mode === 'manual_card') return `${bankNumberLabel(orderBankNumber(order))} · 卡序列号 ${order.proCardSerial || '未记录'}`;
+     if (mode === 'people') return proMaterialLabels.people;
+-    return `${cardLabel(order.cardId)} · ${order.paymentId}`;
++    return bankNumberLabel(orderBankNumber(order));
+   }
+   function profit(order, accounting = localData ? localAccounting(order) : null) {
+     if (order.cancelled || order.draft || ['draft', 'failed', '草稿', '失败'].includes(order.status) ||
+@@ -1913,16 +1929,16 @@
+       if (!current()) return;
+       if (resource?.orderId !== id) throw new Error('续费用卡回执无效');
+       const funding = $('[data-renewal-preview-funding]', panel);
+-      const tail = $('[data-renewal-preview-tail]', panel);
++      const number = $('[data-renewal-preview-number]', panel);
+       if (funding) funding.textContent = resource.estimate?.usd ? resource.estimate.usd + ' USD' : '未核算';
+-      if (tail && /^\d{4}$/.test(resource.last4 || '')) tail.textContent = '尾号 ' + resource.last4;
++      if (number) number.textContent = resource.hasCard ? bankNumberLabel(resource.number) : '未绑定';
+       notice.hidden = true;
+       return true;
+     } catch (error) {
+       if (!current()) return;
+       if ([401, 403].includes(error.status)) {
+         $('[data-renewal-preview-funding]', panel).textContent = '未核算';
+-        $('[data-renewal-preview-tail]', panel).textContent = '待核对';
++        $('[data-renewal-preview-number]', panel).textContent = '待核对';
+       }
+       notice.hidden = false;
+       return false;
+@@ -1956,7 +1972,6 @@
+       ? manualOrderDetailsMissing(missing, customers, orderEvaluationTime())?.account : !order.account);
+     const completed = order.reminderState === 'renewed' ? renewalWorktableDetail(order.id)?.completed : undefined;
+     return (pending ? A.button('登记已完成续费', 'commerce-renewal-record', '', '', attrs) : '') +
+-      (pending && localData.renewalContactCopy ? A.button('复制订阅信息', 'commerce-renewal-contact', '', '', attrs) : '') +
+       (order.payment === '银行卡' && localData.subscriptionCardDetails ? A.button('用卡详情', 'commerce-renewal-card-open', '', '', attrs) : '') +
+       (fillAccount ? A.button(order.product === 'Grok' ? '补账号' : '补邮箱', 'commerce-order-fill-details', '', '', attrs) : '') +
+       (order.reminderState === 'refused' ? A.button('恢复提醒', 'commerce-renewal-restore', '', '', attrs)
+@@ -1968,7 +1983,6 @@
+     if (!localData?.authRequired || S.route !== renewalHome || !canManageOrders()) return;
+     const { id, action } = choice.dataset;
+     if (!id) return;
+-    if (action === 'commerce-renewal-contact') return copyRenewalContact(choice, trigger);
+     if (!['commerce-renewal-card-open', 'commerce-order-fill-details', 'commerce-renewal-record', 'commerce-renewal-expiry', 'commerce-renewal-refuse',
+       'commerce-renewal-restore'].includes(action)) return;
+     const current = currentRenewalAction(trigger);
+@@ -1992,11 +2006,12 @@
+       const fillAccount = !readOnly && canManageOrders() && manualOrderDetailsMissing(order, customers, evaluatedAt)?.account
+         ? A.button(order.product === 'Grok' ? '补账号' : '补邮箱', 'commerce-order-fill-details', '', '', `data-id="${E(order.id)}"`)
+         : '';
+-      const tail = bankCardStatus(order)?.last4 || (/^\d{4}(?:\d{2})?$/.test(order.paymentId) ? order.paymentId.slice(-4) : '');
++      const cardStatus = bankCardStatus(order);
+       const resource = workbenchResource?.orderId === order.id ? workbenchResource : null;
+       const series = { sourceId: order.id, payment: order.payment, appleIdId: order.appleIdId,
+         availability: resource?.availability ?? bankCardStatus(order)?.state,
+-        hasCard: resource?.hasCard ?? Boolean(order.cardId || tail || order.proCardNumber) };
++        hasCard: resource?.hasCard ?? (cardStatus?.hasCard || Boolean(order.cardId || order.paymentId || orderBankNumber(order))) };
++      const number = resource ? resource.number : cardStatus?.preferred ? cardStatus.number : orderBankNumber(order);
+       detail = `<div class="renewal-workbench-heading">${readOnly ? '' : A.textAction('返回待办', 'commerce-renewal-back', '', 'renewal-mobile-back')}
+         <h2>${E(selected.name)}</h2>${A.tag(selected.state === 'processed' ? refused ? '已拒续' : '已续费' :
+           formatExpiryDuration(selected.expiry, evaluatedAt), selected.state === 'expired' ? 'danger' : 'warning')}</div>
+@@ -2009,11 +2024,11 @@
+             ['续费后到期', completed.expiry ? dateInput(completed.expiry).replace('T', ' ') : '待核对']
+           ] : []),
+           ['续费方式', order.payment || '未登记'],
+-          ...(order.payment === '银行卡' ? [['银行卡', (resource?.last4 || tail) ? '尾号 ' + (resource?.last4 || tail) : '未绑定'],
++          ...(order.payment === '银行卡' ? [['银行卡号', series.hasCard ? bankNumberLabel(number) : '未绑定'],
+             ['预计备款', resource?.estimate?.usd ? resource.estimate.usd + ' USD' : '未核算']] : [])
+-        ].map(([label, value]) => readOnly && ['银行卡', '预计备款'].includes(label)
+-          ? `<div class="property-row"><span>${label}</span><strong data-renewal-preview-${label === '银行卡' ? 'tail' : 'funding'}>${E(value)}</strong></div>`
+-          : property(label, value, false, label === '银行卡' && canManageOrders() && localData?.subscriptionCardDetails
++        ].map(([label, value]) => readOnly && ['银行卡号', '预计备款'].includes(label)
++          ? `<div class="property-row"><span>${label}</span><strong data-renewal-preview-${label === '银行卡号' ? 'number' : 'funding'}>${E(value)}</strong></div>`
++          : property(label, value, false, label === '银行卡号' && canManageOrders() && localData?.subscriptionCardDetails
+             ? A.textAction('用卡详情', 'commerce-renewal-card-open', `data-id="${E(order.id)}"`) : '')).join('')}${subscriptionContacts(
+           Object.fromEntries(orderContactFields.map(([field, channel]) => [channel, selected[field]])))}</div>
+         ${readOnly ? '<p class="inline-notice warning" role="status" data-renewal-preview-notice hidden>续费用卡资料暂时无法读取，请稍后重试。</p>'
+@@ -2118,9 +2133,9 @@
+     });
+   }
+ 
+-  async function copyRenewalContact(node, trigger = node) {
+-    const current = currentRenewalAction(trigger);
+-    await A.withActionFeedback(trigger, async () => {
++  async function copyRenewalContact(node) {
++    const current = currentRenewalAction(node);
++    await A.withActionFeedback(node, async () => {
+       const { text } = await localData.renewalContactCopy({
+         orderId: node.dataset.id, id: node.dataset.subscriptionId || undefined
+       });
+@@ -2135,7 +2150,7 @@
+       const preview = await localData.renewalCard(request);
+       if (!current() || preview.orderId !== request.orderId) return;
+       if (!bind && preview.canCopy && preview.confirmation) {
+-        A.confirmAction('确认复制银行卡', `客户 ${preview.customerName} · ${preview.account} · 卡尾号 ${preview.last4}。请核对后复制。`, async () => {
++        A.confirmAction('确认复制银行卡', `客户 ${preview.customerName} · ${preview.account} · 银行卡号 ${bankNumberLabel(preview.number)}。请核对后复制。`, async () => {
+           if (!current()) return A.notify('当前客户已变化，请重新选择');
+           try {
+             const result = await localData.renewalCard({ ...request, action: 'copy', confirmation: preview.confirmation });
+@@ -2162,7 +2177,7 @@
+         ...(tenant.status === 'fulfilled' ? tenant.value?.items || [] : [])]
+         .filter(row => row.active !== false && !row.frozen && row.status !== '停用' && !blockedCard(row.health));
+       const choices = [['', '选择银行卡'], ...available.map(row => [row.id,
+-        [row.name || row.label, '尾号 ' + cardTail(row)].filter(Boolean).join(' · ')])];
++        [row.name || row.label, bankNumberLabel(row.number)].filter(Boolean).join(' · ')])];
+       A.openDrawer(preview.hasCard ? '更换银行卡' : '绑定银行卡', '用于以后准备续费，原订单的实际用卡记录继续保留。',
+         `<form id="commerce-renewal-bind-form" novalidate><div class="property-list">${property('客户', preview.customerName)}${
+           property('订阅', preview.account)}</div><div class="commerce-field-grid">
+@@ -2295,15 +2310,7 @@
+     return reminder?.state === 'upcoming' || reminder?.state === 'expired';
+   }
+   function clearRenewalCardNumbers(root) {
+-    if (!root) return;
+-    for (const input of root.querySelectorAll('[data-renewal-card-number]')) {
+-      input.value = '';
+-      input.closest('[data-renewal-card-full]').hidden = true;
+-    }
+-    for (const button of root.querySelectorAll('[data-action="commerce-renewal-card-reveal"]')) {
+-      button.textContent = '显示完整卡号';
+-      button.setAttribute('aria-expanded', 'false');
+-    }
++    root?.querySelectorAll('[data-renewal-card-number]').forEach(node => { node.textContent = ''; });
+   }
+   function renewalCardAmount(amount, currency, fallback) {
+     return amount !== null && amount !== undefined && amount !== '' && currency ? `${amount} ${currency}` : fallback;
+@@ -2318,7 +2325,9 @@
+     const paid = Object.hasOwn(card, 'paid') ? card.paid : estimate;
+     const bank = detail.payment === '银行卡';
+     const funding = renewalCardAmount(estimate?.usd, 'USD', '待核算');
+-    const last4 = /^\d{4}$/.test(card.last4) ? card.last4 : '';
++    const number = completeCardNumber(card.number);
++    const numberText = number && (!card.last4 || number.endsWith(card.last4)) ? number
++      : card.last4 ? '完整卡号待核对' : '未登记';
+     const accountItems = [
+       ['订单编号', detail.orderNo], ['订阅账号', account.email], ['账号来源', account.source], ['账号状态', account.status],
+       ['产品 / 套餐', [order?.product, order?.plan].filter(Boolean).join(' / ')], ['付款方式', detail.payment],
+@@ -2326,26 +2335,23 @@
+     ];
+     const cardItems = [
+       ['银行卡来源', card.source], ['银行卡类型', card.typeName],
+-      ['银行卡尾号', last4 ? `•••• ${last4}` : '未登记'], ['用卡状态', card.status],
++      ['银行卡号', numberText], ['用卡状态', card.status],
+       ...(card.availability ? [['银行卡状态', bankCardAvailability[card.availability]]] : []),
+       ['实际代付', renewalCardAmount(paid?.amount, paid?.currency, '待核对')],
+       ...(!preparing ? [['备款参考金额', funding]] : [])
+     ];
+     const attrs = `data-id="${E(detail.id)}"`;
+-    const numberId = `commerce-renewal-card-number-${kind}`;
+-    return `<section class="form-section" data-renewal-card-kind="${kind}" data-renewal-card-last4="${last4}">
++    return `<section class="form-section" data-renewal-card-kind="${kind}">
+       <div class="section-heading section-heading--actions"><h3>${original ? '原单' : '续费单'}</h3>
+         ${account.email ? A.button('复制账号', 'commerce-renewal-card-copy-account', '', 'copy') : ''}</div>
+       <div class="property-list">${accountItems.map(([label, value]) => property(label, value)).join('')}</div>
+       <div class="section-title-row"><h4>${preparing ? '续费用卡' : original ? '原单用卡' : '新单用卡'}</h4></div>
+       ${bank ? (preparing ? `<div class="commerce-cost-strip"><span>预计续费需备款 <strong>${E(funding)}</strong></span></div>` : '') +
+-        `<div class="property-list">${cardItems.map(([label, value]) => property(label, value)).join('')}</div>` +
++        `<div class="property-list">${cardItems.map(([label, value]) => label === '银行卡号'
++          ? `<div class="property-row"><span>银行卡号</span><strong data-renewal-card-number>${E(value)}</strong></div>`
++          : property(label, value)).join('')}</div>` +
+         (card.canReveal && !(preparing && card.availability === 'frozen') ? `<div class="drawer-action-bar">
+-          ${A.button('显示完整卡号', 'commerce-renewal-card-reveal', '', '',
+-            `${attrs} aria-expanded="false" aria-controls="${numberId}-field"`)}
+-          ${A.button('复制银行卡资料', 'commerce-copy-subscription-card', '', 'copy', attrs)}
+-          </div><div id="${numberId}-field" data-renewal-card-full hidden>${A.field('完整银行卡号', numberId,
+-            A.input(numberId, '', 'readonly autocomplete="off" data-no-draft data-renewal-card-number'))}</div>` : '') :
++          ${A.button('复制银行卡资料', 'commerce-copy-subscription-card', '', 'copy', attrs)}</div>` : '') :
+         '<p class="footnote">此单使用其他付款方式。</p>'}
+     </section>`;
+   }
+@@ -2361,7 +2367,6 @@
+     const renewStatus = $('[data-renewal-card-renew-status]', panel);
+     if (renew) renew.disabled = true;
+     renewStatus.hidden = true;
+-    clearRenewalCardNumbers(content);
+     error.hidden = true;
+     const read = A.beginRegionRead(region, status, { loadingText: '正在读取银行卡资料…', refreshButton: refresh });
+     const current = () => read.current() && renewalCardDrawerCurrent(panel);
+@@ -2372,7 +2377,6 @@
+       if (!current()) return;
+       if (data?.order?.id !== binding.orderId || (data.renewal && data.renewal.id !== binding.renewalOrderId))
+         throw new Error('银行卡资料与当前订单不符');
+-      clearRenewalCardNumbers(content);
+       const actionable = Boolean(renew && data.order.account?.canRenew !== false && renewalCardCanRenew(binding.orderId));
+       binding.details = data;
+       if (renew) {
+@@ -2438,32 +2442,6 @@
+     drawer.addEventListener('close', () => { if (!drawer.open) dispose(); }, { signal: cleanup.signal });
+     void loadRenewalCardDetails(panel);
+   }
+-  async function revealRenewalCard(node) {
+-    const panel = node.closest('#commerce-renewal-card-panel');
+-    const section = node.closest('[data-renewal-card-kind]');
+-    const current = () => renewalCardActionCurrent(panel, node);
+-    if (!current() || !section) return;
+-    const input = $('[data-renewal-card-number]', section);
+-    if (!input) return;
+-    if (input.value) return clearRenewalCardNumbers(section);
+-    const binding = renewalCardDrawers.get(panel);
+-    const id = node.dataset.id;
+-    const detail = binding.details?.[section.dataset.renewalCardKind];
+-    if (id !== detail?.id || !detail.card?.canReveal) return;
+-    await A.withActionFeedback(node, async () => {
+-      let result;
+-      try { result = await localData.revealSubscriptionCard(id, detail.version); }
+-      catch (failure) { if (current()) throw failure; return; }
+-      if (!current()) return;
+-      const last4 = section.dataset.renewalCardLast4;
+-      if (!/^\d{12,19}$/.test(result?.number) || (last4 && !result.number.endsWith(last4)))
+-        throw new Error('完整卡号无法核对，请刷新后重试');
+-      input.value = result.number;
+-      input.closest('[data-renewal-card-full]').hidden = false;
+-      node.textContent = '隐藏完整卡号';
+-      node.setAttribute('aria-expanded', 'true');
+-    }, { pending: '正在读取完整卡号…', failure: '无法读取完整卡号，请重试' });
+-  }
+   function copyRenewalCardAccount(node) {
+     const panel = node.closest('#commerce-renewal-card-panel');
+     const current = () => renewalCardActionCurrent(panel, node);
+@@ -2586,6 +2564,9 @@
+       } else {
+         if ([401, 403].includes(statuses.reason?.status)) {
+           bankCardStatuses.clear();
++      orderCards = [];
++      orderBankNumbers.clear();
++      tenantCards.clear();
+           frozenBankCards = undefined;
+         }
+         subscriptionStatusError = '银行卡资料暂未更新';
+@@ -2813,9 +2794,9 @@
+     const order = orders.find(row => row.id === id);
+     const status = order && bankCardStatus(order);
+     if (!canManageOrders() || !status?.canFreeze) return;
+-    const tail = status.last4 ? '尾号 ' + status.last4 : '此银行卡';
++    const number = completeCardNumber(status.number) || orderBankNumber(order) || '此银行卡';
+     A.openDrawer('标记银行卡冻结', '', `<form id="commerce-card-freeze-form">
+-      <p>${E(tail)}冻结后，关联账号续费时会提示换卡。历史订单及退款记录可继续查看。</p>
++      <p>${E(number)}冻结后，关联账号续费时会提示换卡。历史订单及退款记录可继续查看。</p>
+       ${A.field('冻结原因（选填）', 'commerce-card-freeze-reason',
+         A.input('commerce-card-freeze-reason', '', 'maxlength="120" autocomplete="off"'))}</form>`,
+     A.button('取消', 'drawer-close') + A.button('确认冻结', 'commerce-card-freeze-save', 'danger', '',
+@@ -5161,7 +5142,7 @@
+     const selected = v(id);
+     const historical = orders.some(row => row.id === v('id') && (row.paidConfirmed || hasPaymentHistory(row)) &&
+       [row.cardId, row.proPoolCardId].includes(selected));
+-    const choices = cardChoices(pool ? 'GPT' : 'Claude', v('tenantId'), selected, v('paymentId'), historical);
++    const choices = cardChoices(pool ? 'GPT' : 'Claude', v('tenantId'), selected, v('proCardNumber'), historical);
+     const actions = !localData ? '' : pool
+       ? A.button('刷新', 'commerce-order-card-retry', 'compact', '', 'aria-label="刷新银行卡"')
+       : A.button('读取', 'commerce-tenant-card-reveal', 'compact', '', 'aria-label="读取完整卡号"');
+@@ -5187,7 +5168,7 @@
+     if (!region) return;
+     region.hidden = !message;
+     region.innerHTML = E(message) + matches.map(match => A.textAction(
+-      match.cardId ? `查看${match.tenantName || '租户'}银行卡 · 尾号 ${match.last4}` : `查看原单 ${match.orderNo}`,
++      match.cardId ? `查看${match.tenantName || '租户'}银行卡 · ${bankNumberLabel(match.number || normalizeTenantNumber(input.value))}` : `查看原单 ${match.orderNo}`,
+       'commerce-tenant-card-locate',
+       `data-tenant="${E(match.tenantId || '')}" data-card="${E(match.cardId || '')}" data-order="${E(match.orderId || '')}"`)).join(' ');
+   }
+@@ -5311,11 +5292,11 @@
+   }
+   async function openTenantCards(tenantId, cardId = '') {
+     if (!canManageOrders()) return;
+-    const route = S.route;
++    const route = S.route, actorId = currentOperator().id;
+     const context = S.drawerContext;
+     try {
+       const snapshot = await localData.tenantCards(tenantId);
+-      if (S.route !== route || S.drawerContext !== context) return;
++      if (S.route !== route || S.drawerContext !== context || currentOperator().id !== actorId) return;
+       tenantCards.set(tenantId, snapshot);
+       const row = tenants.find((tenant) => tenant.id === tenantId);
+       const items = snapshot.items || [];
+@@ -5325,7 +5306,7 @@
+         kyc?.accounts?.length ? property('占用认证资格的账号', kyc.accounts.join('、')) : ''}</div>`;
+       const list = items.length ? A.table([
+         { id: 'label', label: '银行卡名称', render: (card) => E(card.label || '银行卡') },
+-        { id: 'last4', label: '卡尾号', mobileSummary: true },
++        { id: 'last4', label: '银行卡号', mobileSummary: true, render: card => E(bankNumberLabel(card.number)) },
+         { id: 'status', label: '状态', render: card => card.used ? '已使用' : card.frozen ? '已冻结' : card.active ? '可使用' : '停用' },
+         { id: 'firstUse', label: '首次使用', mobileSummary: true, render: card => E(card.firstUse
+           ? [card.firstUse.orderNo, dateInput(card.firstUse.at).replace('T', ' ')].filter(Boolean).join(' · ') : '—') },
+@@ -5464,9 +5445,10 @@
+         orderCardPicker(v, apple || (Boolean(proMode) && proMode !== 'tenant_card'), { optional: true }) : '') +
+       (isClaude({ product }) ? field('银行卡号', 'tenantCardNumber', tenantCardInput('tenantCardNumber'), false,
+         '选卡或填写 12 至 19 位完整卡号，二选一。未登记的卡随订单加入所选租户。', '', apple || proMode !== 'tenant_card') : '') +
+-      field('卡尾号', 'paymentId', input('paymentId', v('paymentId'),
+-        `readonly data-saved-card="${E(savedCard)}" data-saved-tail="${E(savedTail)}"`),
+-        false, '', '', apple || ['manual_card', 'people', 'none', 'tenant_card'].includes(proMode)) +
++      input('paymentId', v('paymentId'), `type="hidden" data-saved-card="${E(savedCard)}" data-saved-tail="${E(savedTail)}"`) +
++      field('银行卡号', 'selectedCardNumber', `<input id="commerce-selectedCardNumber" readonly autocomplete="off" data-no-draft
++        value="${E(savedCard ? bankNumberLabel(orderBankNumber(existing)) : '')}" />`, false, '', '',
++        apple || ['manual_card', 'people', 'none', 'tenant_card'].includes(proMode)) +
+       field('卡序列号', 'proCardSerial', input('proCardSerial', v('proCardSerial'), 'maxlength="120" autocomplete="off"'),
+         false, '选填的业务登记编号，可保留前导零。', '', !orderCardSerialAvailable({ product,
+           payment: v('payment'), proMaterialMode: proMode, cardId: v('cardId') })) +
+@@ -6001,9 +5983,9 @@
+     }
+     if (!hint.isConnected || renewalCardHints.get(form) !== request) return;
+     request.availability = card?.availability || 'review';
+-    const tail = card?.last4 || order.paymentId || '';
+     const type = card?.typeName || order.cardTypeName || '';
+-    status.innerHTML = card?.hasCard === false ? '本订阅未绑定续费用卡。' : `<strong>${E([selected ? '续费用卡' : '原卡', type, /^\d{4,6}$/.test(tail) ? '•••• ' + tail.slice(-4) : ''].filter(Boolean).join(' · '))}</strong> ${
++    const number = card?.number || (selected ? '' : orderBankNumber(order));
++    status.innerHTML = card?.hasCard === false ? '本订阅未绑定续费用卡。' : `<strong>${E([selected ? '续费用卡' : '原卡', type, bankNumberLabel(number)].filter(Boolean).join(' · '))}</strong> ${
+       cardAvailabilityTag(request.availability)}${request.availability === 'frozen' || blockedCard(request.availability) ? ' <span>请更换可用银行卡</span>' : ''}`;
+     change.textContent = card?.hasCard === false ? '填写本次用卡' : '换用银行卡';
+     change.hidden = false;
+@@ -6021,7 +6003,7 @@
+     const target = picker?.querySelector('.commerce-picker-trigger') || field;
+     if (source && field?.value === renewalCardHints.get(form)?.order.cardId) {
+       field.value = '';
+-      refreshOrderCardTail(form);
++      refreshOrderCardSelection(form);
+       refreshPoolUsage(form);
+       clearRevealedCard(form);
+       if (picker) filterPicker(picker.querySelector('[data-commerce-picker]'));
+@@ -6305,9 +6287,10 @@
+       { id: 'businessType', label: '业务类型' },
+       { id: 'payment', label: '支付方式' },
+       { id: 'cardTypeName', label: '银行卡类型', render: row => E(row.cardTypeName || '—') },
+-      { id: 'paymentId', label: '卡尾号 / ID' },
++      { id: 'paymentId', label: canManageOrders() ? '苹果 ID' : '银行卡号 / 苹果 ID', render: row => E(
++        row.payment === '银行卡' ? canManageOrders() ? '—' : bankNumberLabel(orderBankNumber(row)) : row.paymentId || '—') },
+       { id: 'proMaterialMode', label: '填写方式', render: (row) => E(proMaterialLabel(row)) },
+-      ...(canManageOrders() ? [{ id: 'proCardNumber', label: '银行卡号', render: (row) => E(row.proCardNumber || '—') }] : []),
++      ...(canManageOrders() ? [{ id: 'proCardNumber', label: '银行卡号', render: row => E(row.payment === '银行卡' ? bankNumberLabel(orderBankNumber(row)) : '—') }] : []),
+       ...(canManageOrders() && product.startsWith('Claude') ? [
+         { id: 'proCardSerial', label: '卡序列号', render: (row) => E(proCardSerialLabel(row)) }
+       ] : []),
+@@ -6627,7 +6610,7 @@
+   function proOrderProperties(order) {
+     if (order.payment !== '银行卡' || !canManageOrders()) return '';
+     const mode = proMaterialMode(order);
+-    return property('填写方式', proMaterialLabel(order)) + property('银行卡号', order.proCardNumber || '历史未登记完整卡号') +
++    return property('填写方式', proMaterialLabel(order)) + property('银行卡号', bankNumberLabel(orderBankNumber(order))) +
+       (orderCardSerialAvailable(order) ? property('卡序列号', proCardSerialLabel(order)) : '') +
+       (mode === 'people' ? property('订阅电话', order.phone) : '');
+   }
+@@ -6914,7 +6897,8 @@
+                 automaticOrder(order) ? property('客户来源', order.customerSource || customer?.source) : ''}${
+                 [['wechat', '微信'], ['phone', '客户电话'], ['qq', 'QQ'], ['whatsapp', 'WhatsApp'], ['telegram', 'Telegram']]
+                   .map(([key, label]) => contactProperty(label, key, orderContactValue(order, customer, key))).join('')
+-              }${property('支付方式', order.payment)}${order.payment === '银行卡' ? property('银行卡类型', order.cardTypeName) : ''}${property('卡尾号 / ID', order.paymentId)}${appleLedger}${proOrderProperties(order)}${property('订阅时间', order.start)}${property('到期时间', order.expiry)}${property('归属人', orderOwnerName(order))}${personal ? '' : property('租户', tenantLabel(order.tenantId)) + property('认证人', order.verifier) + property('认证电话', order.verifierPhone) + property('验证状态', order.kyc)}${property('付款状态', paymentStatus(order))}${property('历史付款证据', hasPaymentHistory(order) ? '已保留实际付款记录' : '未登记实际付款')}${property('资料完整性', orderStatus(order))}${property('订阅状态', subscriptionStatus(order))}${property('退款状态', refundStatus(order))}${property('账号运营状态', accountStatus(order))}${property('订单业务状态', orderBusinessStatus(order))}${property('资料缺项', completenessReasons(order).join('、') || '—')}${property('核算缺项', financialPendingReasons(order).filter(Boolean).join('、') || '—')}${traceProperties(order)}${property('备注', order.notes)}</div>`;
++              }${property('支付方式', order.payment)}${order.payment === '银行卡' ? property('银行卡类型', order.cardTypeName) : ''}${order.payment === '银行卡' ? canManageOrders() ? '' : property('银行卡号', bankNumberLabel(orderBankNumber(order))) :
++                property('苹果 ID', order.paymentId)}${appleLedger}${proOrderProperties(order)}${property('订阅时间', order.start)}${property('到期时间', order.expiry)}${property('归属人', orderOwnerName(order))}${personal ? '' : property('租户', tenantLabel(order.tenantId)) + property('认证人', order.verifier) + property('认证电话', order.verifierPhone) + property('验证状态', order.kyc)}${property('付款状态', paymentStatus(order))}${property('历史付款证据', hasPaymentHistory(order) ? '已保留实际付款记录' : '未登记实际付款')}${property('资料完整性', orderStatus(order))}${property('订阅状态', subscriptionStatus(order))}${property('退款状态', refundStatus(order))}${property('账号运营状态', accountStatus(order))}${property('订单业务状态', orderBusinessStatus(order))}${property('资料缺项', completenessReasons(order).join('、') || '—')}${property('核算缺项', financialPendingReasons(order).filter(Boolean).join('、') || '—')}${traceProperties(order)}${property('备注', order.notes)}</div>`;
+     const detailBody = `<div class="tabs" role="tablist"${asPage ? ' data-page-actions="tabs"' : ''}>${[
+       ['details', '资料'],
+       ['costs', '成本与汇率'],
+@@ -9269,7 +9253,7 @@
+       historicalCardReview = { id, actorId, version, cards: available };
+       const key = `commerce-card-backfill:${id}`, draft = S.drafts.get(key) || {};
+       const choices = [['', '选择经核实的原付款卡'], ...available.map(card =>
+-        [card.id, [card.label || card.name, `尾号 ${card.last4}`].filter(Boolean).join(' · ')])];
++        [card.id, [card.label || card.name, bankNumberLabel(card.number)].filter(Boolean).join(' · ')])];
+       A.openDrawer('补录原付款卡', `${order.orderNo} · 仅补录空白的原付款卡，不新增付款。`,
+         `<form id="commerce-card-backfill-form" data-commerce-draft="${E(key)}" novalidate><input type="hidden" name="commerce-id" value="${E(id)}" /><input type="hidden" name="commerce-version" value="${E(draft['commerce-version'] || version)}" /><div class="commerce-field-grid">${field('原付款卡', 'backfill-card', select('backfill-card', choices, draft['commerce-backfill-card'] || ''), true)}${field('核对依据', 'backfill-reason', `<textarea id="commerce-backfill-reason" name="commerce-backfill-reason" rows="2" maxlength="200">${E(draft['commerce-backfill-reason'] || '')}</textarea>`, true, '填写历史付款依据，不填写密码、密钥或完整卡号。', 'commerce-span-all')}</div></form>`,
+         A.button('取消', 'drawer-close') + '<button type="submit" form="commerce-card-backfill-form" class="button primary">保存原付款卡</button>', key);
+@@ -10040,10 +10024,6 @@
+       void loadRenewalCardDetails(node.closest('#commerce-renewal-card-panel'));
+       return true;
+     }
+-    if (action === 'commerce-renewal-card-reveal') {
+-      void revealRenewalCard(node);
+-      return true;
+-    }
+     if (action === 'commerce-renewal-card-copy-account') {
+       copyRenewalCardAccount(node);
+       return true;
+@@ -10985,7 +10965,7 @@
+     toggle('proCardNumber', mode === 'manual_card');
+     toggle('tenantCardNumber', mode === 'tenant_card');
+     toggle('proCardSerial', orderCardSerialAvailable(order));
+-    toggle('paymentId', mode !== 'tenant_card' && Boolean(orderCardSource(form)));
++    toggle('selectedCardNumber', mode !== 'tenant_card' && Boolean(orderCardSource(form)));
+     toggle('tenantId', isClaude(order) && bank && usesOrderTenant(mode));
+     toggle('appleIdId', order.payment === '苹果内购');
+     toggle('appleStoreRegion', order.payment === '苹果内购');
+@@ -11008,7 +10988,7 @@
+       else if (label && confirmed) label.insertAdjacentHTML('beforeend', '<span class="required">*</span>');
+     }
+     refreshOrderCardType(form);
+-    refreshOrderCardTail(form);
++    refreshOrderCardSelection(form);
+     updateStockSearch(form);
+     void updateRenewalCardHint(form);
+   }
+diff --git a/frontend/customer-query.js b/frontend/customer-query.js
+index 1ac74f511a72f23406627e34e341c9f9dc8bf97d..7c6e72ee27c1966fbdbcbd242c4fcf60029e2021 100644
+--- a/frontend/customer-query.js
++++ b/frontend/customer-query.js
+@@ -72,7 +72,7 @@
+     const assetIssue = ['dead', 'unlocking', 'frozen'].includes(row.bank?.state) ||
+       (row.appleBindings || (row.apple ? [row.apple] : [])).some(apple => ['dead', 'unlocking', 'unavailable'].includes(apple.state));
+     const bankNumber = row.bankNumber ? `<span>${E(row.bankNumber)}</span>${textAction('复制卡号',
+-      'customer-query-copy-card', `${attr(row.id)} data-tab="${sectionId}"`)}` : '无';
++      'customer-query-copy-card', `${attr(row.id)} data-tab="${sectionId}"`)}` : row.bankPayment ? '完整卡号待核对' : '无';
+     return `<article class="customer-query-account" data-customer-query-row="${E(row.id)}">
+       <div class="customer-query-identity"><h3>${E(row.account || '账号待核对')}</h3>${
+         row.email && row.email !== row.account ? `<span>${E(row.email)}</span>` : ''}</div>
+diff --git a/frontend/finance-reconciliation.mjs b/frontend/finance-reconciliation.mjs
+index 6ce349e6b3dc859728f290d7f9081e343e24d91a..d024143b3a7213168159309f0a2038e71707f976 100644
+--- a/frontend/finance-reconciliation.mjs
++++ b/frontend/finance-reconciliation.mjs
+@@ -54,7 +54,7 @@ export function createPage(A, definition) {
+         render: row => A.esc(row.cardType || cardTypeStates[row.cardTypeState] || '未匹配') },
+       { id: 'cardNumber', label: '完整卡号', mobileSummary: true, class: 'finance-card-number',
+         render: row => row.cardNumber ? copyValue(row.cardNumber, 'cardNumber', row.index, '完整卡号') :
+-          `<span class="finance-muted">未留存${row.last4 ? '（尾号 ' + A.esc(row.last4) + '）' : '完整卡号'}</span>` },
++          '<span class="finance-muted">未留存完整卡号</span>' },
+       { id: 'email', label: '充值邮箱', long: true, render: row => A.esc(row.email || '未留存邮箱') },
+       { id: 'plan', label: '套餐', render: row => A.esc(plans[row.plan] || '—') },
+       { id: 'amount', label: '原币金额', mobileSummary: true, align: 'end', class: 'finance-amount', render: row =>
+diff --git a/frontend/inventory-prototype.js b/frontend/inventory-prototype.js
+index 862c46a3965a1173f0eabe4abfa3fa184f390a3d..477d165c2a027c029b9f4843cff7509075fdcf7d 100644
+--- a/frontend/inventory-prototype.js
++++ b/frontend/inventory-prototype.js
+@@ -2356,7 +2356,8 @@
+     const columns = [
+       { id: 'orderNo', label: '订单编号' }, { id: 'customer', label: '历史客户' },
+       { id: 'businessType', label: '业务类型' }, { id: 'payment', label: '付款方式' },
+-      { id: 'paymentId', label: '付款账号／尾号' },
++      { id: 'paymentId', label: '付款账号／卡号', render: row => esc(row.payment === '银行卡'
++        ? row.bankCardNumber || (row.paymentId ? '完整卡号待核对' : '未登记') : row.paymentId || '—') },
+       { id: 'paidAmount', align: 'end', label: '原代付金额', render: row => esc([row.paidAmount, row.paidCurrency].filter(Boolean).join(' ') || '待补充') },
+       { id: 'paidConfirmed', label: '付款确认', render: row => esc(row.paidConfirmed ? '已确认' : '待核对') },
+       ...(asset.type === 'claude' ? [{ id: 'kyc', label: 'KYC 记录' }, { id: 'verifier', label: '认证人' }, { id: 'verifierPhone', label: '认证电话' }] : []),
+diff --git a/frontend/order-completion.js b/frontend/order-completion.js
+index 45b7fcd89d21c258bad8939ca35607ea32a16025..55f4a5c21b5fc0df841c44d231c7b6ca088a2237 100644
+--- a/frontend/order-completion.js
++++ b/frontend/order-completion.js
+@@ -158,7 +158,7 @@
+     return section('原订单', properties([
+       ['订单编号', row.orderNo], ['账号邮箱', row.email], ['充值套餐', row.plan], ['归属人', row.owner],
+       ['开通时间', displayTime(row.rechargeCompletedAt || row.start)], ['到期时间', displayTime(row.expiry)],
+-      ...(row.bankPayment ? [['银行卡尾号', row.cardLast4]] : [])
++      ...(row.bankPayment ? [['银行卡号', row.cardNumber || (row.cardLast4 ? '完整卡号待核对' : '未登记')]] : [])
+     ])) + section('金额与凭据', properties([
+       ['配置代付', money(row.standardPaidAmount, row.paidCurrency)],
+       ['代充实扣', row.paidConfirmed ? money(row.paidAmount, row.paidCurrency) : '未取得凭据'],
+diff --git a/frontend/prototype.css b/frontend/prototype.css
+index ef8ef429adb5aa47a1d7add468ab4c9781e43d94..925e571d1893923239bcec94d5405139fdaa8821 100644
+--- a/frontend/prototype.css
++++ b/frontend/prototype.css
+@@ -4746,7 +4746,7 @@ details.toolbox-phrase-more[open] > summary {
+ .order-payment-options > [data-commerce-field='appleIdId'] {
+   grid-column: 1 / -1;
+ }
+-.order-payment-options:has(> [data-commerce-field='paymentId'][hidden])
++.order-payment-options:has(> [data-commerce-field='selectedCardNumber'][hidden])
+   > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) {
+   grid-column: 1 / -1;
+ }
+@@ -6835,7 +6835,7 @@ input:is([type='checkbox'],[type='radio']) { accent-color: var(--primary); }
+ #commerce-order-form .order-payment-options > .field { grid-column: span 3; }
+ #commerce-order-form .order-payment-options > :is([data-commerce-field='payment'],[data-commerce-field='proMaterialMode'],[data-commerce-field='cardTypeId']) { grid-column: span 2; }
+ #commerce-order-form .order-payment-options > [data-commerce-field='appleIdId'] { grid-column: 1 / -1; }
+-.order-payment-options:has(> [data-commerce-field='paymentId'][hidden]) > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) { grid-column: span 3 !important; }
++.order-payment-options:has(> [data-commerce-field='selectedCardNumber'][hidden]) > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) { grid-column: span 3 !important; }
+ #commerce-order-form .order-payment-options:has([data-commerce-field='payment'][hidden]) > [data-commerce-field='proMaterialMode'] { grid-column: span 3; }
+ .order-submission-entry .form-section + .form-section { margin-top: 20px; padding-top: 20px; }
+ .order-submission-entry .section-heading { margin-bottom: 12px; }
+@@ -6889,7 +6889,7 @@ td { color: var(--text); border-color: var(--line); }
+   #commerce-order-form .order-identity-grid .commerce-search-picker > .commerce-picker-trigger,
+   #commerce-order-form [data-action='commerce-customer-match-open'] { min-height: 44px; }
+   #commerce-order-form .order-payment-options > .field { grid-column: 1 / -1; }
+-  .order-payment-options:has(> [data-commerce-field='paymentId'][hidden]) > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) { grid-column: 1 / -1 !important; }
++  .order-payment-options:has(> [data-commerce-field='selectedCardNumber'][hidden]) > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) { grid-column: 1 / -1 !important; }
+   .order-submission-entry .form-section .panel-heading .button { min-height: 44px; }
+   .order-submission-entry .form-section + .form-section { margin-top: 20px; padding-top: 16px; }
+   .order-submission-entry [data-commerce-field='notes'] textarea { height: 64px; }
+diff --git a/frontend/renewal-handoff.js b/frontend/renewal-handoff.js
+index 31db17e5275ed92706a6f2d41443cea748f73f97..7c28c6a5d92b6036787baefdbb9a63a9a454f22d 100644
+--- a/frontend/renewal-handoff.js
++++ b/frontend/renewal-handoff.js
+@@ -28,11 +28,10 @@
+   const canViewOrder = () => ['admin', 'super'].includes(currentRole());
+   const handledPeriods = ['refused', 'renewed'];
+   const selectableOrder = order => order.canSubmitToFinance !== false && !handledPeriods.includes(order.reminderState);
+-  const cardNumberText = (number, tail, missing = '完整卡号待核对') => number || (tail ? '仅登记尾号 ' + tail : missing);
+   const originalCardText = row => row.order.payment === '银行卡'
+-    ? cardNumberText(row.originalCardNumber, row.sourceReview?.originalLast4 || row.order.originalLast4) : '—';
++    ? row.originalCardNumber || '完整卡号待核对' : '—';
+   const actualCardText = row => row.order.payment === '银行卡' && ['paid', 'complete'].includes(row.status)
+-    ? cardNumberText(row.cardNumber, row.last4, '未登记卡号') : '—';
++    ? row.cardNumber || (row.last4 ? '完整卡号待核对' : '未登记卡号') : '—';
+   const storeKey = name => 'renewal-handoff:' + name;
+   const defaults = () => ({ page: 1, pageSize: 20, status: '待处理', period: 'upcoming', product: '', query: '' });
+   const financeUnavailable = '当前没有其他账号可以处理这笔续费，请先启用财务账号。';
+@@ -193,6 +192,8 @@
+         (canSelect && !selectableOrder(row.order) ? ' ' + A.tag('交接待核对') : '')]);
+       if (canViewOrder()) columns.push(['actions', '操作', row =>
+         '<span class="action-links">' + button('详情', 'order-details', row.id, 'compact') +
++        (D.renewalContactCopy && ['upcoming', 'expired'].includes(row.order.reminderState)
++          ? A.button('复制订阅信息', 'commerce-renewal-contact', 'compact', '', 'data-id="' + E(row.id) + '"') : '') +
+         button('更多操作', 'order-actions', row.id, 'compact') + '</span>']);
+     } else if (view.route !== declinedRoute) {
+       columns.push(['submittedBy', '提交人', row => E(row.submittedBy || '—')],
+@@ -206,7 +207,7 @@
+           statuses[row.status] || '待核对', row.status === 'paid' ? 'success' : '')],
+         ...(currentRole() === 'supervisor' ? [] : [
+           ['amount', '本次实付', row => E(row.amount ? row.amount + ' ' + row.currency : '—')],
+-          ['last4', view.finance ? '本次用卡号' : '本次用卡尾号', row => E(view.finance ? actualCardText(row) : row.last4 || '—')]
++          ['last4', '本次用卡号', row => E(actualCardText(row))]
+         ]),
+         ...(view.finance && view.filter.status === '已处理' ? [['paidAt', '付款登记时间', row => E(beijing(row.paidAt))],
+           ['reference', '付款凭据编号', row => E(row.reference || '—')]] : []),
+@@ -313,7 +314,7 @@
+     return '<div class="form-section panel-body">' + props([['原订单', order.number], ['客户', order.customer],
+       ['产品与套餐', order.product + ' · ' + order.plan], ['原到期时间', beijing(order.expiry)],
+       ['财务已登记实付', row.amount + ' ' + row.currency], ['本次付款方式', order.payment],
+-      ...(row.last4 ? [['本次银行卡尾号', row.last4]] : []),
++      ...(order.payment === '银行卡' ? [['本次银行卡号', actualCardText(row)]] : []),
+       ...(row.remark ? [['提交备注', row.remark]] : []), ...(row.financeRemark ? [['财务回复', row.financeRemark]] : [])]) +
+       '<form id="renewal-finish-form" data-renewal-id="' + E(row.id) + '" data-renewal-version="' + row.version +
+       '" data-renewal-draft="' + E(storeKey(view.route + ':form')) + '"><div class="form-grid">' +
+@@ -683,8 +684,8 @@
+       const { items, poolUnavailable } = await D.renewalHandoffs('cards', form.dataset.renewalId);
+       if (node.isConnected && form.elements['renewal-cardMode']?.value === 'pool') {
+         const previous = A.state.drafts.get(form.dataset.renewalDraft)?.['renewal-cardId'] || '';
+-        container.innerHTML = (items.length ? selectField('银行卡尾号', 'renewal-cardId',
+-          [['', '请选择本次使用的卡'], ...items.map(row => [row.id, row.last4 + (row.label ? ' · ' + row.label : '')])], previous)
++        container.innerHTML = (items.length ? selectField('银行卡号', 'renewal-cardId',
++          [['', '请选择本次使用的卡'], ...items.map(row => [row.id, row.number + (row.label ? ' · ' + row.label : '')])], previous)
+           : '<p>暂无可选卡。请核对后填写本次实际用卡。</p>') +
+           (poolUnavailable ? '<p role="status">代充卡暂时无法读取，可稍后重试或填写实际用卡。</p>' : '');
+       }
+diff --git a/frontend/staff-workspaces.mjs b/frontend/staff-workspaces.mjs
+index 44f3dc61ea73f768822678fd1ab45429134872b0..cf20abf6a2c2d87b6446cea97b6d72e648f257f4 100644
+--- a/frontend/staff-workspaces.mjs
++++ b/frontend/staff-workspaces.mjs
+@@ -130,13 +130,15 @@ export function createPage(A, definition) {
+ 
+   function cardList(current) {
+     const all = current.result.items || [];
+-    const rows = all.filter(row => (!current.query || row.last4.includes(current.query.trim())) &&
++    const query = (current.query || '').trim().replace(/[\s-]+/g, '');
++    const rows = all.filter(row => (!query || (row.cardNumber || row.last4).includes(query)) &&
+       (!current.cardStatus || cardState(row) === current.cardStatus) &&
+       (!current.cardPlan || (current.cardPlan === 'unconfigured' ? !row.plans?.length : row.plans?.includes(current.cardPlan))));
+     const size = current.pageSize || 20;
+     current.page = Math.max(1, Math.min(current.page, Math.ceil(rows.length / size)));
+     const columns = [
+-      { id: 'last4', label: '银行卡尾号', render: row => `<strong>${E(row.last4)}</strong>` },
++      { id: 'last4', label: '银行卡号', mobileSummary: true,
++        render: row => `<strong>${E(row.cardNumber || '未留存完整卡号')}</strong>` },
+       { id: 'active', label: '状态', mobileSummary: true, render: row => {
+         const value = cardState(row);
+         return A.tag(value, value === '可用' ? 'success' : value === '暂缓使用' ? 'warning' : value === '不可用' ? 'danger' : '');
+@@ -151,7 +153,7 @@ export function createPage(A, definition) {
+     ];
+     return A.table(columns, rows.slice((current.page - 1) * size, current.page * size), '', '银行卡和套餐', {
+       title: all.length ? '没有符合条件的银行卡' : '暂无银行卡',
+-      description: all.length ? '可调整尾号、状态或套餐筛选。' : '点击「导入银行卡」添加，并选择允许使用的套餐。'
++      description: all.length ? '可调整卡号、状态或套餐筛选。' : '点击「导入银行卡」添加，并选择允许使用的套餐。'
+     }) + window.IDPagination.render({ id: 'staff-list', page: current.page, pageSize: size, total: rows.length });
+   }
+ 
+@@ -161,7 +163,7 @@ export function createPage(A, definition) {
+   function cardToolbar() {
+     const filter = (label, key, choices, selected) => `<label class="list-filter-field">${label}${
+       A.select('staff-card-' + key, choices, selected).replace('<select', `<select data-card-filter="${key}" aria-label="${key === 'status' ? '银行卡状态' : '允许套餐'}"`)}</label>`;
+-    return `<div class="toolbar toolbar--inline finance-toolbar list-filter-toolbar"><div class="toolbar-left">${searchField('按尾号查找银行卡', state)}<div class="list-filter-fields">${
++    return `<div class="toolbar toolbar--inline finance-toolbar list-filter-toolbar"><div class="toolbar-left">${searchField('按卡号查找银行卡', state)}<div class="list-filter-fields">${
+       filter('状态', 'status', [['', '全部状态'], ...['可用', '暂缓使用', '已停用', '不可用'].map(value => [value, value])], state.cardStatus || '')}${
+       filter('套餐', 'plan', [['', '全部套餐'], ...plans, ['unconfigured', '未配置套餐']], state.cardPlan || '')}</div></div>
+       <div class="toolbar-right">${control('刷新', 'refresh')}${control('取卡设置', 'card-settings', 'disabled')}
+@@ -410,7 +412,7 @@ export function createPage(A, definition) {
+   }
+ 
+   function cardPlan(view, row) {
+-    A.openDrawer('设置允许套餐', '保存后，这张银行卡只用于本次选择的套餐。', `<p>银行卡尾号 ${E(row.last4)}</p>` +
++    A.openDrawer('设置允许套餐', '保存后，这张银行卡只用于本次选择的套餐。', `<p>银行卡号 ${E(row.cardNumber || '未留存完整卡号')}</p>` +
+       form('card-plan', optionPlans('staff-edit-plan', row.plans || []), '保存套餐'), '', 'staff-card-plan');
+     const formNode = $('#drawer [data-staff-form]');
+     formNode.addEventListener('submit', async event => {
+@@ -529,7 +531,7 @@ export function createPage(A, definition) {
+     if (!card) return;
+     if (action === 'card-plan') return cardPlan(view, card);
+     if (action === 'card-stop' && await Security.confirmChange('停用银行卡',
+-      '尾号 ' + card.last4 + ' 的银行卡停用后不再参与自动代充，历史记录会继续保留。'))
++      '银行卡 ' + (card.cardNumber || '编号 ' + card.id) + ' 停用后不再参与自动代充，历史记录会继续保留。'))
+       await write(view, action, { action: 'stop', id: card.id });
+   }
+ 
+diff --git a/frontend/subscription-management.js b/frontend/subscription-management.js
+index 523e07bf521231eaf1092760fadadbad8f94a984..7583826bd77ad672167ff310a740fa996d3b0865 100644
+--- a/frontend/subscription-management.js
++++ b/frontend/subscription-management.js
+@@ -95,7 +95,7 @@
+           ? countdown({ expiry: row.queryCode.expiresAt, status: 'expired' }) :
+           esc(codeStates[row.queryCode?.status] || '待核对') + ' · ' + esc(displayDays(row.queryCode?.remainingDays)) }] : []),
+       { id: 'payment', label: '续费方式', render: row => lineValues(row, series =>
+-        esc(series.payment === '银行卡' ? series.last4 ? '银行卡 · ' + series.last4 : '银行卡 · 未绑定'
++        esc(series.payment === '银行卡' ? '银行卡 · ' + (series.cardNumber || (series.hasCard ? '完整卡号待核对' : '未绑定'))
+           : series.payment === '苹果内购' ? series.appleIdId ? '苹果内购' : '苹果内购 · 系统外'
+           : '未登记')) },
+       { id: 'actions', label: '操作', action: true, render: row => {
+@@ -206,7 +206,7 @@
+           <div class="tabs" role="tablist" aria-label="订阅列表">${tabs}</div>
+           <form class="toolbar list-filter-toolbar" data-list-query id="subscription-filter" aria-label="筛选订阅" novalidate>
+             <div class="toolbar-left"><div class="search-field">${A.icon('search')}${A.input('subscription-query', f.input,
+-              'maxlength="254" aria-label="搜索客户、邮箱、订单或卡尾号" placeholder="客户、邮箱、单号或尾号"')}</div>
++              'maxlength="254" aria-label="搜索客户、邮箱、订单或银行卡号" placeholder="客户、邮箱、单号或卡号"')}</div>
+               <div class="list-filter-fields">${name === 'all' ? `<select id="subscription-product" aria-label="产品">${A.options(
+                 [['all', '全部产品'], ...Object.values(labels).filter(value => value !== 'all')], f.product || 'all')}</select>` : ''}
+               ${archiveScopes.has(selectedScope()) ? '' : `<select id="subscription-status" aria-label="订阅状态">${A.options(
+diff --git a/modules/orders/order-list.mjs b/modules/orders/order-list.mjs
+index 262053adf2284b6b3b3705b838b3cbe34584b160..20682ce9a1ca918371dacf78f1f169bf8fd58bec 100644
+--- a/modules/orders/order-list.mjs
++++ b/modules/orders/order-list.mjs
+@@ -65,7 +65,7 @@ export function orderListTime(row, tab) {
+ }
+ 
+ export function matchesOrderQuery(row, query, { customer, owner, tenant }) {
+-  const base = `${row.email} ${row.orderNo} ${customer} ${owner} ${row.cardTypeName || ''} ${row.proCardNumber || ''} ${row.proCardSerial || ''}`;
++  const base = `${row.email} ${row.orderNo} ${customer} ${owner} ${row.cardTypeName || ''} ${row.bankCardNumber || row.proCardNumber || ''} ${row.proCardSerial || ''}`;
+   if (personalOrderProduct(row.product)) return [base, listIdentity(row), row.xHandle, row.plan, row.billingReceipt]
+     .join(' ').toLowerCase().includes(query.toLowerCase());
+   if (!isClaudeOrder(row)) return base.includes(query);
+@@ -73,7 +73,7 @@ export function matchesOrderQuery(row, query, { customer, owner, tenant }) {
+     row.verifierPhone, row.phone, row.tenantId ? tenant : ''];
+   if (fields.some(value => String(value ?? '').toLowerCase().includes(query.toLowerCase()))) return true;
+   const digits = query.replace(/[\s-]/g, '');
+-  return /^\d+$/.test(digits) && String(row.proCardNumber || '').includes(digits);
++  return /^\d+$/.test(digits) && String(row.bankCardNumber || row.proCardNumber || '').includes(digits);
+ }
+ 
+ export function orderAccountingFact(order, options) {
+diff --git a/modules/recharge/codexdaichong/assets.mjs b/modules/recharge/codexdaichong/assets.mjs
+index 71a374dd7658fb8c10f96a0ad04d9342badc5d12..8b5973e588ff97114127d65aa2e02adef54aa019 100644
+--- a/modules/recharge/codexdaichong/assets.mjs
++++ b/modules/recharge/codexdaichong/assets.mjs
+@@ -543,6 +543,13 @@ function adaptAdminTaskRecords(source) {
+ }
+ 
+ function adaptAdminScript(source, routingScript) {
++  source = replaceOne(source,
++    'class="session-cell-center" data-label="卡尾号">${escapeHtml(row.card_last4 || \'-\')}</td>',
++    'class="session-cell-center session-card-number" data-label="银行卡号">${escapeHtml(row.cardNumber || \'未留存完整卡号\')}</td>');
++  source = replaceOne(source, "                    <td><code>${escapeHtml(card.cardLast4 || '****')}</code></td>\n", '');
++  source = replaceOne(source, '<td colspan="11" style="text-align:center; color:var(--text-dim); padding:36px 0;">',
++    '<td colspan="10" style="text-align:center; color:var(--text-dim); padding:36px 0;">');
++  source = replaceOne(source, '`已准备卡片 ····${task.cardLast4 || \'-\'}`', "'支付方式已准备'");
+   source = adaptAdminTaskRecords(source);
+   source = adaptAdminPagination(source);
+   source = replaceSection(source, '        // ─── 第三方代充 API 配置', 'const US_TAX_FREE_STATE_NAMES', `
+@@ -967,7 +974,7 @@ function adaptAdminScript(source, routingScript) {
+     source,
+     "const cardNumber = escapeHtml(card.card_number || card.last4 || '****');",
+     "const cardKey = rechargeCardTypes.cardKey(card.id);\n" +
+-      "                const cardNumber = escapeHtml(card.card_number || card.last4 || '****');"
++      "                const cardNumber = escapeHtml(card.card_number || '未留存完整卡号');"
+   );
+   source = replaceOne(
+     source,
+@@ -1992,6 +1999,9 @@ function adaptHtml(source, kind) {
+       .replace(/class="admin-switcher-tab(?=[" ])/g, 'class="tab admin-switcher-tab');
+     const telegramPanel = '<div class="panel" style="margin-top: 24px;">\n                <h2 class="panel-title">Telegram 通知</h2>';
+     source = replaceOne(source, telegramPanel, telegramPanel.replace('class="panel"', 'class="panel" data-recharge-telegram-form'));
++    source = replaceOne(source, 'session-cell-center">卡尾号</th>', 'session-cell-center">银行卡号</th>');
++    source = replaceOne(source, '任务 ID、卡尾号', '任务 ID、卡号后四位');
++    source = replaceOne(source, '                                <th width="90px">后四位</th>\n', '');
+     source = replaceOne(
+       source,
+       '<th width="200px">卡号</th>',
+diff --git a/modules/recharge/codexdaichong/card-plan-admin.mjs b/modules/recharge/codexdaichong/card-plan-admin.mjs
+index 0c10a8b49c48f746964d30bab4396e0a6655835b..0312f68d4b89a34ffb82fb101b7d304becb88800 100644
+--- a/modules/recharge/codexdaichong/card-plan-admin.mjs
++++ b/modules/recharge/codexdaichong/card-plan-admin.mjs
+@@ -113,11 +113,11 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
+     const allowed = Array.isArray(card.allowed_plans)
+       ? card.allowed_plans.filter(plan => Object.hasOwn(labels, plan)).map(plan => labels[plan]).join(' / ')
+       : '未设置';
+-    const tail = /^\d{4}$/.test(card.last4) ? '尾号 ' + card.last4 : '编号 ' + id;
++    const reference = /^\d{12,19}$/.test(card.card_number) ? ' ' + card.card_number : '编号 ' + id;
+     return '<div class="card-plan-cell"><label class="card-plan-select"><input type="checkbox" data-card-plan-select value="' + id +
+-      '" aria-label="选择银行卡' + tail + '"></label>' +
++      '" aria-label="选择银行卡' + reference + '"></label>' +
+       '<button type="button" class="btn btn-secondary" data-card-plan-edit="' + id +
+-      '" aria-haspopup="dialog" aria-label="设置银行卡' + tail + '的允许套餐">' +
++      '" aria-haspopup="dialog" aria-label="设置银行卡' + reference + '的允许套餐">' +
+       (allowed || '待核对') + '</button></div>';
+   }
+ 
+@@ -127,7 +127,7 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
+     let draft;
+     try { draft = JSON.parse(readDraft().card_pool_plan_editor || 'null'); } catch { /* Invalid drafts are discarded. */ }
+     editing = { ids, key, version: snapshot.version };
+-    const cardLabel = id => /^\d{4}$/.test(rows.get(id).last4) ? '•••• ' + rows.get(id).last4 : '银行卡编号 ' + id;
++    const cardLabel = id => rows.get(id).card_number || '银行卡编号 ' + id + '（未留存完整卡号）';
+     element('card_plan_target_label').textContent = ids.length > 1 ? '批量设置' : '当前银行卡';
+     element('card_plan_target').textContent = ids.length > 1 ? '已选 ' + ids.length + ' 张银行卡' : cardLabel(ids[0]);
+     const detail = element('card_plan_target_detail');
+diff --git a/modules/recharge/codexdaichong/gateway.mjs b/modules/recharge/codexdaichong/gateway.mjs
+index 4cc6dda486df8ba4c96d2b1254b26d2b4937a5b7..d9d1dd3974882466b347ecd68b6ca785fc92cebc 100644
+--- a/modules/recharge/codexdaichong/gateway.mjs
++++ b/modules/recharge/codexdaichong/gateway.mjs
+@@ -124,12 +124,27 @@ function browserTaskListRow(value) {
+   };
+ }
+ 
+-function browserAdminData(route, body, actor) {
++const savedCardNumber = (number, last4) => typeof number === 'string' && /^\d{12,19}$/.test(number) &&
++  typeof last4 === 'string' && /^\d{4}$/.test(last4) && number.endsWith(last4) ? number : '';
++
++function browserAdminData(route, body, actor, readSessionCardNumbers) {
+   if (route === '/api/admin/cards') {
+     return { ...body, cards: Array.isArray(body.cards) ? body.cards.map(({ card_cvc, card_number, ...card }) => ({
+-      ...card, card_number: /^\d{4}$/.test(card.last4) ? '****' + card.last4 : ''
++      ...card, card_number: actor.sensitive ? savedCardNumber(card_number, card.last4) : ''
+     })) : [] };
+   }
++  if (route === '/api/admin/sessions') {
++    const rows = Array.isArray(body) ? body : Array.isArray(body.items) ? body.items : [];
++    const jobKeys = new Set(rows.filter(row => row?.status === 'success' && typeof row.job_key === 'string')
++      .map(row => row.job_key));
++    let numbers;
++    try {
++      if (actor.sensitive && jobKeys.size) numbers = readSessionCardNumbers?.(jobKeys);
++    } catch { /* Keep the Session list available when its order evidence cannot be read. */ }
++    const items = rows.map(row => ({ ...row, cardNumber: row?.status === 'success'
++      ? savedCardNumber(numbers?.get(row.job_key), row.card_last4) : '' }));
++    return Array.isArray(body) ? items : { ...body, items };
++  }
+   if (route === '/api/admin/data') {
+     const { telegram, hcaptcha, ...data } = body;
+     const { phone_pool, ...settings } = data.config || {};
+@@ -150,7 +165,7 @@ function browserAdminData(route, body, actor) {
+ function browserAdminProjection(method, path) {
+   if (method !== 'GET') return false;
+   const route = path.toLowerCase().replace(/\/+$/, '');
+-  return route === '/api/admin/cards' || route === '/api/admin/data' || route === '/api/admin/task-logs' ||
++  return route === '/api/admin/cards' || route === '/api/admin/sessions' || route === '/api/admin/data' || route === '/api/admin/task-logs' ||
+     route.startsWith('/api/admin/task-logs/') ? route : false;
+ }
+ 
+@@ -261,6 +276,7 @@ export function createCodexdaichongGateway({
+   onRechargeOutcome,
+   beforeCardDelete,
+   beforeCardWrite,
++  readSessionCardNumbers,
+   onCardPlanChange,
+   assets = loadCodexdaichongAssets
+ }) {
+@@ -473,7 +489,7 @@ export function createCodexdaichongGateway({
+           void readPresentationJson(reply, 8 * 1024 * 1024).then(body => {
+             if (res.destroyed) return;
+             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+-            res.end(JSON.stringify(browserAdminData(projectedAdmin, body, actor)));
++            res.end(JSON.stringify(browserAdminData(projectedAdmin, body, actor, readSessionCardNumbers)));
+           }).catch(() => { if (!res.destroyed) respond(res, 502, '暂时无法读取代充资料'); });
+           return;
+         }
+diff --git a/modules/recharge/codexdaichong/local-gateway.mjs b/modules/recharge/codexdaichong/local-gateway.mjs
+index 15eb8c2e7c6a448da45337ce2a1c64759e8e3c7c..d0a6f63b898a17fa6b3c0fc44109488cf9858c8d 100644
+--- a/modules/recharge/codexdaichong/local-gateway.mjs
++++ b/modules/recharge/codexdaichong/local-gateway.mjs
+@@ -5,7 +5,7 @@ import { createCodexdaichongGateway } from './gateway.mjs';
+  * live actor resolver so every request rechecks the current account.
+  */
+ export function createLocalCodexdaichongGateway({ upstreamUrl, publicOrigin, secret, getActor, assets,
+-  legacyNotificationLocked, onRechargeOutcome, beforeCardDelete, beforeCardWrite, onCardPlanChange }) {
++  legacyNotificationLocked, onRechargeOutcome, beforeCardDelete, beforeCardWrite, readSessionCardNumbers, onCardPlanChange }) {
+   if (typeof getActor !== 'function') {
+     throw new TypeError('本机线上代充需要统一员工会话');
+   }
+@@ -18,6 +18,7 @@ export function createLocalCodexdaichongGateway({ upstreamUrl, publicOrigin, sec
+     onRechargeOutcome,
+     beforeCardDelete,
+     beforeCardWrite,
++    readSessionCardNumbers,
+     onCardPlanChange,
+     async getUnifiedPrincipal(request) {
+       const actor = await getActor(request);
+diff --git a/modules/recharge/codexdaichong/shell.css b/modules/recharge/codexdaichong/shell.css
+index e36951cecafed59f483b802b50473dbf4bb911d0..e06569a459f9c7e7a28f8b3dc92541caabbc949b 100644
+--- a/modules/recharge/codexdaichong/shell.css
++++ b/modules/recharge/codexdaichong/shell.css
+@@ -1183,6 +1183,11 @@ body[data-recharge-view='admin']:not([data-standalone]) .main-content {
+   max-width: 200px;
+ }
+ 
++[data-recharge-view='admin'] .session-table .session-card-number {
++  font-variant-numeric: tabular-nums;
++  white-space: nowrap;
++}
++
+ [data-recharge-view='admin']:not([data-standalone]) .session-table-container {
+   container-name: none;
+ }
+diff --git a/server/access-roles.mjs b/server/access-roles.mjs
+index 72211fafd041541a9e194baf5d7933d1e8b65c88..ff554ef451e60261d4a7559470ef5a9cda87000a 100644
+--- a/server/access-roles.mjs
++++ b/server/access-roles.mjs
+@@ -104,7 +104,7 @@ const accountingFields = ['id', 'kind', 'paidAmount', 'paidCurrency', 'currency'
+   'appleRecoverableCostAmount', 'feeAmount', 'customerAmount', 'customerCurrency', 'actualAmount', 'actualCurrency',
+   'saleAmount', 'saleCurrency', 'chargeAmount', 'chargeCurrency', 'rate', 'state', 'payment'];
+ 
+-export function financeCommerce(snapshot) {
++export function financeCommerce(snapshot, cardNumberFor = () => '') {
+   if (!snapshot.data) return snapshot;
+   const { orders = [], customers = [], operating = [] } = snapshot.data;
+   return { version: snapshot.version, data: {
+@@ -115,6 +115,7 @@ export function financeCommerce(snapshot) {
+         'loginMethod', 'subscriptionSeries', 'previousSubscriptionOrderId', 'billingChannel', 'cardTypeName',
+         'cardTypeId', 'proMaterialMode', 'kyc', 'proRenewalSourceId', 'claudeRenewalId']),
+       paymentId: row.payment === '银行卡' ? financeCardSuffix(row) : row.paymentId,
++      bankCardNumber: cardNumberFor(row),
+       ...Object.fromEntries(['refunds', 'bankReturns', 'financialEvidence'].map(key =>
+         [key, (Array.isArray(row[key]) ? row[key] : []).map(item => pick(item, accountingFields))])),
+       // Monetary snapshots are used by the same accounting calculation as the orders page.
+@@ -133,12 +134,12 @@ export function financeCommerce(snapshot) {
+   } };
+ }
+ 
+-export function employeeCommerce(snapshot, actor) {
++export function employeeCommerce(snapshot, actor, cardNumberFor = () => '') {
+   if (!snapshot.data) return snapshot;
+   const orders = (snapshot.data.orders || []).filter(row => ownsRecord(actor, row));
+   const customerIds = new Set(orders.map(row => row.customerId));
+   return { version: snapshot.version, data: {
+-    orders: orders.map(row => pick(row, orderFields)),
++    orders: orders.map(row => ({ ...pick(row, orderFields), bankCardNumber: cardNumberFor(row) })),
+     customers: (snapshot.data.customers || []).filter(row => ownsRecord(actor, row) || customerIds.has(row.id))
+       .map(row => pick(row, customerFields)),
+     tenants: [], operating: [], rentBatches: [], logs: []
+diff --git a/server/account-lifecycle.mjs b/server/account-lifecycle.mjs
+index 7d52c514156159bf3ba407831db5db62daa82d9b..33abd6e8c14ec9680e9ce73983386cb0823cea04 100644
+--- a/server/account-lifecycle.mjs
++++ b/server/account-lifecycle.mjs
+@@ -87,16 +87,20 @@ export function accountLifecycleSummary(account, commerce, now = Date.now(), con
+     : state(account) === 'available' ? lifecycle?.disposition === 'recovered' ? '已回收可用' : '首次可用'
+     : latest && instant(latest.expiry) && instant(latest.expiry) <= now ? '到期待处理' : '使用中';
+   const name = id => (context ? context.customers.get(id) : rows(commerce?.customers).find(customer => customer.id === id))?.name || (id ? '历史客户' : '未分配');
+-  const snapshot = order => ({
+-    id: order.id, orderNo: order.orderNo || order.id, product: order.product, plan: order.plan || '', businessType: order.businessType,
+-    customerId: order.customerId || '', customer: name(order.customerId), start: order.start || '', expiry: order.expiry || '',
+-    payment: order.payment || '', paymentId: order.paymentId || '', paidAmount: order.paidAmount || '',
+-    paidCurrency: order.paidCurrency || '', paidConfirmed: order.paidConfirmed === true,
+-    ...(personal && { entitlementStatus: order.entitlementStatus, cancelled: order.cancelled === true }),
+-    kyc: kycLabel(order.kyc), verifier: order.verifier || '', verifierPhone: order.verifierPhone || '',
+-    tenant: (context ? context.tenants.get(order.tenantId) : rows(commerce?.tenants).find(tenant => tenant.id === order.tenantId))?.name || '',
+-    released: released.has(order.id)
+-  });
++  const snapshot = (order, includeCard = false) => {
++    const bankCardNumber = includeCard && order.payment === '银行卡' && context?.cardNumberFor?.(order);
++    return {
++      id: order.id, orderNo: order.orderNo || order.id, product: order.product, plan: order.plan || '', businessType: order.businessType,
++      customerId: order.customerId || '', customer: name(order.customerId), start: order.start || '', expiry: order.expiry || '',
++      payment: order.payment || '', paymentId: order.paymentId || '', paidAmount: order.paidAmount || '',
++      ...(bankCardNumber && { bankCardNumber }),
++      paidCurrency: order.paidCurrency || '', paidConfirmed: order.paidConfirmed === true,
++      ...(personal && { entitlementStatus: order.entitlementStatus, cancelled: order.cancelled === true }),
++      kyc: kycLabel(order.kyc), verifier: order.verifier || '', verifierPhone: order.verifierPhone || '',
++      tenant: (context ? context.tenants.get(order.tenantId) : rows(commerce?.tenants).find(tenant => tenant.id === order.tenantId))?.name || '',
++      released: released.has(order.id)
++    };
++  };
+   const verified = history.find(order => kycLabel(order.kyc) === 'KYC 认证');
+   return {
+     assetId: account.id, systemOwned: systemAccount(account), label, customerId, customer: name(customerId),
+@@ -108,14 +112,14 @@ export function accountLifecycleSummary(account, commerce, now = Date.now(), con
+       kyc: 'KYC 认证', orderNo: '账号原始资料', verifier: account.verifier || '', verifierPhone: account.verifierPhone || '', tenant: ''
+     } : null,
+     currentKyc: closed ? '待重新核实' : kycLabel(latest?.kyc ?? account.kyc),
+-    orders: history.map(snapshot), events: rows(account.accountLifecycleEvents)
++    orders: history.map(order => snapshot(order, true)), events: rows(account.accountLifecycleEvents)
+   };
+ }
+ 
+-export function accountLifecycleSummaries(inventory, commerce, now) {
++export function accountLifecycleSummaries(inventory, commerce, now, cardNumberFor) {
+   const accounts = rows(inventory?.accounts).filter(managedAccount);
+   if (!accounts.length) return [];
+-  const context = lifecycleReadContext(commerce);
++  const context = { ...lifecycleReadContext(commerce), cardNumberFor };
+   return accounts.map(account => accountLifecycleSummary(account, commerce, now, context));
+ }
+ 
+diff --git a/server/business-lists.mjs b/server/business-lists.mjs
+index 9f7994aa30af724ce8c535dede9c7cf1c173dc6f..3488de45d86e53df3c9d013310267e80b86dd60a 100644
+--- a/server/business-lists.mjs
++++ b/server/business-lists.mjs
+@@ -69,7 +69,7 @@ function orderOwner(row, labels) {
+ }
+ 
+ export function readOrdersPage(params, {
+-  snapshot, inventory, owners = [], managers = false, expenseReceipts = [], appleLedger, currency = 'CNY', at = Date.now(), sync
++  snapshot, inventory, owners = [], managers = false, expenseReceipts = [], appleLedger, currency = 'CNY', at = Date.now(), sync, cardNumberFor
+ }) {
+   const { data, version } = snapshot;
+   const orders = list(data?.orders), customers = list(data?.customers), tenants = list(data?.tenants);
+@@ -145,7 +145,8 @@ export function readOrdersPage(params, {
+       includeDeadline(expiry > at ? expiry - Math.floor((duration - 1) / interval) * interval + 1
+         : expiry + (Math.floor(duration / interval) + 1) * interval);
+     }
+-    return { ...pick(row, orderFields), refunds,
++    const bankCardNumber = cardNumberFor ? cardNumberFor(row) : row.bankCardNumber;
++    return { ...pick(row, orderFields), ...(bankCardNumber !== undefined && { bankCardNumber }), refunds,
+       list: { ...labels, paymentRecorded: hasRecordedPaymentAmount(row), netCost: cost?.netCost ?? null, gain,
+         receiptRecorded: orderReceiptRecorded(row), originalProfit, cardIssueUnallocated: cost?.cardIssueUnallocated } };
+   });
+diff --git a/server/card-management.mjs b/server/card-management.mjs
+index 1e4bdd440c089e9978e3757f9d7c64ffd26928fd..ebe1abf2dce06b35034495e680ce00ccc8036174 100644
+--- a/server/card-management.mjs
++++ b/server/card-management.mjs
+@@ -575,7 +575,11 @@ async function changeCardStatus(store, client, command, actor, now) {
+ async function cardDetails(context, order, account) {
+   const { commerce, client, types, tenantCards, archive, freezes, fingerprint, fixedFee, quotes, now } = context;
+   const bank = order.payment === '银行卡';
+-  const { id, manual, conflict } = bank ? orderCardReference(order) : { id: '' };
++  const reference = bank ? orderCardReference(order) : { id: '' };
++  const { id, manual } = reference;
++  const savedNumbers = new Set([order.proCardNumber, archive?.cards?.[id]?.number].filter(validPan));
++  const [savedNumber] = savedNumbers;
++  const conflict = reference.conflict || savedNumbers.size > 1;
+   const tail = /^\d{4}(?:\d{2})?$/.test(order.paymentId) ? order.paymentId : '';
+   const paid = bank ? confirmedPaid(order, id) : null;
+   const estimate = bank ? cardFundingEstimate({
+@@ -587,7 +591,6 @@ async function cardDetails(context, order, account) {
+     canReveal: false, estimate, paid
+   };
+   let number, verifiedTail, livePoolCard, liveTenantCard, liveOrbitCard;
+-  const savedNumber = order.proCardNumber || archive?.cards?.[id]?.number;
+   if (conflict) card.status = '卡片关联待核对';
+   else if (validPan(savedNumber)) {
+     // The saved order is the source of historical card materials, not the mutable pool.
+@@ -607,7 +610,7 @@ async function cardDetails(context, order, account) {
+       const row = livePoolCard = await poolCard(client, id);
+       card.status = !row ? '历史卡已删除' : Number(row.is_active) === 1 ? '可用' : '已停用';
+       verifiedTail = row?.last4;
+-      if (card.status === '可用') number = row.card_number;
++      number = row?.card_number;
+     } catch {
+       card.status = '卡池暂时无法读取';
+     }
+@@ -623,7 +626,7 @@ async function cardDetails(context, order, account) {
+       liveTenantCard = { ...row, active };
+       card.status = active ? '可用' : '已停用';
+       if (validPan(row.number)) verifiedTail = row.number.slice(-4);
+-      if (active) number = row.number;
++      number = row.number;
+     }
+   } else if (id.startsWith('orbitcard:')) {
+     card.source = '线上代充用卡';
+@@ -636,7 +639,7 @@ async function cardDetails(context, order, account) {
+         const active = row.status === 'ACTIVE' && !unavailable.includes(row.providerStatus);
+         card.status = active ? '可用' : '已停用';
+         verifiedTail = row.cardLast4;
+-        if (active) number = row.cardNumber;
++        number = row.cardNumber;
+       }
+     } catch {
+       card.status = '卡池暂时无法读取';
+@@ -655,7 +658,9 @@ async function cardDetails(context, order, account) {
+       card.status = '完整卡号未登记';
+     }
+   }
+-  card.canReveal = Boolean(validPan(number) && !account.conflict && !account.released && !order.cancelled && paymentConfirmed(order));
++  const displayNumber = validPan(number) && !account.conflict && !account.released && !order.cancelled && paymentConfirmed(order)
++    ? number : undefined;
++  card.canReveal = Boolean(displayNumber && card.status !== '已停用');
+   if (bank && context.includeAvailability) {
+     if (!conflict && !tailConflict && validPan(savedNumber)) {
+       if (id.startsWith('recharge:')) {
+@@ -680,7 +685,7 @@ async function cardDetails(context, order, account) {
+       card.status = healthLabels[health];
+     }
+   }
+-  return { card, number: card.canReveal ? number : undefined };
++  return { card, displayNumber, number: card.canReveal ? number : undefined };
+ }
+ 
+ export function createOrderCardNumberReader({ archive, tenantCards, client }) {
+@@ -694,7 +699,7 @@ export function createOrderCardNumberReader({ archive, tenantCards, client }) {
+     if (conflict || !order) return '';
+     if (number || !recognizedCard(id) || id.startsWith('tenant:')) return number;
+     const resolved = await cardDetails(context, order, {});
+-    return resolved.number || '';
++    return resolved.displayNumber || '';
+   };
+ }
+ 
+@@ -755,10 +760,15 @@ async function readRenewalCard(store, client, command, actor, now, action) {
+       return cardCopyText(order, originalCard.card.typeName, originalCard.number, originalCard.card.estimate);
+     return { number: originalCard.number };
+   }
+-  const view = (row, account, card) => ({
+-    id: row.id, version: row.version, orderNo: row.orderNo || row.id, payment: row.payment,
+-    account: account.account, card: card.card
+-  });
++  const view = (row, account, resolved) => {
++    const { card, displayNumber: number } = resolved;
++    if (number) store.auditFeature(cardTypeDocument, store.featureDocument(cardTypeDocument).version,
++      { action: '查看续费银行卡号', actor, targetId: row.id });
++    return {
++      id: row.id, version: row.version, orderNo: row.orderNo || row.id, payment: row.payment,
++      account: account.account, card: { ...card, ...(number && { number }) }
++    };
++  };
+   return {
+     order: view(order, original, originalCard),
+     renewal: renewal ? view(renewal, candidateAccount, renewalCard) : null,
+@@ -952,7 +962,7 @@ async function renewalCardAction(store, client, command, actor, now) {
+     });
+   }
+ 
+-  const { card, number } = await check(binding);
++  const { card, number, displayNumber } = await check(binding);
+   const canCopy = Boolean(number && card.availability === 'normal');
+   const confirmation = expires => createHash('sha256').update(JSON.stringify([
+     version, actor.id, key, order.id, order.customerId, store.orderCardFingerprint(number), expires
+@@ -965,16 +975,17 @@ async function renewalCardAction(store, client, command, actor, now) {
+       if (!canCopy || !Number.isSafeInteger(expires) || expires <= now || expires - now > cardConfirmationLifetime ||
+           !/^[a-f0-9]{64}$/.test(provided || '') ||
+           !timingSafeEqual(Buffer.from(confirmation(expires), 'hex'), Buffer.from(provided, 'hex')))
+-        throw error(409, '复制确认已过期或用卡已变化，请重新核对客户和尾号');
++        throw error(409, '复制确认已过期或用卡已变化，请重新核对客户和银行卡号');
+       audit('renewal_card_copy', [target.row.id]);
+       return { text: number };
+     }
+     const expires = now + cardConfirmationLifetime;
++    if (displayNumber) audit('view', [target.row.id]);
+     return {
+       orderId: order.id, subscriptionId: target.row.id, version,
+       customerName: target.series.customerName, account: target.row.account || target.series.orderNo,
+       last4: card.last4, availability: card.status === '历史卡已删除' ? 'inactive' : card.availability, hasCard: target.series.hasCard,
+-      status: card.status, estimate: card.estimate, canCopy,
++      status: card.status, estimate: card.estimate, canCopy, ...(displayNumber && { number: displayNumber }),
+       ...(canCopy && { confirmation: expires + '.' + confirmation(expires) })
+     };
+   });
+@@ -1000,8 +1011,9 @@ export function createCardManagementHandler({ store, client, publicOrigin, clock
+           const { order } = await readRenewalCard(store, client, {
+             orderId: query.get('orderId'), ...(query.has('version') && { version: Number(query.get('version')) })
+           }, actor, clock(), 'details');
+-          const { last4, typeName, availability } = order.card;
+-          return send(response, 200, { order: { id: order.id, version: order.version, card: { last4, typeName, availability } } });
++          const { last4, number, typeName, availability } = order.card;
++          return send(response, 200, { order: { id: order.id, version: order.version,
++            card: { last4, typeName, availability, ...(number && { number }) } } });
+         }
+         if (route === '/api/local/card-types') {
+           const current = store.featureDocument(cardTypeDocument);
+diff --git a/server/customer-query.mjs b/server/customer-query.mjs
+index 2e3fdcec5b1b05853bbd5928074ac6cc816d3f7e..97243377d4c7cd88485de99fc2802efa2d269242 100644
+--- a/server/customer-query.mjs
++++ b/server/customer-query.mjs
+@@ -96,6 +96,7 @@ function projection(snapshots, customer, cardTypes, now, cardContext, includeBan
+       account: text(orderIdentity(order)), email: text(order.email), start: text(order.start), expiry: text(order.expiry),
+       status, conflict, businessType: text(order.businessType), payment: claude(order.product) && order.payment === '银行卡' ? '' : text(order.payment),
+       bank: bankView(order, cardTypes, cardContext, card), cancelled, ended,
++      ...(includeBankNumbers && order.payment === '银行卡' && { bankPayment: true }),
+       ...(bankNumber && { bankNumber }),
+       canPrefill: !isDraft(order) && !conflict && !otherCustomer && customer.active !== false && products.has(order.product),
+       refunds: list(order.refunds).map(refund => ({ at: text(refund.at || refund.time || refund.createdAt),
+diff --git a/server/local-business.mjs b/server/local-business.mjs
+index d2b1d74fc48ddfbd513e03bfb17edaa824a82d1f..e44cee13c042238f716afc1a8cf5232cd994f514 100644
+--- a/server/local-business.mjs
++++ b/server/local-business.mjs
+@@ -997,14 +997,30 @@ async function saveHttpWrites(store, entries, actor, operationId, {
+   return store.saveBatch(writes, { ...options, [verifiedRelayClaimIds]: verifiedIds });
+ }
+ 
+-function commerceForActor(store, snapshot, actor) {
+-  if (actor?.role === 'finance') return financeCommerce(snapshot);
++export function orderCardNumberProjection(store) {
++  const context = {
++    archive: store.featureDocument(orderCardArchiveDocument).data,
++    tenantCards: store.featureDocument('tenant-cards').data?.items || []
++  };
++  return order => {
++    const { number, conflict } = orderCardHealthReference(order, context);
++    return conflict ? '' : number;
++  };
++}
++
++function commerceForActor(store, snapshot, actor, includeCardNumbers = false) {
++  if (actor?.role === 'finance') return financeCommerce(snapshot, orderCardNumberProjection(store));
++  if (actor?.role === 'employee') return employeeCommerce(snapshot, actor, orderCardNumberProjection(store));
+   const profiles = store.featureDocument(subscriptionDomain).data;
+   const result = redactClaudeProOrderMaterials(snapshot, actor);
+-  if (actor?.role === 'employee' && Array.isArray(result.data?.orders)) {
+-    return employeeCommerce(result, actor);
+-  }
+-  return { ...result, legacyOpeningOrderIds: legacyOpeningOrderIds(result.data?.orders, profiles) };
++  const view = { ...result, legacyOpeningOrderIds: legacyOpeningOrderIds(result.data?.orders, profiles) };
++  if (!includeCardNumbers || !managesBusiness(actor)) return view;
++  const numberFor = orderCardNumberProjection(store);
++  return { ...view, bankCardNumbers: (result.data?.orders || []).flatMap(order => {
++    if (order.payment !== '银行卡') return [];
++    const number = numberFor(order);
++    return number !== (order.proCardNumber || '') ? [{ id: order.id, version: order.version, number }] : [];
++  }) };
+ }
+ 
+ export function createLocalBusinessStore(databasePath) {
+@@ -1098,7 +1114,12 @@ export function createLocalBusinessStore(databasePath) {
+     return result;
+   }
+ 
+-  function replayWrite(operation) {
++  function inventoryAccountSummaries(inventory, commerce, actor) {
++    const cardNumberFor = managesBusiness(actor) ? orderCardNumberProjection({ featureDocument: readDocument }) : undefined;
++    return accountLifecycleSummaries(inventory, commerce, undefined, cardNumberFor);
++  }
++
++  function replayWrite(operation, actor) {
+     if (!operation) return null;
+     const domains = checkWriteReceipt(readDocument(operation.domain).data, operation);
+     if (!domains) return null;
+@@ -1107,7 +1128,7 @@ export function createLocalBusinessStore(databasePath) {
+       const snapshot = readDocument(domain);
+       return { domain, ...snapshot, ...(domain === 'inventory' && {
+         commerceVersion: commerce.version,
+-        accountSummaries: accountLifecycleSummaries(snapshot.data, commerce.data),
++        accountSummaries: inventoryAccountSummaries(snapshot.data, commerce.data, actor),
+         usageReview: usageReviewRows(inspectInventoryUsage(snapshot.data, commerce.data))
+       }) };
+     });
+@@ -1559,7 +1580,7 @@ export function createLocalBusinessStore(databasePath) {
+           auditSummary('读取含微软邮箱的库存资料', actor), snapshot.version);
+       }
+       return { ...snapshot, ...(review.length && { usageReview: review }), commerceVersion: commerce.version,
+-        accountSummaries: accountLifecycleSummaries(snapshot.data, commerce.data) };
++        accountSummaries: inventoryAccountSummaries(snapshot.data, commerce.data, actor) };
+     },
+     businessList(domain, params, actor, owners) {
+       if (domain === inventoryPageDomain) {
+@@ -1584,7 +1605,8 @@ export function createLocalBusinessStore(databasePath) {
+       const snapshot = commerceForActor(this, readDocument('commerce'), actor);
+       const settings = accounting ? readDocument('settings').data : null;
+       return readOrdersPage(params, {
+-        snapshot, managers, inventory: managers ? readDocument('inventory').data : undefined, owners: owners?.() || [],
++        snapshot, managers, ...(managers && { cardNumberFor: orderCardNumberProjection(this) }),
++        inventory: managers ? readDocument('inventory').data : undefined, owners: owners?.() || [],
+         currency: settings?.costSettings?.currency === 'MYR' ? 'MYR' : 'CNY',
+         expenseReceipts: accounting ? readDocument(orderExpenseDomain).data?.items || [] : [],
+         appleLedger: accounting ? readDocument('appleBalance').data : undefined
+@@ -1607,7 +1629,7 @@ export function createLocalBusinessStore(databasePath) {
+           log.run(now.toISOString(), 'inventory', 'inventory_account_lifecycle',
+             auditSummary(command.action === 'release' ? '恢复账号可用库存' : '账号停止复用', actor, command.assetId), version);
+         }
+-        return this.inventorySnapshot();
++        return this.inventorySnapshot(actor);
+       });
+     },
+     planAppleRelayIntake(input) {
+@@ -1661,7 +1683,7 @@ export function createLocalBusinessStore(databasePath) {
+           log.run(time.toISOString(), 'inventory', 'inventory_claude_history_import',
+             auditSummary('Claude 历史入库 ' + result.imported + ' 条', actor, result.batchId), version);
+         }
+-        return { ...result, inventory: this.inventorySnapshot() };
++        return { ...result, inventory: this.inventorySnapshot(actor) };
+       });
+     },
+     saveAppleRelayPrimaries(rows, actor, aliases = [], registration) {
+@@ -1789,7 +1811,7 @@ export function createLocalBusinessStore(databasePath) {
+         const usageReview = usageReviewRows(inspectInventoryUsage(snapshot.data, commerce, now.getTime()));
+         return { version, data: snapshot.data, usageReview,
+           commerceVersion: readDocument('commerce').version,
+-          accountSummaries: accountLifecycleSummaries(snapshot.data, commerce) };
++          accountSummaries: inventoryAccountSummaries(snapshot.data, commerce, actor) };
+       });
+     },
+     appendWebsiteVisit(event, time) {
+@@ -2329,7 +2351,7 @@ export function createLocalBusinessStore(databasePath) {
+         (write.domain === 'appleBalance' && write.action === 'apple_topup')
+         ? { ...write, data: structuredClone(write.data) } : write);
+       return writeTransaction(() => {
+-        const replay = replayWrite(operation);
++        const replay = replayWrite(operation, actor);
+         if (replay) return replay;
+         if (recordEdit) {
+           const { domain, action, version, edit } = recordEdit;
+@@ -2944,7 +2966,7 @@ export function createLocalBusinessStore(databasePath) {
+             ? usageReviewRows(inspectInventoryUsage(inventory, commerce, Date.parse(now)))
+             : [];
+           result.push({ domain, version: next, data, ...(review.length && { usageReview: review }),
+-            ...(domain === 'inventory' && { accountSummaries: accountLifecycleSummaries(data, commerce),
++            ...(domain === 'inventory' && { accountSummaries: inventoryAccountSummaries(data, commerce, actor),
+               commerceVersion: writes.find(write => write.domain === 'commerce')?.version + 1 || readDocument('commerce').version }) });
+         }
+         if (handoff) {
+@@ -3096,7 +3118,10 @@ export function createLocalBusinessStore(databasePath) {
+       });
+     },
+     orderCompletionView(actor, params, readOrderOwners) {
+-      return readOrderCompletion(readDocument('commerce').data, readDocument('settings').data, actor, params, readOrderOwners);
++      return readOrderCompletion(readDocument('commerce').data, readDocument('settings').data, actor, params, readOrderOwners, {
++        archive: readDocument(orderCardArchiveDocument).data,
++        tenantCards: readDocument('tenant-cards').data?.items || []
++      });
+     },
+     saveOrderCompletion(actor, command, readOrderOwners) {
+       return writeTransaction(() => {
+@@ -3693,7 +3718,7 @@ export async function handleLocalBusiness(
+         if (actor?.role === 'registrar') return json(response, 200, registrarInventory(store.load(domain), actor));
+         return json(response, 200, store.inventorySnapshot(actor));
+       }
+-      if (domain === 'commerce') return json(response, 200, commerceForActor(store, store.load(domain), actor));
++      if (domain === 'commerce') return json(response, 200, commerceForActor(store, store.load(domain), actor, true));
+       if (domain === 'appleBalance' && actor?.role === 'finance') {
+         const { version, data } = store.load(domain);
+         const allocations = (data?.allocations || []).map(({ orderId, appleIdId, amount, returned }) =>
+diff --git a/server/order-auxiliary.mjs b/server/order-auxiliary.mjs
+index 3cbd94b5648d1028336f640b58708b9d0d1fffe2..f716945bb35253e2312f5e23c187b76c2e5fb1ff 100644
+--- a/server/order-auxiliary.mjs
++++ b/server/order-auxiliary.mjs
+@@ -23,7 +23,10 @@ async function body(request) {
+   return JSON.parse(Buffer.concat(chunks).toString());
+ }
+ 
+-const metadata = ({ number, firstUse, ...row }) => ({ ...row, last4: number.slice(-4) });
++const metadata = ({ number, firstUse, ...row }) => {
++  const verified = tenantCardNumber(number);
++  return { ...row, last4: verified?.slice(-4) || '', ...(verified && { number: verified }) };
++};
+ const confirmedCardUse = (row, id) => (row.cardId === id && row.paidConfirmed) ||
+   (row.financialEvidence || []).some((entry) => entry.kind === 'payment' && entry.cardId === id);
+ function iso(value) {
+@@ -59,7 +62,8 @@ export function createOrderAuxiliaryHandler({ store, client, publicOrigin }) {
+           const autoLast = iso(card.lastUsedAt);
+           const lastUsedAt = [autoLast, manualLast].filter(Boolean).sort().at(-1) || null;
+           const frozen = isFrozen(freezes, card.id, number);
+-          return { ...card, health: orderCardHealth(types, card.id, number), ...(frozen && { active: false, frozen, status: '已冻结' }),
++          const verified = typeof number === 'string' && /^\d{12,19}$/.test(number) && number.endsWith(card.last4);
++          return { ...card, ...(verified && { number }), health: orderCardHealth(types, card.id, number), ...(frozen && { active: false, frozen, status: '已冻结' }),
+             autoUsageCount: card.usageCount, manualUsageCount: manual.length,
+             usageCount: card.usageCount === null ? null : card.usageCount + manual.length,
+             lastUsedAt, sources: [...(card.usageCount ? ['线上代充'] : []), ...(manual.length ? ['手工录单'] : [])] };
+@@ -98,7 +102,7 @@ export function createOrderAuxiliaryHandler({ store, client, publicOrigin }) {
+         const owner = commerce?.tenants?.find(row => row.id === match.tenantId);
+         const frozen = isFrozen(freezes, card.id, card.number);
+         const firstUse = uses.get(card.id);
+-        return { ...match, label: card.label || '', active: Boolean(owner && owner.active !== false && card.active && !frozen),
++        return { ...match, number, label: card.label || '', active: Boolean(owner && owner.active !== false && card.active && !frozen),
+           frozen, used: Boolean(firstUse), firstUse: firstUse || null };
+       }) });
+     }
+@@ -116,7 +120,12 @@ export function createOrderAuxiliaryHandler({ store, client, publicOrigin }) {
+         }))
+       };
+     };
+-    if (request.method === 'GET') return send(response, 200, view(current));
++    if (request.method === 'GET') {
++      const result = view(current);
++      if (result.items.some(row => row.number)) store.auditFeature(tenantDomain, current.version,
++        { action: '查看租户银行卡号', actor, targetId: tenantId });
++      return send(response, 200, result);
++    }
+     const card = items.find((row) => row.id === command.id && row.tenantId === tenantId);
+     const audit = (action, targetId) => ({ action, actor, targetId });
+     try {
+diff --git a/server/order-completion.mjs b/server/order-completion.mjs
+index 2d8e0fa484ce61259737cab4dbeb10c809eda42a..f245f7a818d9e6d3deb4c10be79049a8e6dcc7fc 100644
+--- a/server/order-completion.mjs
++++ b/server/order-completion.mjs
+@@ -8,6 +8,7 @@ import {
+   orderOpeningConfirmed, orderReceiptRecorded, subscriptionTime, validOrderEmail, validOrderXHandle
+ } from '../modules/orders/order-opening.mjs';
+ import { accountLifecycleSummary, systemAccount } from './account-lifecycle.mjs';
++import { orderCardHealthReference } from './card-management.mjs';
+ import { isClaudeHistoricalSale } from './claude-history-intake.mjs';
+ import { registrationEmail, registrationOccupancy, registrationProductConflict } from './inventory-registration.mjs';
+ import { stockTypeForProduct, targetKey } from './personal-subscriptions.mjs';
+@@ -79,15 +80,17 @@ function customerView(row) {
+   } : null;
+ }
+ 
+-function orderView(order, customer, actor, names = new Map()) {
++function orderView(order, customer, actor, names, cardContext) {
+   const source = sourceOf(order, customer);
+   const { ownerId: owner, receiptRecorded, state, missing } = rechargeOrderCompletion(order, customer);
+   const tail = clean(order.paymentId) || clean(order.proCardNumber).slice(-4);
+   const cardLast4 = /^\d{4,6}$/.test(tail) ? tail.slice(-4) : '';
++  const { number, conflict } = orderCardHealthReference(order, cardContext);
+   return {
+     ...fields(order, [...orderFields, ...contactFields.map(([key]) => key)]),
+     ...paymentView(order), customer: customerView(customer),
+     customerSource: source, cardLast4, bankPayment: order.payment === '银行卡',
++    ...(!conflict && number && { cardNumber: number }),
+     customerLinkMissing: Boolean(order.customerId && !customer), receiptRecorded,
+     owner: order.owner || names.get(owner) || (owner === actor.id ? actor.name : owner),
+     state, missing
+@@ -129,7 +132,7 @@ function contactKey(value, key) {
+   return normalized;
+ }
+ 
+-export function readOrderCompletion(data, settings, actor, params, readOwners) {
++export function readOrderCompletion(data, settings, actor, params, readOwners, cardContext) {
+   requireCompletionActor(actor);
+   const customers = data?.customers || [];
+   if (params.has('orderId')) {
+@@ -149,7 +152,7 @@ export function readOrderCompletion(data, settings, actor, params, readOwners) {
+   const orders = data?.orders || [];
+   const items = sortByRecordTime(orders.filter(row => visible(row, actor)),
+     row => [row.rechargeCompletedAt, row.start, row.createdAt])
+-    .map((row) => orderView(row, byId.get(row.customerId), actor, names));
++    .map((row) => orderView(row, byId.get(row.customerId), actor, names, cardContext));
+   return {
+     items, sources: sourcesOf(settings), canAssign: manager(actor),
+     receiptCurrencies: [...new Set([...currencies, ...(settings?.orderCurrenciesByProduct?.GPT ||
+diff --git a/server/preview.mjs b/server/preview.mjs
+index f231914a266388d31c15c29341a1aeb8de5e195d..a4ec09f91a7261a44158f2e4d9cc6854fcefec89 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -44,6 +44,7 @@ import {
+ } from './recharge-partner-api.mjs';
+ import { rechargePartnerGateway } from './recharge-partner-gateway.mjs';
+ import { createRechargeOrderSync, orderSyncRoute } from './recharge-order-sync.mjs';
++import { automaticGptOrder } from '../modules/orders/order-opening.mjs';
+ import { createRechargeActivity, rechargeActivityDomain, rechargeActivityRoute } from './recharge-activity.mjs';
+ import { createDataChangeStream, dataChangeRoute, dataSourceIdentity } from './change-sync.mjs';
+ import { createEmployeeStatisticsHandler, employeeStatisticsRoute } from './employee-statistics.mjs';
+@@ -348,6 +349,14 @@ export async function startPreview(
+             if (!store) throw new Error('订单资料尚未就绪');
+             checkFrozenCardPoolWrite(store, command);
+           },
++          readSessionCardNumbers(jobKeys) {
++            const numbers = new Map();
++            for (const order of store?.load('commerce').data?.orders || []) {
++              if (!automaticGptOrder(order) || order.payment !== '银行卡' || !jobKeys.has(order.taskId)) continue;
++              numbers.set(order.taskId, numbers.has(order.taskId) ? '' : order.proCardNumber);
++            }
++            return numbers;
++          },
+           onCardPlanChange(version) {
+             if (version <= nativeCardPlanVersion) return;
+             nativeCardPlanVersion = version;
+@@ -442,7 +451,7 @@ export async function startPreview(
+       handleCardManagement = createCardManagementHandler({ store, client: orderRechargeClient, publicOrigin: secureOrigin });
+       handleClaudeGoogleSubscriptions = createClaudeGoogleSubscriptionsHandler({ store, publicOrigin: secureOrigin });
+       handleSubscriptions = createSubscriptionHandler({ store, publicOrigin: secureOrigin,
+-        readOwners: () => auth?.orderOwners() || [] });
++        readOwners: () => auth?.orderOwners() || [], cardNumberProjection: () => localBusiness.orderCardNumberProjection(store) });
+       handleCustomerQuery = createCustomerQueryHandler({ store, publicOrigin: secureOrigin });
+       handleEmployeeStatistics = createEmployeeStatisticsHandler({
+         store, client: orderRechargeClient, publicOrigin: secureOrigin, readEmployees: () => auth.orderOwners()
+diff --git a/server/renewal-handoff.mjs b/server/renewal-handoff.mjs
+index 577ed0f13ac389889e3ee53160abab8db9d7a616..9d2510b9d80623e2d320f2c81bbad6a7cfd7170f 100644
+--- a/server/renewal-handoff.mjs
++++ b/server/renewal-handoff.mjs
+@@ -195,10 +195,10 @@ function matchesHandoffSource(row, order, context) {
+     context.stamp(order) === row.source);
+ }
+ 
+-async function financeCardNumbers(row, order, context, readNumber) {
++async function handoffCardNumbers(row, order, context, readNumber, includeOriginal) {
+   if (row.order.payment !== bank || row.status === 'withdrawn') return {};
+-  const original = matchesHandoffSource(row, order, context) ? order : order?.corrections
+-    ?.find(change => matchesHandoffSource(row, change.previous, context))?.previous;
++  const original = includeOriginal && (matchesHandoffSource(row, order, context) ? order : order?.corrections
++    ?.find(change => matchesHandoffSource(row, change.previous, context))?.previous);
+   const funding = row.funding;
+   let cardNumber = funding?.card?.number || funding?.number;
+   if (row.status === 'complete' && funding?.last4) {
+@@ -208,7 +208,7 @@ async function financeCardNumbers(row, order, context, readNumber) {
+     if (recorded?.previousOrderId === row.order.id && recorded.payment === bank)
+       cardNumber = await readNumber(recorded);
+   }
+-  const originalCardNumber = await readNumber(original);
++  const originalCardNumber = original ? await readNumber(original) : '';
+   return { originalLast4: orderTail(original), ...(originalCardNumber && { originalCardNumber }),
+     ...(funding?.payment === bank && /^\d{4}$/.test(funding.last4 || '') &&
+       typeof cardNumber === 'string' && /^\d{12,19}$/.test(cardNumber) &&
+@@ -428,12 +428,12 @@ export function createRenewalHandoff({ store, client, publicOrigin, getAuth, clo
+           const source = row && sourceFor(row, context);
+           if (!source || source.payment !== bank) fail(404, '请先接手对应的银行卡续费');
+           const { tenantCards, isAvailable } = tenantFunding(store, context, source, items);
+-          const selected = tenantCards.filter(isAvailable).map(({ id, number }) => ({ id, last4: number.slice(-4), label: '租户卡' }));
++          const selected = tenantCards.filter(isAvailable).map(({ id, number }) => ({ id, number, last4: number.slice(-4), label: '租户卡' }));
+           let pool;
+           try { pool = (await readPoolCards(client, { includeNumbers: true })).filter(card => card.active &&
+             /^\d{12,19}$/.test(card.number || '') && card.number.endsWith(card.last4) && cardPermitted(store, card.id, card.number)); }
+           catch { return send(response, 200, { items: selected, poolUnavailable: true }); }
+-          return send(response, 200, { items: [...selected, ...pool.map(({ id, last4 }) => ({ id, last4, label: '代充卡' }))] });
++          return send(response, 200, { items: [...selected, ...pool.map(({ id, number, last4 }) => ({ id, number, last4, label: '代充卡' }))] });
+         }
+         const fromFinance = view === 'finance';
+         if (fromFinance && !financeRole(actor) || !fromFinance && (!['staff', 'declined'].includes(view) || actor.role === 'finance'))
+@@ -484,7 +484,7 @@ export function createRenewalHandoff({ store, client, publicOrigin, getAuth, clo
+             candidates.push({ ...display, version: order.version ?? 0, reminderState, canSubmitToFinance: eligible && !historical });
+           }
+         }
+-        const readNumber = fromFinance && visible.some(row => row.order.payment === bank)
++        const readNumber = actor.role !== 'supervisor' && visible.some(row => row.order.payment === bank)
+           ? createOrderCardNumberReader({ client, archive: store.featureDocument(orderCardArchiveDocument).data,
+             tenantCards: store.featureDocument('tenant-cards').data?.items }) : null;
+         const projected = await Promise.all(visible.map(async row => {
+@@ -493,15 +493,21 @@ export function createRenewalHandoff({ store, client, publicOrigin, getAuth, clo
+           const view = viewRow(row, actor, fromFinance, source, canFinish(actor, order, context),
+             fromFinance && reviewSourceFor(row, actor, context, source));
+           if (readNumber) {
+-            const { originalLast4, ...cardNumbers } = await financeCardNumbers(row, order, context, readNumber);
++            const { originalLast4, ...cardNumbers } = await handoffCardNumbers(row, order, context, readNumber, fromFinance);
+             if (originalLast4) view.order.originalLast4 = originalLast4;
+             Object.assign(view, cardNumbers);
+           }
+           return view;
+         }));
+-        if (fromFinance && projected.some(row => row.originalCardNumber || row.cardNumber))
++        if (projected.some(row => row.originalCardNumber || row.cardNumber)) {
++          if (store.load('commerce').version !== commerce.version || store.load('inventory').version !== inventorySnapshot.version ||
++              store.featureDocument(subscriptionDomain).version !== profiles.version ||
++              store.featureDocument(renewalHandoffDomain).version !== snapshot.version)
++            fail(409, '订单或续费用卡资料已变化，请刷新后重新核对');
+           store.auditFeature(cardTypeDocument, store.featureDocument(cardTypeDocument).version,
+-            { action: '查看财务续费银行卡号', actor, targetId: 'finance-renewal-list' });
++            { action: fromFinance ? '查看财务续费银行卡号' : '查看续费办理银行卡号', actor,
++              targetId: fromFinance ? 'finance-renewal-list' : 'staff-renewal-list' });
++        }
+         return send(response, 200, { version: snapshot.version, reminderHours, candidates,
+           nextReminderAt: Number.isFinite(nextReminderAt) ? nextReminderAt : null,
+           ...(!fromFinance && { canSubmitToFinance: canSendToFinance(actor, scope) }), items: projected });
+diff --git a/server/staff-workspaces.mjs b/server/staff-workspaces.mjs
+index 51f8e607072b3c052a40ed7619573ee73211ae5a..eb07fb638cb79f89bc64ee32389be7f2ce3c8463 100644
+--- a/server/staff-workspaces.mjs
++++ b/server/staff-workspaces.mjs
+@@ -160,7 +160,9 @@ function cardsView(data) {
+         const active = Number(row.is_active) === 1;
+         const state = !active ? '已停用' : row.status && row.status !== '正常' ? '不可用'
+           : Date.parse(row.cooldown_until) > Date.now() ? '暂缓使用' : '可用';
+-        return { id: Number(row.id), last4: row.last4, active, state,
++        const cardNumber = typeof row.card_number === 'string' && /^\d{12,19}$/.test(row.card_number) &&
++          row.card_number.endsWith(row.last4) ? row.card_number : '';
++        return { id: Number(row.id), last4: row.last4, cardNumber, active, state,
+           uses: Number(row.usage_count) || 0, lastUsedAt: row.last_used_at || null,
+           plans: Array.isArray(row.allowed_plans) ? row.allowed_plans.filter(plan => configuredPlans.has(plan)) : null };
+       })
+diff --git a/server/subscription-management.mjs b/server/subscription-management.mjs
+index 195063b70188d652aa3ff3e3bc09af1192c64673..938d4360edf4214b4e7e6268985cf306b3601bde 100644
+--- a/server/subscription-management.mjs
++++ b/server/subscription-management.mjs
+@@ -134,7 +134,7 @@ function seriesFor(order) {
+   return personalProduct(order.product) ? subscriptionSeries(order) : family(order.product).toLowerCase();
+ }
+ 
+-function buildRecords(snapshots, now) {
++function buildRecords(snapshots, now, cardNumberFor) {
+   const inventory = snapshots.inventory.data || {};
+   const accounts = array(inventory.accounts);
+   const profiles = snapshots.subscriptions?.data || {};
+@@ -172,6 +172,8 @@ function buildRecords(snapshots, now) {
+     ]).filter(([, value]) => value));
+     const nextCard = profiles.renewalCards?.[renewalCardKey(id, seriesFor(order))];
+     const tail = /^\d{4}(?:\d{2})?$/.test(order.paymentId) ? order.paymentId.slice(-4) : '';
++    const cardOrder = nextCard ? { ...order, cardId: nextCard.cardId || '', proCardNumber: nextCard.number || '',
++      proMaterialMode: nextCard.number ? 'manual_card' : '', paymentId: nextCard.last4, financialEvidence: [], corrections: [] } : order;
+     const record = {
+       id, product, sourceId: order.id, source: 'order', orderNo: text(order.orderNo) || text(order.id),
+       target: accountIdentity, display: !accountIdentity ? '' : order.loginMethod === 'x' && order.xHandle
+@@ -182,6 +184,7 @@ function buildRecords(snapshots, now) {
+       customerName: text(customer?.name || order.customerName), wechat: text(customer?.wechat || order.wechat), contacts,
+       payment: text(order.payment), appleIdId: text(order.appleIdId),
+       last4: order.payment === '银行卡' ? nextCard?.last4 || tail : '',
++      cardNumber: cardNumberFor?.(cardOrder),
+       hasCard: order.payment === '银行卡' && Boolean(nextCard || order.cardId || order.proCardNumber || tail),
+       delivered: order.businessType === '成品交付' && Boolean(match.account?.id && match.account.id === order.accountId),
+       historicalSale, customerOwned: customerOwned(order),
+@@ -236,7 +239,7 @@ export function currentSeriesRecord(records) {
+   return latest;
+ }
+ 
+-function publicRecord(record, now) {
++function publicRecord(record, now, includeCardNumber = false) {
+   return {
+     source: record.source, sourceId: record.sourceId, orderNo: record.orderNo, plan: record.plan,
+     start: record.start, expiry: record.expiry, endedAt: record.endedAt, status: record.status,
+@@ -245,6 +248,7 @@ function publicRecord(record, now) {
+     customerName: record.customerName || '', wechat: record.wechat || '',
+     payment: record.payment || '', last4: record.last4 || '', hasCard: Boolean(record.hasCard),
+     appleIdId: record.appleIdId || '',
++    ...(includeCardNumber && record.cardNumber && { cardNumber: record.cardNumber }),
+     ...(record.renewalExpiryPending && { renewalExpiryPending: true })
+   };
+ }
+@@ -283,9 +287,9 @@ function queryCodeFor(row, snapshots, now) {
+     value: status === 'active' ? item.queryCode : '' };
+ }
+ 
+-export function projectSubscriptions(snapshots, now = Date.now()) {
++export function projectSubscriptions(snapshots, now = Date.now(), cardNumberFor) {
+   const groups = new Map();
+-  for (const record of buildRecords(snapshots, now)) {
++  for (const record of buildRecords(snapshots, now, cardNumberFor)) {
+     if (!groups.has(record.id)) groups.set(record.id, []);
+     groups.get(record.id).push(record);
+   }
+@@ -344,7 +348,7 @@ export function projectSubscriptions(snapshots, now = Date.now()) {
+       customerName: primary.customerName || '', wechat: primary.wechat || '',
+       contacts: conflict ? {} : primary.contacts || {},
+       conflict: Boolean(conflict), missingAssociation, ownerEligible,
+-      series: selected.map(record => ({ key: record.series, ...publicRecord(record, now),
++      series: selected.map(record => ({ key: record.series, ...publicRecord(record, now, !conflict),
+         ...(dead && { status: 'dead', periodStatus: record.status, remainingDays: 0 }) })),
+       history: records.map(record => publicRecord(record, now)),
+       _account: account, _records: records, _customerOwned: primary.customerOwned
+@@ -471,7 +475,7 @@ async function readBody(request) {
+   throw failure(400, '无法读取请求内容');
+ }
+ 
+-export function createSubscriptionHandler({ store, publicOrigin, readOwners = () => [], clock = Date.now }) {
++export function createSubscriptionHandler({ store, publicOrigin, readOwners = () => [], cardNumberProjection, clock = Date.now }) {
+   const generation = randomUUID();
+   return async (request, response, route, actor) => {
+     if (!manager(actor)) return send(response, 403, { error: '只有管理员可以查看或管理订阅资料' });
+@@ -515,7 +519,7 @@ export function createSubscriptionHandler({ store, publicOrigin, readOwners = ()
+             paid(order), openingConfirmed(order, priorProfile, now), order.cancelled, order.subscriptionEnded,
+             priorProfile.confirmations?.[orderId] ?? null);
+         };
+-        const rows = projectSubscriptions(snapshots, now);
++        const rows = projectSubscriptions(snapshots, now, action === 'list' ? cardNumberProjection?.() : undefined);
+         if (action === 'account') {
+           if (typeof body.accountId !== 'string' || !body.accountId || body.accountId.length > 160)
+             throw failure(400, '请选择账号');
+@@ -570,7 +574,7 @@ export function createSubscriptionHandler({ store, publicOrigin, readOwners = ()
+           const query = text(body.query).toLowerCase();
+           const matching = productRows.filter(row => (!body.status || hasStatus(row, body.status)) &&
+             (!query || [row.account, row.registrationEmail, row.ownerName, row.operatorName, row.customerName, ...Object.values(row.contacts),
+-              ...row.series.map(series => series.last4),
++              ...row.series.flatMap(series => [series.cardNumber, series.last4]),
+               ...row.history.map(record => record.orderNo)].some(value => text(value).toLowerCase().includes(query))));
+           const sort = body.sort || defaultSubscriptionSort(scope);
+           const ordered = sort === 'account_asc'
+diff --git a/test/account-lifecycle-persistence.test.mjs b/test/account-lifecycle-persistence.test.mjs
+index 385e0d59b12bb916ee78fbcd3c52c1f9be4f38ea..5eeeb099cccabebc546d5449bea6ae8994e4f686 100644
+--- a/test/account-lifecycle-persistence.test.mjs
++++ b/test/account-lifecycle-persistence.test.mjs
+@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
+ import test from 'node:test';
+ import { createLocalBusinessStore } from '../server/local-business.mjs';
+ import { lifecycleFixture } from './helpers/account-lifecycle-fixture.mjs';
++import { localBusinessRequest } from './helpers/local-business-request.mjs';
+ 
+ // Run through npm test in the existing remote, isolated CI; no production data.
+ const actor = { id: 'lifecycle-admin', name: '隔离管理员', role: 'admin' };
+@@ -32,6 +33,25 @@ function command(store, overrides = {}) {
+       controlled: true, accessReviewed: true, tasksReviewed: true, ...overrides } };
+ }
+ 
++test('库存详情仅向可管理库存的账号返回历史银行卡号', async t => {
++  const store = seed(t, 'gpt');
++  const number = '4242424242424242', original = store.load('commerce').data.orders[0];
++  store.applyRechargeOrder({ since: Date.now(), row: { jobKey: 'fixture-bank-order', needs: [] },
++    order: { ...original, taskId: 'fixture-bank-order', source: '线上代充', cardId: 'recharge:40', paymentId: '4242' } });
++  store.saveFeatureDocument('order-card-archive', 0, { cards: { 'recharge:40': { number, last4: '4242' } } });
++  const publicOrigin = 'https://inventory.example.test';
++  const managed = await localBusinessRequest(store, 'inventory', { actor, publicOrigin });
++  assert.equal(managed.status, 200);
++  assert.equal(managed['Cache-Control'], 'private, no-store');
++  const history = managed.body.accountSummaries[0].orders;
++  assert.equal(history.find(row => row.paymentId === '4242').bankCardNumber, number);
++  assert.equal(history.find(row => row.id === original.id).bankCardNumber, undefined);
++  const registrar = await localBusinessRequest(store, 'inventory', { actor: { ...actor, role: 'registrar' }, publicOrigin });
++  assert.equal(registrar.status, 200);
++  assert.equal(registrar.body.accountSummaries, undefined);
++  assert.doesNotMatch(JSON.stringify(registrar.body), /4242424242424242/);
++});
++
+ for (const type of ['gpt', 'claude']) {
+   test(`${type} 加密文档回收保存和回读保留原单，重复回执不增加版本或审计`, t => {
+     const store = seed(t, type), request = command(store);
+diff --git a/test/account-lifecycle.browser.mjs b/test/account-lifecycle.browser.mjs
+index 647b318a2d5183fd5d53478d5a12243432a4b330..bfc9873db2a11f54d38cb602c48b21272855d2cd 100644
+--- a/test/account-lifecycle.browser.mjs
++++ b/test/account-lifecycle.browser.mjs
+@@ -22,9 +22,11 @@ test('GPT／Claude 回库、历史资料、再交付、续费归属与停止复
+       f.inventory = { ...structuredClone(base.inventory.data), ...f.inventory };
+       f.commerce.orders[0] = { ...base.commerce.data.orders.find(row => row.product === 'GPT'), ...f.commerce.orders[0] };
+       const original = structuredClone(f.commerce.orders[0]);
++      const bankCardNumber = '4242424242424242';
+       let inventoryVersion = 1, commerceVersion = 1, heldResponse;
+       const snapshot = () => ({ version: inventoryVersion, commerceVersion, data: f.inventory,
+-        usageReview: [], accountSummaries: accountLifecycleSummaries(f.inventory, f.commerce, now.getTime()) });
++        usageReview: [], accountSummaries: accountLifecycleSummaries(f.inventory, f.commerce, now.getTime(),
++          order => type === 'gpt' && order.id === original.id ? bankCardNumber : '') });
+       const context = await browser.newContext({ viewport: { width, height: 1000 } });
+       await interceptDesign(context, { localFixtures: base, actor });
+       await context.route(origin + '/api/local/inventory', route => route.fulfill({ json: snapshot() }));
+@@ -96,6 +98,8 @@ test('GPT／Claude 回库、历史资料、再交付、续费归属与停止复
+       assert.equal(await drawer.getByRole('heading', { name: '账号使用与回收', exact: true }).count(), 1);
+       await drawer.getByText('已回收可用', { exact: true }).first().waitFor();
+       await drawer.getByRole('heading', { name: '历史订单、付款与认证资料', exact: true }).waitFor();
++      const paymentReference = drawer.locator('table[data-table="账号历史订单"] td[data-column="paymentId"]');
++      assert.match(await paymentReference.first().textContent(), new RegExp(type === 'gpt' ? bankCardNumber : '完整卡号待核对'));
+       if (type === 'claude') {
+         await drawer.getByText('待重新核实', { exact: true }).waitFor();
+         assert.match(await drawer.innerText(), /历史认证人/);
+@@ -120,7 +124,7 @@ test('GPT／Claude 回库、历史资料、再交付、续费归属与停止复
+       await chooseCustomer('customer-a');
+       assert.equal(await page.locator('#commerce-email').inputValue(), '', '回收账号不自动推荐为可续费账号');
+       await page.locator('#commerce-email').fill('owned@example.test');
+-      await page.getByRole('button', { name: '确认提交', exact: true }).click();
++      await page.getByRole('button', { name: '提交订单', exact: true }).click();
+       assert.match(await page.locator('#commerce-email-error').innerText(), /回收|重新分配/);
+       await page.locator('#commerce-businessType').selectOption('成品交付');
+       await page.locator('#commerce-emailHistory-picker').click();
+@@ -144,7 +148,7 @@ test('GPT／Claude 回库、历史资料、再交付、续费归属与停止复
+       await page.locator('#commerce-businessType').selectOption('续费');
+       await chooseCustomer('customer-a');
+       await page.locator('#commerce-email').fill('owned@example.test');
+-      await page.getByRole('button', { name: '确认提交', exact: true }).click();
++      await page.getByRole('button', { name: '提交订单', exact: true }).click();
+       assert.match(await page.locator('#commerce-email-error').innerText(), /其他客户/);
+       await chooseCustomer('customer-b');
+       assert.equal(await page.locator('#commerce-email').inputValue(), 'owned@example.test', '当前客户可沿用原账号续费');
+diff --git a/test/business-lists.test.mjs b/test/business-lists.test.mjs
+index c705e1c8caed0054ea65f47ebcee03678ab279b0..7bfe2107dd0c38c1e586dd716a9f4b4f4ffc36df 100644
+--- a/test/business-lists.test.mjs
++++ b/test/business-lists.test.mjs
+@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
+ import test from 'node:test';
+ import { businessListQuery, readInventoryPage, readOrdersPage } from '../server/business-lists.mjs';
+ import { employeeCommerce, financeCommerce, retailAccess } from '../server/access-roles.mjs';
+-import { handleLocalBusiness } from '../server/local-business.mjs';
++import { handleLocalBusiness, orderCardNumberProjection } from '../server/local-business.mjs';
+ 
+ const at = Date.parse('2026-11-14T02:00:00Z');
+ const order = (id, fields = {}) => ({
+@@ -70,6 +70,39 @@ test('order list preserves scoped search, accounting and current owner without r
+   assert(!JSON.stringify(employeePage).includes('synthetic-private-note'));
+ });
+ 
++test('员工仅查询所属订单的完整卡号，财务沿用既有订单范围，冲突卡号不显示', async () => {
++  const employee = { id: 'employee-a', role: 'employee' };
++  const finance = { id: 'finance', role: 'finance' };
++  const archived = '4000' + '00000000' + '1234';
++  const other = '4000' + '00000000' + '5678';
++  const snapshot = { version: 2, data: document([
++    order(1, { ownerId: employee.id, cardId: 'recharge:17', paymentId: '1234', proCardSerial: 'private-serial' }),
++    order(2, { ownerId: 'employee-b', proMaterialMode: 'manual_card', proCardNumber: other, paymentId: '5678' }),
++    order(3, { ownerId: employee.id, cardId: 'recharge:17', paymentId: '4321' })
++  ]) };
++  const store = { load: () => snapshot, featureDocument: domain => ({
++    data: domain === 'order-card-archive' ? { cards: { 'recharge:17': { number: archived } } } : {}
++  }) };
++  const read = async actor => {
++    const req = Object.assign(Readable.from([]), { method: 'GET', headers: { host: 'example.test' } });
++    let body;
++    await handleLocalBusiness(req, {
++      setHeader() {}, writeHead(status) { assert.equal(status, 200); },
++      end(value) { body = JSON.parse(value); }
++    }, '/api/local/commerce', store, actor);
++    return body;
++  };
++  const numbers = orderCardNumberProjection(store);
++  assert.equal(numbers(snapshot.data.orders[0]), archived);
++  assert.equal(numbers(snapshot.data.orders[2]), '');
++  const personal = await read(employee);
++  assert.deepEqual(personal.data.orders.map(row => [row.id, row.bankCardNumber]), [['order-1', archived], ['order-3', '']]);
++  assert.doesNotMatch(JSON.stringify(personal), /private-serial/);
++  const accounts = await read(finance);
++  const listed = readOrdersPage(orderQuery({ query: other }), { snapshot: accounts, at });
++  assert.deepEqual(listed.rows.map(row => [row.id, row.bankCardNumber]), [['order-2', other]]);
++});
++
+ test('inventory filtering includes registration labels, health and legacy status with bounded detail', () => {
+   const mailboxes = [
+     { id: 'registered', type: 'google', email: 'registered@example.test', inventoryState: 'used', notes: '已实际使用',
+diff --git a/test/card-management.test.mjs b/test/card-management.test.mjs
+index 4eb3f72720b2d55cba8911ca455deebd8a2bde73..d17581f737dd206493c6c2dc2b3462d61dc53ba9 100644
+--- a/test/card-management.test.mjs
++++ b/test/card-management.test.mjs
+@@ -257,14 +257,16 @@ test('续费银行卡详情分别返回原单和可信后继，忽略上游余
+     email: original.email, source: '客户自有', status: '未关联库存', canRenew: true
+   });
+   assert.equal(found.data.order.card.last4, '4242');
++  assert.equal(found.data.order.card.number, pan);
+   assert.equal(found.data.order.card.canReveal, true);
+   assert.deepEqual(found.data.order.card.paid, { amount: '10000', currency: 'PHP' });
+   assert.equal(found.data.order.card.estimate.usd, '175.92');
+   assert.equal(Object.hasOwn(found.data.order.card, 'balance'), false);
+   assert.equal(found.data.renewal.id, renewal.id);
+   assert.equal(found.data.renewal.card.last4, '0002');
++  assert.equal(found.data.renewal.card.number, nextPan);
+   assert.equal(Object.hasOwn(found.data.renewal.card, 'balance'), false);
+-  assert.doesNotMatch(JSON.stringify(found.data), /4242424242424242|4000000000000002|cardCvc|card_cvc/);
++  assert.doesNotMatch(JSON.stringify(found.data), /cardCvc|card_cvc/);
+   assert.ok(calls.includes('/api/admin/orbitcard/usage?page_size=100&keyword=9'));
+   assert.ok(calls.every(path => !path.includes('refresh')));
+   calls.length = 0;
+@@ -288,7 +290,10 @@ test('续费银行卡详情分别返回原单和可信后继，忽略上游余
+   assert.equal((await request(handler, 'subscription-card-copy', {
+     body: { orderId: original.id, cardId: renewal.cardId, context: 'renewal' }
+   })).status, 409);
+-  assert.deepEqual(audits.map(row => row.data.action), ['查看续费银行卡号', '复制续费银行卡资料']);
++  assert.deepEqual(audits.map(row => [row.data.action, row.data.targetId]), [
++    ['查看续费银行卡号', original.id], ['查看续费银行卡号', renewal.id], ['查看续费银行卡号', original.id],
++    ['查看续费银行卡号', original.id], ['复制续费银行卡资料', original.id]
++  ]);
+   assert.doesNotMatch(JSON.stringify(audits), /4242424242424242|4000000000000002/);
+ });
+ 
+@@ -332,6 +337,7 @@ test('Orbitcard 仅有尾号时标记完整卡号未登记且不返回余额', a
+   assert.equal(first.data.order.card.status, '完整卡号未登记');
+   assert.equal(Object.hasOwn(first.data.order.card, 'balance'), false);
+   assert.equal(first.data.order.card.canReveal, false);
++  assert.equal(Object.hasOwn(first.data.order.card, 'number'), false);
+   assert.equal((await request(handler, 'subscription-card-reveal', { body })).status, 404);
+   orbit.cardLast4 = '9999';
+   const conflict = (await details()).data.order.card;
+diff --git a/test/codexdaichong-gateway.test.mjs b/test/codexdaichong-gateway.test.mjs
+index 80817035f9f57238b59158f7a2cea2c980e4c33b..5988f3b6f73d48f53b79ddd8853957402ea5e77d 100644
+--- a/test/codexdaichong-gateway.test.mjs
++++ b/test/codexdaichong-gateway.test.mjs
+@@ -11,6 +11,50 @@ const prefix = '/integrations/codexdaichong';
+ const member = { id: 'u-1', email: 'member@example.test', admin: false, sensitive: false };
+ const admin = { ...member, id: 'u-2', admin: true, sensitive: true };
+ 
++test('银行卡池与 Session 列表仅向既有敏感资料角色返回有证据的完整号码', async t => {
++  const cardNumber = '1000000000001234';
++  const cards = [{ id: 1, last4: '1234', card_number: cardNumber, card_cvc: 'sample-cvc' },
++    { id: 2, last4: '5678', card_number: cardNumber }];
++  const sessions = [{ job_key: 'linked', status: 'success', card_last4: '1234' },
++    { job_key: 'mismatch', status: 'success', card_last4: '5678' },
++    { job_key: 'unlinked', status: 'success', card_last4: '1234', cardNumber },
++    { job_key: 'running', status: 'running', card_last4: '1234' }];
++  const secret = randomBytes(48).toString('base64url');
++  const engine = await listen(t, (req, res) => {
++    const body = req.url === '/api/admin/cards' ? { cards } : { items: sessions, total: 4 };
++    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
++  });
++  const adapter = await listen(t, createNativeRechargeAdapter({ nativeUrl: engine, secret,
++    getNativeAdminToken: () => 'fixture' }).handle);
++  let actor = admin;
++  const lookupCalls = [];
++  const gateway = await listen(t, createCodexdaichongGateway({
++    upstreamUrl: adapter, publicOrigin: 'https://fixture.example.test', secret, getUnifiedPrincipal: () => actor,
++    readSessionCardNumbers(jobKeys) {
++      lookupCalls.push([...jobKeys]);
++      return new Map([['linked', cardNumber], ['mismatch', cardNumber]]);
++    }
++  }).handle);
++  const get = path => fetch(gateway + prefix + '/api/admin/' + path);
++  for (actor of [member, { ...admin, sensitive: false }]) {
++    assert.equal((await get('cards')).status, 403);
++    assert.equal((await get('sessions?limit=4')).status, 403);
++  }
++  assert.deepEqual(lookupCalls, []);
++  actor = admin;
++  const cardResponse = await get('cards');
++  assert.equal(cardResponse.headers.get('cache-control'), 'no-store');
++  const actualCards = (await cardResponse.json()).cards;
++  assert.deepEqual(actualCards.map(row => row.card_number), [cardNumber, '']);
++  assert(!actualCards.some(row => Object.hasOwn(row, 'card_cvc')));
++  const sessionResponse = await get('sessions?limit=4');
++  assert.equal(sessionResponse.headers.get('cache-control'), 'no-store');
++  const actualSessions = await sessionResponse.json();
++  assert.equal(actualSessions.total, 4);
++  assert.deepEqual(actualSessions.items.map(row => row.cardNumber), [cardNumber, '', '', '']);
++  assert.deepEqual(lookupCalls, [['linked', 'mismatch', 'unlinked']]);
++});
++
+ test('task records show safe summaries without exposing recharge codes, authorization or raw errors', async t => {
+   const code = 'KC-SYNTHETIC-HOLD1234';
+   const privateData = 'https://checkout.example.test/SECRET-FIXTURE';
+@@ -521,6 +565,8 @@ test('upstream pages retain the signed-in operations without their own login or
+   assert.doesNotMatch(script, /data-delete-task|deleteAdminTaskLog/);
+   assert.match(script, /data-copy-session=/);
+   assert.match(script, /data-export-session=/);
++  assert.match(script, /data-label="银行卡号">\$\{escapeHtml\(row.cardNumber/);
++  assert.doesNotMatch(assets.get('/admin').body, /<th[^>]*>后四位<\/th>/);
+   assert.match(script, /onclick="resolveActivationManualHold\(/);
+   assert.doesNotMatch(script, /plus_admin_token|localStorage\./);
+   assert.doesNotThrow(() => new Script(script));
+diff --git a/test/codexdaichong-pagination.browser.mjs b/test/codexdaichong-pagination.browser.mjs
+index b6fe0fbe1dd485b94f7498ff787d441330e41e86..393041270ddc8bb4ffc6ec148e055544cc96d8cf 100644
+--- a/test/codexdaichong-pagination.browser.mjs
++++ b/test/codexdaichong-pagination.browser.mjs
+@@ -6,6 +6,7 @@ import { interceptDesign, origin } from './helpers/offline-design.mjs';
+ 
+ const fixtureRows = (count, build) => Array.from({ length: count }, (_, index) => build(index + 1));
+ const padded = (value) => String(value).padStart(3, '0');
++const fixtureCardNumber = '1000000000000001';
+ const base = origin + CODEXDAICHONG_PREFIX;
+ const cdks = fixtureRows(125, (id) => ({
+   code: `KC-FIXTURE-${padded(id)}`,
+@@ -81,7 +82,9 @@ async function openFixture(browser, t, view, { embedded = false, rechargePartner
+         job_key: `session-fixture-${id}`,
+         cdk_code: `Session码 ${id}`,
+         has_session: false,
+-        status: 'failed',
++        status: id === 1 ? 'success' : 'failed',
++        card_last4: String(id).padStart(4, '0'),
++        ...(id === 1 && { cardNumber: fixtureCardNumber }),
+         message: `Session记录 ${id}`
+       }));
+       const offset = Number(query.offset);
+@@ -89,7 +92,8 @@ async function openFixture(browser, t, view, { embedded = false, rechargePartner
+     }
+     if (key === 'orbitcard/usage') {
+       const start = (Number(query.page) - 1) * Number(query.page_size);
+-      const all = fixtureRows(63, (cardId) => ({ cardId, cardLast4: padded(cardId) }));
++      const all = fixtureRows(63, (cardId) => ({ cardId, cardLast4: String(cardId).padStart(4, '0'),
++        ...(cardId === 1 && { cardNumber: fixtureCardNumber }) }));
+       return send({
+         success: true,
+         total: all.length,
+@@ -259,6 +263,9 @@ test(
+         const { page, reads, failure } = await openFixture(browser, t, 'sessions');
+         const nav = pager(page, 'session');
+         await current(page, 'session', 1, 20);
++        const cardCells = page.locator('#session_body td[data-label="银行卡号"]');
++        assert.equal(await cardCells.nth(0).textContent(), fixtureCardNumber);
++        assert.equal(await cardCells.nth(1).textContent(), '未留存完整卡号');
+         const queries = () =>
+           reads.filter(({ key }) => key === 'sessions').map(({ query }) => query);
+         assert.deepEqual(queries().at(-1), { limit: '20', offset: '0' });
+@@ -302,6 +309,8 @@ test(
+         await page.getByRole('tab', { name: 'Orbitcard 用卡记录' }).click();
+         const orbitcard = pager(page, 'orbitcard');
+         await current(page, 'orbitcard', 1, 20);
++        assert.equal(await page.locator('#orbitcard_usage_body tr').first().getByText(fixtureCardNumber, { exact: true }).count(), 1);
++        assert.equal(await page.locator('#orbitcard_usage_body tr').first().getByText('0001', { exact: true }).count(), 0);
+         await orbitcard.getByLabel('每页条数').selectOption('50');
+         await current(page, 'orbitcard', 1, 50);
+         await orbitcard.getByRole('button', { name: '下一页' }).click();
+diff --git a/test/customer-workspace-design.browser.mjs b/test/customer-workspace-design.browser.mjs
+index e4c1ef0d3d0de4dc81b2d55c58dc1641d2e214a4..6587e2bb4c53cb496e667383873fc460789b459f 100644
+--- a/test/customer-workspace-design.browser.mjs
++++ b/test/customer-workspace-design.browser.mjs
+@@ -122,7 +122,7 @@ test('单客户档案：唯一匹配、候选分页、粘贴失败、空结果
+     await current.getByRole('button', { name: '复制卡号', exact: true }).click();
+     assert.equal(await page.evaluate(() => window.copiedCard), currentCard);
+     const noCard = cardField(accounts, 'no-card');
+-    await noCard.getByText('无', { exact: true }).waitFor();
++    await noCard.getByText('完整卡号待核对', { exact: true }).waitFor();
+     assert.equal(await noCard.getByRole('button').count(), 0);
+     await page.getByRole('button', { name: '展开订单历史', exact: true }).click();
+     const previous = cardField(page.locator('#customer-query-orders-content'), 'previous-card');
+diff --git a/test/finance-reconciliation.browser.mjs b/test/finance-reconciliation.browser.mjs
+index 16a6edec8708ccbdf5ec50740a60ae57f20868eb..a5c74bf02b6c918f93d3727a93ae301f1d792cc5 100644
+--- a/test/finance-reconciliation.browser.mjs
++++ b/test/finance-reconciliation.browser.mjs
+@@ -180,7 +180,7 @@ test('对账筛选在分页前生效，失败保留结果和草稿，空记录
+   f.state.records[1].email = null;
+   await page.getByLabel('卡号后四位', { exact: true }).fill('1357');
+   await submit.click();
+-  await page.getByText('未留存（尾号 1357）', { exact: true }).waitFor();
++  await page.getByText('未留存完整卡号', { exact: true }).waitFor();
+   assert(await page.getByText('未留存邮箱', { exact: true }).isVisible());
+   assert(await page.getByText('卡号未留存', { exact: true }).isVisible());
+   f.state.failCards = true;
+@@ -191,7 +191,7 @@ test('对账筛选在分页前生效，失败保留结果和草稿，空记录
+   await page.evaluate(() => window.IDDesignAPI.go('overview'));
+   await page.getByRole('heading', { name: '网站总览', exact: true }).waitFor();
+   await page.evaluate(route => window.IDDesignAPI.go(route), route);
+-  await page.getByText('未留存（尾号 1357）', { exact: true }).waitFor();
++  await page.getByText('未留存完整卡号', { exact: true }).waitFor();
+   assert.equal(await page.getByLabel('扣款状态', { exact: true }).inputValue(), 'pending');
+   assert.equal(f.requests.at(-1).status, 'failed');
+   f.response.status = 403;
+diff --git a/test/order-card-materials.browser.mjs b/test/order-card-materials.browser.mjs
+index 3c20e7f3ebedb78a99e7726853d7453c1d92a03b..c259bfdfde9b2479f04a45c58554c218be5b51c6 100644
+--- a/test/order-card-materials.browser.mjs
++++ b/test/order-card-materials.browser.mjs
+@@ -163,7 +163,7 @@ test('租户银行卡锁定真实卡，新单和更正均保存固定类型', {
+   fixture.commerce.data.orders = [];
+   fixture.commerce.data.tenants = [tenant];
+   fixture['card-types'] = { version: 1, items: [realType, customType], assignments: { [cardId]: customType.id } };
+-  fixture['tenant-cards'] = { version: 1, items: [{ id: cardId, tenantId: tenant.id, last4: '4242', active: true }] };
++  fixture['tenant-cards'] = { version: 1, items: [{ id: cardId, tenantId: tenant.id, number, last4: '4242', active: true }] };
+   await page.route('**/api/local/tenant-cards*', route => {
+     if (route.request().method() === 'POST' && route.request().postDataJSON().action === 'reveal')
+       return route.fulfill({ json: { number } });
+@@ -192,7 +192,9 @@ test('租户银行卡锁定真实卡，新单和更正均保存固定类型', {
+   assert.equal(await field('cardTypeId').inputValue(), customType.id);
+   await field('proMaterialMode').selectOption('tenant_card');
+   await choose('tenantId', tenant.id);
+-  await field('cardId').locator(`option[value="${cardId}"]`).waitFor({ state: 'attached' });
++  const cardOption = field('cardId').locator(`option[value="${cardId}"]`);
++  await cardOption.waitFor({ state: 'attached' });
++  assert.ok((await cardOption.textContent()).includes(number));
+   await choose('cardId', cardId);
+   await field('paidAmount').fill('20');
+   await field('saleAmount').fill('100');
+diff --git a/test/order-completion.browser.mjs b/test/order-completion.browser.mjs
+index af41223d5d3cd165a288379b934bf2ad0982d166..5b2be65ad99bf05ba1310ce1f3ff99decb420c09 100644
+--- a/test/order-completion.browser.mjs
++++ b/test/order-completion.browser.mjs
+@@ -116,12 +116,15 @@ test('员工桌面和窄屏可选客户、恢复草稿、核对冲突并写回
+   t.after(() => browser.close());
+   for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
+     const data = model();
++    const cardNumber = '4242424242424242';
++    Object.assign(data.commerce.data.orders[0], { proCardNumber: cardNumber, paymentId: cardNumber.slice(-4) });
+     const { page, drawer, errors, traffic, writes } = await open(t, browser, data, a, width, theme);
+     assert.equal(await page.locator('table[data-table="订单补全"] tbody tr[data-row-id]').count(), 1);
+     assert.equal(await page.getByText('SYN-other', { exact: true }).count(), 0);
+     assert.equal(await page.getByRole('button', { name: '待分配', exact: true }).count(), 0);
+     const pending = page.getByRole('button', { name: '补全资料', exact: true });
+     await pending.click();
++    await drawer.getByText(cardNumber, { exact: true }).waitFor();
+     await drawer.getByText('100 PHP', { exact: true }).waitFor();
+     await drawer.getByText('101 PHP', { exact: true }).waitFor();
+     await drawer.getByText('配置代付与实际扣款有差额', { exact: false }).waitFor();
+@@ -212,6 +215,7 @@ test('管理员待归属，归属员工可快捷新增客户并随原单保存',
+   assert.equal(customer.source, undefined);
+   assert.equal(saved.saleAmount, '120');
+   await employee.page.locator('.completion-saved').getByRole('button', { name: '查看此订单' }).click();
++  await employee.drawer.getByText('未登记', { exact: true }).waitFor();
+   await employee.drawer.getByRole('button', { name: '补充资料', exact: true }).click();
+   assert.equal(await employee.drawer.locator('#completion-receipt-amount').count(), 0);
+   await employee.drawer.locator('#completion-card-last4').fill('2468');
+diff --git a/test/order-payment-layout.browser.mjs b/test/order-payment-layout.browser.mjs
+index aeed7c3128b8a816319543d32a2146b5b7386c0e..e877aed1c8e7a32c20eb6c98ef4011f2daaef0f6 100644
+--- a/test/order-payment-layout.browser.mjs
++++ b/test/order-payment-layout.browser.mjs
+@@ -81,7 +81,7 @@ test('录单、编辑入口共用支付方式、填写方式、银行卡类型
+             for (const group of groups) group.open = true;
+           });
+           await settle(page);
+-          const number = key === 'max' ? 'tenantCardNumber' : 'paymentId';
++          const number = key === 'max' ? 'tenantCardNumber' : 'selectedCardNumber';
+           const measured = await form.evaluate((node, { card, number }) => {
+             const field = name => node.querySelector(`[data-commerce-field="${name}"]`);
+             const rect = el => el.getBoundingClientRect().toJSON();
+diff --git a/test/order-search-picker.browser.mjs b/test/order-search-picker.browser.mjs
+index 6ee8b06a842f9cda73c5430762a3ee7dcc05a565..a13cc47ac13bffa52f578f584fd31a66bb1fcab9 100644
+--- a/test/order-search-picker.browser.mjs
++++ b/test/order-search-picker.browser.mjs
+@@ -158,7 +158,7 @@ test('订单下拉框在展开后搜索，保留联动、草稿与快捷新增',
+         width: box(node).width, choice: box(node.querySelector('.order-identity-grid > .order-choice-grid')),
+         customer: box(field('customerId')), email: box(field('email')),
+         owner: box(field('ownerId')), card: box(field('cardId')),
+-        payment: box(field('payment')), type: box(field('cardTypeId')), tail: box(field('paymentId')),
++        payment: box(field('payment')), type: box(field('cardTypeId')), tail: box(field('selectedCardNumber')),
+         labelsFit: ['customerId', 'cardId'].every(key => {
+           const label = field(key).querySelector('.commerce-picker-label');
+           return label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1;
+diff --git a/test/order-submit-stay.browser.mjs b/test/order-submit-stay.browser.mjs
+index 98c9c3bd2408d7d957e635339643330840f1d404..af12dcce8f9c8b79ead9188bb4e78838fd1a4c63 100644
+--- a/test/order-submit-stay.browser.mjs
++++ b/test/order-submit-stay.browser.mjs
+@@ -73,8 +73,8 @@ test('五类订单提交后留在录入页，刷新最近记录并可连续录
+           assignments: { 'recharge:71': 'qa-wise-type' }
+         };
+         fixture['order-cards'] = { items: [
+-          { id: 'recharge:71', last4: '0171', active: true, status: '正常' },
+-          { id: 'recharge:72', last4: '0172', active: true, status: '正常' }
++          { id: 'recharge:71', number: '4000000000000171', last4: '0171', active: true, status: '正常' },
++          { id: 'recharge:72', number: '4000000000000172', last4: '0172', active: true, status: '正常' }
+         ] };
+       });
+       try {
+@@ -88,9 +88,10 @@ test('五类订单提交后留在录入页，刷新最近记录并可连续录
+           await materialMode.selectOption('');
+           const picker = page.locator('#commerce-cardId-picker');
+           await page.locator('#commerce-cardId option[value="recharge:72"]').waitFor({ state: 'attached' });
+-          for (const [tail, expected] of [['0171', 'qa-wise-type'], ['0172', 'qa-default-type']]) {
++          for (const [number, expected] of [['4000000000000171', 'qa-wise-type'], ['4000000000000172', 'qa-default-type']]) {
+             await picker.click();
+-            await page.locator('#commerce-cardId-options').getByRole('option', { name: new RegExp(tail) }).click();
++            await page.locator('#commerce-cardId-options').getByRole('option', { name: new RegExp(number) }).click();
++            assert.equal(await page.locator('#commerce-selectedCardNumber').inputValue(), number);
+             assert.equal(await cardType.inputValue(), expected);
+           }
+         } else await page.locator('#commerce-proCardNumber').fill(sampleCard);
+diff --git a/test/recharge-card-plans.browser.mjs b/test/recharge-card-plans.browser.mjs
+index f872f8255dd4cf13b7465e6e645a9074463d54d4..efd7b6fa0c232f7fdf50546d98041c7705c1e4b8 100644
+--- a/test/recharge-card-plans.browser.mjs
++++ b/test/recharge-card-plans.browser.mjs
+@@ -59,8 +59,8 @@ test('银行卡套餐可单张或批量保存，冲突保留草稿，严格模
+       });
+       let policy = { version: 0, strict: false };
+       const cards = [
+-        { id: 1, last4: '1111', allowed_plans: null },
+-        { id: 2, last4: '2222', allowed_plans: ['pro100'] },
++        { id: 1, last4: '1111', card_number: '1000000000001111', allowed_plans: null },
++        { id: 2, last4: '2222', card_number: '1000000000002222', allowed_plans: ['pro100'] },
+         { id: 3, last4: '3333', allowed_plans: null }
+       ];
+       const writes = [];
+@@ -94,7 +94,7 @@ test('银行卡套餐可单张或批量保存，冲突保留草稿，严格模
+       const dialog = frame.getByRole('dialog', { name: '设置允许套餐' });
+       await editorLayout(dialog);
+       assert.equal(await dialog.locator('#card_plan_target').textContent(), '已选 2 张银行卡');
+-      assert.match(await dialog.locator('#card_plan_target_detail').textContent(), /1111.*2222/);
++      assert.equal(await dialog.locator('#card_plan_target_detail').textContent(), '1000000000001111 · 1000000000002222');
+       assert.equal(await dialog.locator('#card_plan_selection').textContent(), '已选 0 / 4');
+       await dialog.getByRole('button', { name: '保存', exact: true }).click();
+       assert.equal(writes.length, 0, '空选择不发送保存请求');
+@@ -125,7 +125,7 @@ test('银行卡套餐可单张或批量保存，冲突保留草稿，严格模
+       await frame.locator('[data-card-plan-edit="3"]').getByText('未设置').waitFor();
+       assert.deepEqual(writes[1], { version: 1, cardIds: [1, 2], allowedPlans: ['pro500'] });
+       await frame.locator('[data-card-plan-edit="2"]').click();
+-      assert.equal(await dialog.locator('#card_plan_target').textContent(), '•••• 2222');
++      assert.equal(await dialog.locator('#card_plan_target').textContent(), cards[1].card_number);
+       assert(await dialog.locator('#card_plan_target_detail').isHidden());
+       await dialog.getByRole('checkbox', { name: 'Pro 500' }).uncheck();
+       await dialog.getByRole('checkbox', { name: 'Plus', exact: true }).check();
+@@ -176,7 +176,7 @@ test('套餐弹层和导入共用控件覆盖深浅主题、嵌入与独立页
+             items: [{ id: 'sample', name: '合成银行卡类型', active: true }], assignments: {} } }
+         });
+         let cards = [
+-          { id: 1, last4: '1111', allowed_plans: null, is_active: 1, status: '正常' },
++          { id: 1, last4: '1111', card_number: '1000000000001111', allowed_plans: null, is_active: 1, status: '正常' },
+           { id: 2, last4: '2222', allowed_plans: ['plus', 'pro100', 'pro200', 'pro500'], is_active: 1, status: '正常' }
+         ];
+         await context.route(origin + '/integrations/codexdaichong/api/admin/cards', route =>
+@@ -196,7 +196,7 @@ test('套餐弹层和导入共用控件覆盖深浅主题、嵌入与独立页
+         await trigger.click();
+         await settle(page);
+         const first = await editorLayout(dialog);
+-        assert.equal(await dialog.locator('#card_plan_target').textContent(), '•••• 1111');
++        assert.equal(await dialog.locator('#card_plan_target').textContent(), cards[0].card_number);
+         const help = dialog.getByLabel('查看设置允许套餐说明');
+         assert.equal(await dialog.locator('.title-help').getAttribute('open'), null);
+         const beforeHelp = await dialog.locator('#card_plan_options').boundingBox();
+diff --git a/test/renewal-card-details.browser.mjs b/test/renewal-card-details.browser.mjs
+index 2d3615982716fc735d0e69a41af1297de9dd1eda..d7c58168360fbbb4fb7b527c6d27ba3a55267fe5 100644
+--- a/test/renewal-card-details.browser.mjs
++++ b/test/renewal-card-details.browser.mjs
+@@ -26,7 +26,7 @@ function order(id, customerId, email, start, expiry, cardId = '') {
+     product: 'GPT', plan: 'Plus', businessType: '续费', accountSource: '客户自有',
+     source: '管理员手工', paidConfirmed: true, receiptConfirmed: true, entitlementStatus: 'active',
+     payment: '银行卡', paidAmount: '20', paidCurrency: 'USD',
+-    paymentId: numbers[id]?.slice(-4) || '', saleAmount: '180', saleCurrency: 'CNY',
++    paymentId: numbers[id]?.slice(-4) || (id === noCard ? '5678' : ''), saleAmount: '180', saleCurrency: 'CNY',
+     version: 1, corrections: [], financialEvidence: []
+   };
+ }
+@@ -70,7 +70,7 @@ function detail(row) {
+       typeName: row.id === original ? '原单合成类型' : row.id === renewed ? '续费合成类型'
+         : row.id === upcoming ? '即将到期合成类型' : '未设置',
+       last4: row.paymentId, status: row.cardId ? '可用' : '无卡资料',
+-      canReveal: Boolean(row.cardId),
++      canReveal: Boolean(row.cardId), ...(numbers[row.id] && { number: numbers[row.id] }),
+       estimate: { amount: '20', currency: 'USD', fixedFee: '0.30', bufferUsd: '2.00', usd: '22.30' },
+       balance: row.id === renewed ? { amount: '78.20', currency: 'USD', updatedAt: now } : null,
+       paid: { amount: '20', currency: 'USD' }
+@@ -78,7 +78,7 @@ function detail(row) {
+   };
+ }
+ 
+-test('续费银行卡抽屉按点击订单独立读取并保护卡号', { timeout: 65_000 }, async (t) => {
++test('续费银行卡抽屉直接显示原单与续费单完整卡号', { timeout: 65_000 }, async (t) => {
+   const playwright = process.env.ID_RECHARGE_QA_PLAYWRIGHT;
+   const module = await import(playwright ? pathToFileURL(playwright).href : 'playwright');
+   const { chromium } = module.default || module;
+@@ -95,11 +95,8 @@ test('续费银行卡抽屉按点击订单独立读取并保护卡号', { timeou
+           value: { writeText: async (value) => { window.qaCopied = value; } }
+         }));
+         const details = [];
+-        const reveals = [];
+         const copies = [];
+-        let pendingReveal;
+         let pendingDetails;
+-        let wrongCardNumber = false;
+         const find = (id) => fixtures.commerce.data.orders.find((row) => row.id === id);
+         const commandOf = (route) => {
+           assert.equal(route.request().method(), 'POST');
+@@ -121,21 +118,6 @@ test('续费银行卡抽屉按点击订单独立读取并保护卡号', { timeou
+           }
+           return route.fulfill({ json: response });
+         });
+-        await context.route(origin + api + 'reveal', async (route) => {
+-          const command = commandOf(route);
+-          reveals.push(command);
+-          const number = wrongCardNumber ? numbers[original] : numbers[command.orderId];
+-          assert.ok(number);
+-          if (pendingReveal && command.orderId === pendingReveal.id) {
+-            const request = pendingReveal;
+-            request.started.resolve();
+-            await request.release.promise;
+-            await route.fulfill({ json: { number } }).catch(() => {});
+-            request.finished.resolve();
+-            return;
+-          }
+-          return route.fulfill({ json: { number } });
+-        });
+         await context.route(origin + api + 'copy', (route) => {
+           const command = commandOf(route);
+           copies.push(command);
+@@ -161,16 +143,11 @@ test('续费银行卡抽屉按点击订单独立读取并保护卡号', { timeou
+           await row(id).getByRole('button', { name: '更多操作', exact: true }).click();
+           await page.getByRole('menuitem', { name: '用卡详情', exact: true }).click();
+         };
+-        const reveal = (kind) => section(kind).locator('[data-action="commerce-renewal-card-reveal"]');
+-        const revealed = (kind) => section(kind).locator('[data-renewal-card-number]');
++        const cardNumber = (kind) => section(kind).locator('[data-renewal-card-number]');
+         const close = async () => {
+           await drawer.getByRole('button', { name: '关闭抽屉' }).click();
+           await drawer.waitFor({ state: 'hidden' });
+         };
+-        const waitForNumber = (kind, number) =>
+-          page.waitForFunction(({ kind, number }) => document.querySelector(
+-            '#drawer[open] [data-renewal-card-kind="' + kind + '"] [data-renewal-card-number]'
+-          )?.value === number, { kind, number });
+         const startHeld = (id) => ({
+           id, started: Promise.withResolvers(), release: Promise.withResolvers(), finished: Promise.withResolvers()
+         });
+@@ -188,34 +165,21 @@ test('续费银行卡抽屉按点击订单独立读取并保护卡号', { timeou
+         assert(!/余额|78\.20 USD/.test(await panel.innerText()), '即使旧接口带余额，也不展示银行卡余额');
+         assert.equal(await section('renewal').getByText('22.30 USD', { exact: true }).count(), 1);
+         assert.equal(await panel.getByText('QA-synthetic-other-customer', { exact: true }).count(), 0);
+-        assert.equal(await panel.evaluate((element) =>
+-          [...element.querySelectorAll('input')].some((input) => /\d{16}/.test(input.value))
+-        ), false, '读取详情不预加载完整卡号');
+-        assert.equal(reveals.length, 0);
++        assert.equal(await cardNumber('order').textContent(), numbers[original]);
++        assert.equal(await cardNumber('renewal').textContent(), numbers[renewed]);
++        assert.equal(await panel.getByRole('button', { name: '显示完整卡号' }).count(), 0);
++        assert.equal(await cardNumber('renewal').isVisible(), true);
+         assert.equal(page.url(), origin + entry);
+         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+ 
+-        if (width === 1440) {
+-          wrongCardNumber = true;
+-          await reveal('renewal').click();
+-          await page.locator('#toast[data-kind="error"]:not([hidden])').waitFor();
+-          assert.equal(await revealed('renewal').inputValue(), '', '尾号不一致的返回值不显示');
+-          assert.equal(await revealed('renewal').isVisible(), false);
+-          wrongCardNumber = false;
+-        }
+-        await reveal('renewal').click();
+-        await waitForNumber('renewal', numbers[renewed]);
+-        assert.deepEqual(reveals.at(-1), { orderId: renewed, version: find(renewed).version });
+-        assert.equal(await revealed('order').inputValue(), '');
+-        assert.equal(await revealed('order').isVisible(), false);
+         await section('renewal').locator('[data-action="commerce-copy-subscription-card"]').click();
+         await page.waitForFunction((text) => window.qaCopied === text, '合成卡片资料 / ' + numbers[renewed]);
+         assert.deepEqual(copies.at(-1), {
+           orderId: renewed, cardId: 'recharge:8', context: 'renewal', version: find(renewed).version
+         });
+-        const exposed = await revealed('renewal').elementHandle();
++        const exposed = await cardNumber('renewal').elementHandle();
+         await close();
+-        await page.waitForFunction((input) => !input.value && !input.getAttribute('value'), exposed);
++        await page.waitForFunction((node) => !node.textContent, exposed);
+         await exposed.dispose();
+         assert.equal(await search.inputValue(), 'QA-' + original);
+         assert.equal(await product.inputValue(), 'GPT');
+@@ -223,28 +187,14 @@ test('续费银行卡抽屉按点击订单独立读取并保护卡号', { timeou
+         assert.equal(page.url(), origin + entry);
+ 
+         if (width === 1440) {
+-          await openCard(original);
+-          await section('order').getByText('QA-' + original, { exact: true }).waitFor();
+-          pendingReveal = startHeld(original);
+-          try {
+-            await reveal('order').click();
+-            await pendingReveal.started.promise;
+-            await close();
+-            await search.fill('');
+-            await period.selectOption('expired');
+-            await openCard(noCard);
+-            await section('order').getByText('QA-' + noCard, { exact: true }).waitFor();
+-            assert.deepEqual(details.at(-1), { orderId: noCard });
+-            assert.equal(await reveal('order').count(), 0, '无银行卡资料时没有完整卡号入口');
+-            assert.equal(await section('renewal').count(), 0);
+-            pendingReveal.release.resolve();
+-            await pendingReveal.finished.promise;
+-            await settle(page);
+-            assert.equal(await revealed('order').count(), 0, '旧单迟到的卡号不能出现在新抽屉');
+-            assert.ok(!(await panel.innerText()).includes(numbers[original]));
+-          } finally {
+-            pendingReveal.release.resolve();
+-          }
++          await search.fill('');
++          await period.selectOption('expired');
++          await openCard(noCard);
++          await section('order').getByText('QA-' + noCard, { exact: true }).waitFor();
++          assert.deepEqual(details.at(-1), { orderId: noCard });
++          assert.equal(await cardNumber('order').textContent(), '完整卡号待核对');
++          assert.equal(await section('order').getByText('5678', { exact: true }).count(), 0);
++          assert.equal(await section('renewal').count(), 0);
+           await close();
+ 
+           await period.selectOption('renewed');
+@@ -262,6 +212,7 @@ test('续费银行卡抽屉按点击订单独立读取并保护卡号', { timeou
+             await settle(page);
+             assert.equal(await section('order').getByText('QA-' + original, { exact: true }).count(), 0);
+             assert.equal(await section('renewal').count(), 0);
++            assert.equal(await cardNumber('order').textContent(), numbers[upcoming]);
+             assert.equal(page.url(), origin + entry);
+           } finally {
+             pendingDetails.release.resolve();
+diff --git a/test/renewal-handoff.browser.mjs b/test/renewal-handoff.browser.mjs
+index 2b96f07ecdc8ebc5a9018eff92cd4eb33a8b90f0..029f719b62343fe55adf4a9511e0fe6f8e936b16 100644
+--- a/test/renewal-handoff.browser.mjs
++++ b/test/renewal-handoff.browser.mjs
+@@ -65,12 +65,12 @@ test('renewal pages keep toolbars aligned and share an accessible responsive nav
+           assert(await toolbar.getByRole('button', { name: '拒绝续费', exact: true }).isDisabled(), label);
+           const order = region.locator('tr[data-row-id="' + source.id + '"]');
+           const actions = order.locator('[data-column="actions"] .action-links');
+-          assert(await actions.getByRole('button', { name: '详情', exact: true }).isVisible(), label);
+-          assert(await actions.getByRole('button', { name: '更多操作', exact: true }).isVisible(), label);
++          assert.deepEqual(await actions.getByRole('button').allTextContents(), ['详情', '复制订阅信息', '更多操作'], label);
+           const separated = await actions.evaluate(group => {
+-            const [details, menu] = [...group.children].map(button => button.getBoundingClientRect());
+-            return Math.abs(details.top - menu.top) <= 1 && menu.left - details.right >= 8 &&
+-              menu.right <= group.closest('td').getBoundingClientRect().right;
++            const [details, copy, menu] = [...group.children].map(button => button.getBoundingClientRect());
++            return Math.abs(details.top - copy.top) <= 1 && Math.abs(copy.top - menu.top) <= 1 &&
++              copy.left - details.right >= 8 && menu.left - copy.right >= 8 &&
++              menu.right <= Math.min(innerWidth, group.closest('td').getBoundingClientRect().right) + 1;
+           });
+           assert(separated, label + ' 订单动作应在同一行并留出间距');
+         }
+@@ -556,10 +556,16 @@ test('staff confirms a batch and finance returns a verified replacement for a ne
+     await context.route('**/api/local/renewals**', route => {
+       const request = route.request();
+       if (request.method() === 'GET') {
++        const params = new URL(request.url()).searchParams;
++        if (params.get('view') === 'cards') {
++          assert.equal(role, 'finance');
++          assert.equal(params.get('id'), 'case-0');
++          return route.fulfill({ json: { items: [{ id: 'recharge:1', number: usedCard, label: '代充卡' }] } });
++        }
+         const current = rows.map(row => ({ ...row, canTake: role === 'finance' && row.status === 'pending',
+           canFinish: role === 'employee' && row.status === 'paid' && !row.sourceChanged, assignedToMe: role === 'finance',
+-          ...(role === 'finance' && row.id === 'case-0' && { originalCardNumber: originalCard,
+-            cardNumber: row.last4 ? usedCard : undefined }),
++          ...(role === 'finance' && row.id === 'case-0' && { originalCardNumber: originalCard }),
++          ...(row.id === 'case-0' && row.last4 && { cardNumber: usedCard }),
+           ...(role === 'finance' && row.id === 'case-1' && { order: { ...row.order, originalLast4: '1111' } }) }));
+         return route.fulfill({ json: { version: actions.length, items: current, candidates: available,
+           reminderHours: 72, canSubmitToFinance: financeAvailable } });
+@@ -677,7 +683,8 @@ test('staff confirms a batch and finance returns a verified replacement for a ne
+   await finance.page.getByRole('columnheader', { name: '原用卡号', exact: true }).waitFor();
+   await finance.page.getByRole('columnheader', { name: '本次用卡号', exact: true }).waitFor();
+   await initialFinance.locator('[data-column="originalCard"]').getByText(originalCard, { exact: true }).waitFor();
+-  await finance.page.getByText('仅登记尾号 1111', { exact: true }).waitFor();
++  await finance.page.locator('tr[data-row-id="case-1"] [data-column="originalCard"]')
++    .getByText('完整卡号待核对', { exact: true }).waitFor();
+   await initialFinance.getByRole('button', { name: '接手' }).click();
+   await finance.page.getByRole('tab', { name: '处理中' }).click();
+   await initialFinance.getByRole('button', { name: '登记实付' }).click();
+@@ -685,6 +692,8 @@ test('staff confirms a batch and finance returns a verified replacement for a ne
+   await drawer.getByText(remark, { exact: true }).waitFor();
+   await drawer.getByText(originalCard, { exact: true }).waitFor();
+   await drawer.getByLabel('实际付款金额').fill('22.25');
++  await drawer.getByLabel('本次使用的卡').selectOption('pool');
++  assert.equal(await drawer.locator('#renewal-cardId option[value="recharge:1"]').textContent(), usedCard + ' · 代充卡');
+   await drawer.getByLabel('本次使用的卡').selectOption('manual');
+   await drawer.getByLabel('本次银行卡号').fill(usedCard);
+   await drawer.getByRole('textbox', { name: '财务回复', exact: true }).fill(financeRemark);
+@@ -729,6 +738,7 @@ test('staff confirms a batch and finance returns a verified replacement for a ne
+   await staff.page.getByText(financeRemark, { exact: true }).waitFor();
+   await staff.page.getByRole('link', { name: '补资料并提交' }).click();
+   await staff.page.getByText(financeRemark, { exact: true }).waitFor();
++  await staff.page.getByText(usedCard, { exact: true }).waitFor();
+   const form = staff.page.locator('#renewal-finish-form');
+   const receipt = form.getByLabel('客户实收金额');
+   await receipt.fill('160.00');
+diff --git a/test/renewal-handoff.test.mjs b/test/renewal-handoff.test.mjs
+index 5f57aad391ffe787fb7fb9378b22b53d036dfd02..456ee07e9e084cc6faa1f3461fe05ae72b61179d 100644
+--- a/test/renewal-handoff.test.mjs
++++ b/test/renewal-handoff.test.mjs
+@@ -120,7 +120,7 @@ test('续费送财务校验可接手账号和必填备注，保留旧记录及
+   assert.equal(queue.version, 2);
+ });
+ 
+-test('仅财务续费工作台读取核实的原卡号和实付卡号', async () => {
++test('财务读取已核实的原卡号，员工读取本人订单的完整实付卡号', async () => {
+   const poolOrder = { ...initialOrder, id: 'pool-order', email: 'pool@example.test',
+     cardId: 'recharge:1', proMaterialMode: 'pool_card', proCardNumber: '', paymentId: '4242' };
+   const unknownOrder = { ...poolOrder, id: 'unknown-order', email: 'unknown@example.test', cardId: 'recharge:2' };
+@@ -158,7 +158,9 @@ test('仅财务续费工作台读取核实的原卡号和实付卡号', async ()
+     last4: '1111', actor: actors.finance, amount: '20', currency: 'USD' } });
+   const staff = (await send('employee', null)).data.items;
+   assert(!JSON.stringify(staff).includes(firstCard));
+-  assert(!JSON.stringify(staff).includes(replacement));
++  assert.equal(staff[0].cardNumber, replacement);
++  assert.equal((await send('other', null)).data.items.length, 0);
++  assert.equal((await send('supervisor', null)).data.items[0].cardNumber, undefined);
+   assert.equal((await send('employee', null, { view: 'finance' })).status, 403);
+   assert.equal(poolReads, 0);
+   const finance = await send('finance', null, { view: 'finance' });
+@@ -172,7 +174,7 @@ test('仅财务续费工作台读取核实的原卡号和实付卡号', async ()
+   assert.equal(unknown.order.originalLast4, '4242');
+   assert.equal(archived.originalCardNumber, firstCard);
+   assert.equal(conflict.originalCardNumber, undefined);
+-  assert.equal(audits.length, 1);
++  assert.deepEqual(audits.map(row => row.metadata.targetId), ['staff-renewal-list', 'finance-renewal-list']);
+   assert(!JSON.stringify(audits).includes(firstCard));
+   assert(!JSON.stringify(audits).includes(replacement));
+   poolUnavailable = true;
+@@ -191,6 +193,7 @@ test('仅财务续费工作台读取核实的原卡号和实付卡号', async ()
+   const historical = await send('finance', null, { view: 'finance' });
+   assert.equal(historical.data.items[0].cardNumber, replacement);
+   assert(!JSON.stringify(historical.data.items).includes(correctedCard));
++  assert.equal((await send('employee', null)).data.items[0].cardNumber, replacement);
+ });
+ 
+ test('拒绝续费按原单持久记录、停止提醒并兼容历史恢复', async t => {
+@@ -428,13 +431,14 @@ test('confirmed staff handoff, exclusive finance claim, verified card replacemen
+   assert.equal(store.load('commerce').data.orders.length, 1);
+   const teamRow = (await send('supervisor', null)).data.items[0];
+   assert.equal(teamRow.last4, undefined);
++  assert.equal(teamRow.cardNumber, undefined);
+   assert.equal(teamRow.amount, undefined);
+   assert.equal(teamRow.order.previousPaidCurrency, undefined);
+   assert.equal((await send('other', null)).data.items.length, 0);
+   const staff = (await send('employee', null)).data.items[0];
+   assert.equal(staff.last4, '1111');
+   assert.equal(staff.canFinish, true);
+-  assert(!JSON.stringify(staff).includes(replacement));
++  assert.equal(staff.cardNumber, replacement);
+   assert(!JSON.stringify(staff).includes(firstCard));
+   const finish = { action: 'finish', id: row.id, version: 3, ...finishFields };
+   assert.equal((await send('employee', { ...finish, amount: '0.01', cardNumber: firstCard })).status, 400);
+@@ -815,10 +819,11 @@ test('finance sees only unused authorized tenant cards and cannot register the a
+   assert.equal((await send('finance', { action: 'claim', id, version: 1 })).status, 200);
+   const cards = { view: 'cards', itemId: id };
+   assert.equal((await send('financeOther', null, cards)).status, 404);
++  assert.equal((await send('employee', null, cards)).status, 403);
+   const available = await send('finance', null, cards);
+   assert.equal(available.status, 200);
+   assert.deepEqual(available.data.items,
+-    [{ id: 'tenant:unused', last4: '1111', label: '租户卡' }]);
++    [{ id: 'tenant:unused', number: replacement, last4: '1111', label: '租户卡' }]);
+   const payment = { action: 'paid', id, version: 2, confirmed: true, amount: '20', currency: 'USD' };
+   const used = await send('finance', { ...payment, cardMode: 'original' });
+   assert.equal(used.status, 409);
+diff --git a/test/renewal-workbench.browser.mjs b/test/renewal-workbench.browser.mjs
+index 67a9bdcdfc054328b44d835efecf3606f49e669b..69bdae822443b3c31a889b2015fbe7da08cda42c 100644
+--- a/test/renewal-workbench.browser.mjs
++++ b/test/renewal-workbench.browser.mjs
+@@ -143,6 +143,7 @@ test('renewal reminder persists decisions, hands off to finance and projects cus
+     await row('QA-REFUSE').waitFor({ state: 'hidden' });
+     await period('refused');
+     await row('QA-REFUSE').waitFor();
++    assert.equal(await row('QA-REFUSE').getByRole('button', { name: '复制订阅信息', exact: true }).count(), 0);
+     assert.equal((await read()).data.renewalWarningHours, 25);
+     await select('QA-REFUSE');
+     await detail.getByText('已拒续', { exact: true }).waitFor();
+@@ -162,7 +163,11 @@ test('renewal reminder persists decisions, hands off to finance and projects cus
+     await page.getByRole('button', { name: '续费提醒话术' }).click();
+     await drawer.getByLabel('提醒话术', { exact: true }).fill('合成续费询问。');
+     await drawer.getByRole('button', { name: '保存话术' }).click();
+-    await operation('QA-EXPIRED', '复制订阅信息');
++    await row('QA-EXPIRED').getByRole('button', { name: '更多操作', exact: true }).click();
++    await page.getByRole('menuitem', { name: '用卡详情', exact: true }).waitFor();
++    assert.equal(await page.getByRole('menuitem', { name: '复制订阅信息', exact: true }).count(), 0);
++    await page.keyboard.press('Escape');
++    await row('QA-EXPIRED').getByRole('button', { name: '复制订阅信息', exact: true }).click();
+     await page.locator('#toast').getByText('已复制订阅信息', { exact: true }).waitFor();
+     const reminderText = await page.evaluate(() => navigator.clipboard.readText());
+     assert.match(reminderText, /订阅套餐：Plus[\s\S]*合成续费询问/);
+diff --git a/test/shared-layout.browser.mjs b/test/shared-layout.browser.mjs
+index 505a03aa484502d319e780aedf9eed453689cbf3..da1b55469d7fa2e446d857ac273fdbfd5bfe0f68 100644
+--- a/test/shared-layout.browser.mjs
++++ b/test/shared-layout.browser.mjs
+@@ -192,7 +192,7 @@ test('shared layouts preserve alignment, readable controls and stable navigation
+             aligned(await box('label[for="commerce-payment"]'), await box('label[for="commerce-proMaterialMode"]'), '第一行标签不齐');
+             // V2 groups payment, material mode and card type together; subsequent selectors retain their full width.
+             if (formWidth > 650) aligned(await box('#commerce-payment'), await box('#commerce-cardTypeId'), '支付方式与银行卡类型应同排');
+-            for (const id of product === 'claude' ? ['tenantId-picker', 'cardId-picker', 'tenantCardNumber'] : ['cardId-picker', 'paymentId', 'proCardSerial']) {
++            for (const id of product === 'claude' ? ['tenantId-picker', 'cardId-picker', 'tenantCardNumber'] : ['cardId-picker', 'selectedCardNumber', 'proCardSerial']) {
+               const node = page.locator('#commerce-' + id);
+               if (await node.isVisible()) {
+                 const bounds = await node.boundingBox();
+diff --git a/test/staff-workspaces.browser.mjs b/test/staff-workspaces.browser.mjs
+index c03694bfe5e6679ed93dff681e8379514d685db6..a0f47369d8156cafc5ab8f2560f2c2c01f3691aa 100644
+--- a/test/staff-workspaces.browser.mjs
++++ b/test/staff-workspaces.browser.mjs
+@@ -13,7 +13,9 @@ const order = { id: 'test-order', orderNo: 'OD-READONLY-001', product: 'GPT', pl
+   start: new Date().toISOString(), expiry: '2027-01-01T00:00:00+08:00', saleAmount: '111.00', saleCurrency: 'CNY',
+   paidAmount: '20.00', paidCurrency: 'USD', paidConfirmed: true, receiptConfirmed: true, refunds: [],
+   bankReturns: [{ id: 'return-01', amount: '2.00', currency: 'USD', at: '2026-11-13T12:00:00Z' }] };
+-const cards = { version: 7, strict: false, items: [{ id: 11, last4: '6022', active: true, uses: 2, plans: ['plus'] }] };
++const financeCardNumber = '1000000000006022';
++const cards = { version: 7, strict: false,
++  items: [{ id: 11, last4: '6022', cardNumber: financeCardNumber, active: true, uses: 2, plans: ['plus'] }] };
+ const localFixtures = {
+   commerce: { version: 1, data: { orders: [order], customers: [], tenants: [], operating: [], rentBatches: [], logs: [] } },
+   'finance/expense-receipts': { version: 1, items: [] },
+@@ -213,7 +215,7 @@ test('finance verifies a card change and staff pages fit narrow screens with rea
+     return route.fulfill({ status: 503, json: { error: '银行卡维护结果待核对' } });
+   });
+   await page.goto(origin + '/#/staff/finance/cards');
+-  await page.getByText('6022', { exact: true }).waitFor();
++  await page.getByText(financeCardNumber, { exact: true }).waitFor();
+   for (const width of [1440, 390, 320]) for (const theme of ['light', 'dark']) {
+     await page.setViewportSize({ width, height: 850 });
+     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+@@ -222,6 +224,7 @@ test('finance verifies a card change and staff pages fit narrow screens with rea
+     assert.deepEqual((await separatorSnapshot(page)).findings, []);
+   }
+   await page.getByRole('button', { name: '设置套餐', exact: true }).click();
++  await page.locator('#drawer').getByText('银行卡号 ' + financeCardNumber, { exact: true }).waitFor();
+   await page.locator('#staff-edit-plan-pro200').check();
+   await page.getByRole('button', { name: '保存套餐' }).click();
+   const important = page.getByRole('dialog', { name: '确认重要操作' });
+@@ -243,7 +246,9 @@ test('finance verifies a card change and staff pages fit narrow screens with rea
+ test('finance lists keep filters, status and pagination readable across widths and empty results', { timeout: 45_000 }, async t => {
+   const browser = await chromium.launch();
+   t.after(() => browser.close());
+-  const items = Array.from({ length: 45 }, (_, i) => ({ id: i + 1, last4: String(6000 + i), uses: i,
++  const number = index => '100000000000' + (6000 + index);
++  const items = Array.from({ length: 45 }, (_, i) => ({ id: i + 1, last4: String(6000 + i),
++    cardNumber: number(i), uses: i,
+     active: i % 4 !== 3, state: ['可用', '暂缓使用', '不可用', '已停用'][i % 4],
+     plans: i % 2 ? [] : ['plus', 'pro100', 'pro200', 'pro500'], lastUsedAt: '2026-11-14T02:15:00Z' }));
+   const { context, page, access, errors } = await prepare(browser, 'finance', {
+@@ -251,20 +256,20 @@ test('finance lists keep filters, status and pagination readable across widths a
+   });
+   t.after(() => context.close());
+   await page.goto(origin + '/#/staff/finance/cards');
+-  await page.getByText('6000', { exact: true }).waitFor();
++  await page.getByText(number(0), { exact: true }).waitFor();
+   assert.equal(await page.locator('[data-staff-content] textarea').count(), 0);
+   await page.getByRole('button', { name: '下一页', exact: true }).click();
+-  await page.getByText('6020', { exact: true }).waitFor();
++  await page.getByText(number(20), { exact: true }).waitFor();
+   await page.getByRole('button', { name: '下一页', exact: true }).click();
+-  await page.getByText('6044', { exact: true }).waitFor();
++  await page.getByText(number(44), { exact: true }).waitFor();
+   assert.equal(await page.locator('[data-table="银行卡和套餐"] tbody tr').count(), 5);
+   assert(await page.getByRole('button', { name: '下一页', exact: true }).isDisabled());
+   await page.getByLabel('银行卡状态', { exact: true }).selectOption('不可用');
+   await page.getByLabel('允许套餐', { exact: true }).selectOption('plus');
+   assert.equal(await page.locator('[data-table="银行卡和套餐"] tbody tr').count(), 11);
+-  await page.getByRole('searchbox').fill('6002');
++  await page.getByRole('searchbox').fill(number(2));
+   await page.getByRole('searchbox').press('Enter');
+-  await page.getByText('6002', { exact: true }).waitFor();
++  await page.getByText(number(2), { exact: true }).waitFor();
+   assert.equal(await page.locator('[data-table="银行卡和套餐"] tbody tr').count(), 1);
+   await page.getByRole('searchbox').fill('9999');
+   await page.getByRole('searchbox').press('Enter');
+@@ -339,7 +344,7 @@ test('card drawers preserve plan choices, clear private input and submit imports
+   assert(await page.getByRole('button', { name: '导入银行卡', exact: true }).isDisabled());
+   await page.getByRole('button', { name: '更多操作', exact: true }).click();
+   await page.getByRole('menuitem', { name: '刷新', exact: true }).click();
+-  await page.getByText('6022', { exact: true }).waitFor();
++  await page.getByText(financeCardNumber, { exact: true }).waitFor();
+   await page.setViewportSize({ width: 1440, height: 900 });
+   const openImport = () => page.getByRole('button', { name: '导入银行卡', exact: true }).click();
+   const drawer = page.locator('#drawer');
+diff --git a/test/staff-workspaces.test.mjs b/test/staff-workspaces.test.mjs
+index 7da0716b9ab81b6c147411ff91c5cd44aab2125c..0d9fb1683fc43da3610106597114b7c676c3e3b7 100644
+--- a/test/staff-workspaces.test.mjs
++++ b/test/staff-workspaces.test.mjs
+@@ -180,10 +180,15 @@ test('finance can read cards and statements, and uses explicit verification for
+   f.useStore(store);
+   assert.equal((await f.call('supervisor', 'finance/cards')).status, 403);
+   assert.equal((await f.call('admin', 'finance/cards')).status, 403);
++  const number = '1000000000000123';
++  f.rawCards.cards.push({ id: 6, last4: '0123', is_active: 1, card_number: number, card_cvc: 'fixture-cvc' });
+   const cards = await f.call('finance', 'finance/cards');
+   assert.equal(cards.status, 200);
+   assert.equal(cards.data.items[0].last4, '0123');
++  assert.equal(cards.data.items[0].cardNumber, '');
++  assert.equal(cards.data.items[1].cardNumber, number);
+   assert(!JSON.stringify(cards).includes('fixture-number'));
++  assert(!JSON.stringify(cards).includes('fixture-cvc'));
+   const billing = await f.call('finance', 'finance/reconciliation?page=1&from=2026-11-13&to=2026-11-13');
+   assert.equal(billing.status, 200);
+   assert.deepEqual(billing.data.items[0], { reference: 'bill-1', time: '2026-11-13T12:00:00Z',
+diff --git a/test/subscription-card-management.browser.mjs b/test/subscription-card-management.browser.mjs
+index 9659f27c21b90bec20b7d41f9199f54dbea3377e..3b3729ff74364abcb4bea75d42c26fb91040e09b 100644
+--- a/test/subscription-card-management.browser.mjs
++++ b/test/subscription-card-management.browser.mjs
+@@ -86,7 +86,7 @@ test('银行卡管理与续费共用复制、筛选、分组和预计金额', {
+             return route.fulfill({ json: { text: pan } });
+           }
+           assert.equal(action, 'prepare');
+-          return route.fulfill({ json: { orderId, account: order.email, customerName: '合成客户', last4: '4242',
++          return route.fulfill({ json: { orderId, account: order.email, customerName: '合成客户', last4: '4242', number: pan,
+             canCopy: true, hasCard: true, availability: 'normal', confirmation, estimate } });
+         });
+         const page = await context.newPage();
+@@ -196,7 +196,7 @@ test('银行卡管理与续费共用复制、筛选、分组和预计金额', {
+         await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+         const confirm = page.locator('#confirm-dialog[open]');
+         await copyButton.click();
+-        await confirm.getByText(/upcoming@example.test.*卡尾号 4242/).waitFor();
++        await confirm.getByText(new RegExp('upcoming@example\\.test.*银行卡号 ' + pan)).waitFor();
+         assert.deepEqual(copied, []);
+         await confirm.getByRole('button', { name: '确认复制', exact: true }).click();
+         await page.waitForFunction(value => window.qaCopied === value, pan);
+@@ -225,7 +225,7 @@ test('银行卡管理与续费共用复制、筛选、分组和预计金额', {
+         assert.equal(await renewal.getByRole('button', { name: '复制银行卡', exact: true }).count(), 0);
+         assert.equal(await renewal.getByRole('button', { name: '提交给财务', exact: true }).count(), 0);
+         assert.equal(await renewal.getByRole('button', { name: '登记已完成续费', exact: true }).count(), 0);
+-        assert.ok(!(await renewal.innerText()).includes(pan));
++        assert.equal(await renewal.locator('[data-renewal-preview-number]').textContent(), pan);
+         await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
+         await renewalRow.getByRole('button', { name: '更多操作', exact: true }).click();
+         await page.getByRole('menuitem', { name: '登记已完成续费', exact: true }).waitFor();
+diff --git a/test/subscription-card-order-fields.browser.mjs b/test/subscription-card-order-fields.browser.mjs
+index da51702e2fcd95dbd90cd9556ae1b6850aefc832..6b17fa17680d61302b54afd81d46d9d2a5c35d3d 100644
+--- a/test/subscription-card-order-fields.browser.mjs
++++ b/test/subscription-card-order-fields.browser.mjs
+@@ -10,10 +10,11 @@ test('录单分离银行卡来源、订单类型和共享卡分类，GPT 未登
+   const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
+   t.after(() => browser.close());
+   const fixture = JSON.parse(await readFile(new URL('../docs/audits/2026-11-06-design-review/visual-fixtures.json', import.meta.url)));
+-  const actor = { id: 'qa-order-admin', name: '合成管理员', role: 'admin' };
++  const actor = { id: 'qa-order-admin', name: '合成超级管理员', role: 'super' };
+   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+   const mock = await interceptDesign(context, { localFixtures: fixture, actor });
+   const poolId = 'recharge:24';
++  const cardNumber = '4242'.repeat(4);
+   const cardTypeA = { id: 'card-type-wise-pan', name: 'wise潘', active: true };
+   const cardTypeB = { id: 'card-type-wise-jia', name: 'wise佳', active: true };
+   let types = { version: 1, items: [cardTypeA, cardTypeB], assignments: { [poolId]: cardTypeA.id } };
+@@ -32,7 +33,7 @@ test('录单分离银行卡来源、订单类型和共享卡分类，GPT 未登
+     await route.fulfill({ json: types });
+   });
+   await context.route('**/api/local/order-cards', route => route.fulfill({ json: { items: [
+-    { id: poolId, last4: '4242', active: true, usageCount: 2, status: '正常' }
++    { id: poolId, last4: '4242', number: cardNumber, active: true, usageCount: 2, status: '正常' }
+   ] } }));
+   await context.route('**/api/local/auth/order-owners', route => route.fulfill({ json: { items: [actor] } }));
+   await context.route('**/api/local/auth/display-names', route => route.fulfill({ json: { items: [actor] } }));
+@@ -62,6 +63,10 @@ test('录单分离银行卡来源、订单类型和共享卡分类，GPT 未登
+   await pool.locator(`option[value="${poolId}"]`).waitFor({ state: 'attached' });
+   await pool.evaluate((select, id) => { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); }, poolId);
+   assert.equal(await field('cardTypeId').inputValue(), cardTypeA.id);
++  assert.equal(await field('selectedCardNumber').inputValue(), cardNumber);
++  assert.equal(await field('selectedCardNumber').isVisible(), true);
++  assert.equal(await field('paymentId').isVisible(), false);
++  assert.ok((await pool.locator(`option[value="${poolId}"]`).textContent()).includes(cardNumber));
+   await field('cardTypeId').selectOption(cardTypeB.id);
+   assert.equal(typeWrites.length, 0, '订单类型下拉不改共享卡分类');
+   await mode.selectOption('tenant_card');
+diff --git a/test/subscription-management.test.mjs b/test/subscription-management.test.mjs
+index 01ec9f6c10bcbcedbcc5f0f9b158b06213f89baa..c8e66ec7fe96a46c8461cd8df77aa155d1cdf6e4 100644
+--- a/test/subscription-management.test.mjs
++++ b/test/subscription-management.test.mjs
+@@ -6,8 +6,8 @@ import test from 'node:test';
+ import { fileURLToPath } from 'node:url';
+ 
+ import { createSnapshot, restoreSnapshot } from '../server/backup/local-sqlite.mjs';
+-import { createSubscriptionHandler, ownerForSubscriptionOrder, projectSubscriptions } from '../server/subscription-management.mjs';
+-import { attributeCommerce, createLocalBusinessStore } from '../server/local-business.mjs';
++import { createSubscriptionHandler, ownerForSubscriptionOrder, projectSubscriptions, renewalCardKey, subscriptionAccountId } from '../server/subscription-management.mjs';
++import { attributeCommerce, createLocalBusinessStore, orderCardNumberProjection } from '../server/local-business.mjs';
+ import { lifecycleFixture } from './helpers/account-lifecycle-fixture.mjs';
+ 
+ const now = Date.parse('2026-11-10T02:00:00Z');
+@@ -77,6 +77,28 @@ test('订阅总表按最新订阅分页，临期按符合条件的最近到期
+   assert.equal((await read('all', { sort: 'account_asc' }))[0], 'due-first@example.test');
+ });
+ 
++test('订阅直接显示经核对的现用卡或下次续费用卡，可按完整号码搜索', async () => {
++  const savedNumber = '4000000000007001', nextNumber = '4000000000007002';
++  const saved = makeOrder('current', 'GPT', { payment: '银行卡', proMaterialMode: 'manual_card',
++    paymentId: savedNumber.slice(-4), proCardNumber: savedNumber, entitlementStatus: 'active' });
++  const partial = { ...saved, id: 'tail-only', orderNo: 'tail-only', email: 'tail@example.test',
++    paymentId: '1188', proCardNumber: '' };
++  const data = fixtures([saved, partial]);
++  const store = Object.assign(fakeStore(data), { featureDocument: () => ({ data: null }) });
++  const handler = createSubscriptionHandler({ store, publicOrigin: origin, clock: () => now,
++    cardNumberProjection: () => orderCardNumberProjection(store) });
++  const list = async (query, user = admin) => request(handler, 'list', { product: 'all', query }, user);
++  const before = await list(savedNumber);
++  assert.deepEqual(before.body.items.map(row => row.series[0].cardNumber), [savedNumber]);
++  const accountId = subscriptionAccountId('GPT', saved);
++  data.subscriptions.data = { renewalCards: { [renewalCardKey(accountId, before.body.items[0].series[0].key)]:
++    { number: nextNumber, last4: nextNumber.slice(-4) } } };
++  const after = await list(nextNumber);
++  assert.deepEqual(after.body.items.map(row => row.series[0].cardNumber), [nextNumber]);
++  assert.equal((await list('1188')).body.items[0].series[0].cardNumber, undefined);
++  assert.equal((await list(nextNumber, actor)).status, 403);
++});
++
+ test('按产品和账号汇总历史订单，订阅有效期与查询码有效期分开', () => {
+   const old = makeOrder('old', 'Gemini', { entitlementStatus: 'active', start: '2026-09-01 10:00', expiry: '2026-10-01 10:00' });
+   const recent = makeOrder('recent', 'Gemini', { entitlementStatus: 'active' });

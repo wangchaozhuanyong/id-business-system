@@ -1,0 +1,1281 @@
+diff --git a/docs/DESIGN_SPEC.md b/docs/DESIGN_SPEC.md
+index 3518c9dd1e22b666f55477be5d22cc87d3f96f30..369751b48d158bbec12d4aa019fc491afe05fe3f 100644
+--- a/docs/DESIGN_SPEC.md
++++ b/docs/DESIGN_SPEC.md
+@@ -218,6 +218,10 @@ ChatGPT 充值、兑换开通、比特登录三个嵌入运行时显式登记保
+ 
+ 后台任务运行时每次读取完成后约 1.5 秒更新。手动刷新与自动更新共用一个在途读取。状态或执行记录暂不可读时保留已有内容并显示当前连接情况。默认自动滚动，向上阅读时暂停跟随，可“回到最新”。任务结束停止更新。页签切换保留记录，更换兑换码或离开工作台按既有敏感资料生命周期清理。公开兑换和商城继续使用既有的安全进度。
+ 
++有原版回执的 ChatGPT 自助代充任务在实际执行后于后台右下角提示。普通员工只接收本人领用码的任务，管理员和超级管理员可接收全部任务。提醒显示套餐、脱敏充值邮箱、码尾、领用人和任务尾号。归属未确认的任务由管理员查看。右上角「代充动态」保留近 30 天记录及仍在执行或待核对的任务，打开详情才将当前状态记为已读。详情复用已有任务资料及领码权限。
++
++同一任务的成功、失败、付款待核对更新原记录。订单同步状态单独以入单凭据显示。动态读取原版回执，遇到查询失败保留已取得的进度。充值提交、执行和付款由原版流程负责。
++
+ ### 4.5 充值码提取工作台
+ 
+ 「快速操作 → 充值码提取」（`workspace/recharge-codes`）合并原申请和我的充值码两页。旧 `workspace/my-recharge-codes` 地址兼容跳转，既有申请草稿与充值码筛选草稿继续复用。
+diff --git a/frontend/change-sync.js b/frontend/change-sync.js
+index 7709ae65eb8960358971cbd603cce401360c8f5f..058ded188c5d480f52b75edf7929f87c204d779a 100644
+--- a/frontend/change-sync.js
++++ b/frontend/change-sync.js
+@@ -91,6 +91,7 @@
+     const payload = JSON.parse(parts.join('\n'));
+     if (payload.schema === 1) {
+       if (type === 'snapshot') snapshots++; else changes++;
++      window.IDRechargeActivity?.onVersion(payload.versions?.['recharge-activity']);
+       data.acceptChangeVersions(payload.versions, { reconcile: type === 'snapshot' });
+     }
+   }
+diff --git a/frontend/index.html b/frontend/index.html
+index 947a3b6bf450048c93ccb1e028e07ef1c3ff76bf..86b80e7825fd85e311a9613c298045046c4a51df 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -12,6 +12,7 @@
+     <link rel="stylesheet" href="./prototype.css?v=20261112-order-customer-match" />
+     <link rel="stylesheet" href="./pagination.css?v=20261110-entry-card-mail" />
+     <link rel="stylesheet" href="./recharge-integration.css?v=20261110-tabs" />
++    <link rel="stylesheet" href="./recharge-activity.css" />
+     <link rel="stylesheet" href="./bitbrowser-addresses.css?v=20261111-address-generate-only" />
+     <link rel="stylesheet" href="./title-help.css?v=20261110-visual-r1" />
+     <link rel="stylesheet" href="./overview-prototype.css?v=20261111-ui-closure" />
+@@ -39,7 +40,8 @@
+     <script src="./overview-prototype.js?v=20261111-ui-closure" defer></script>
+     <script src="./finance-collection.js?v=20261111-free-fx-backup" defer></script>
+     <script src="./system-monitoring.js?v=20261111-monitoring-orders-toolbar" defer></script>
+-    <script src="./change-sync.js?v=20261111-overview-pending" defer></script>
++    <script src="./recharge-activity.js" defer></script>
++    <script src="./change-sync.js?v=20261112-recharge-activity" defer></script>
+   </head>
+   <body>
+     <a class="skip-link" href="#main">跳到主要内容</a>
+@@ -85,6 +87,7 @@
+             >
+               <i></i>交互原型 · 状态预览
+             </button>
++            <button class="icon-button recharge-activity-toggle" id="recharge-activity-toggle" type="button" data-action="recharge-activity-open" aria-label="代充动态" title="代充动态" aria-haspopup="dialog" aria-controls="drawer" hidden></button>
+             <button class="icon-button" id="theme-toggle" aria-label="切换为深色主题"></button>
+             <span class="topbar-divider"></span>
+             <button class="profile-button" id="profile-button" aria-label="查看演示账户">
+@@ -104,5 +107,7 @@
+     <div id="mobile-tools-panel" class="mobile-tools-panel" popover="auto" aria-label="工具与界面设置"></div>
+     <div id="mobile-entry-actions" class="mobile-entry-actions" hidden></div>
+     <div class="toast" id="toast" popover="manual" role="status" aria-live="polite" aria-atomic="true" hidden></div>
++    <aside class="recharge-activity-toast" id="recharge-activity-toast" aria-label="代充提醒" hidden></aside>
++    <div class="recharge-activity-announcement" id="recharge-activity-announcement" role="status" aria-live="polite"></div>
+   </body>
+ </html>
+diff --git a/frontend/local-data.js b/frontend/local-data.js
+index 2769d078b88ef6a9aa0e4a1dc76aa7506a1b21b8..b7e293210a77bd3beca1480f0dd00c513f3a3bc7 100644
+--- a/frontend/local-data.js
++++ b/frontend/local-data.js
+@@ -259,6 +259,10 @@
+       return result;
+     },
+     rechargeCodes: () => request('recharge-codes?view=codes'),
++    rechargeActivity: (page = 1) => request('recharge-activity?page=' + encodeURIComponent(page)),
++    rechargeActivityDetail: id => request('recharge-activity/' + encodeURIComponent(id)),
++    readRechargeActivity: (id, event) =>
++      request('recharge-activity/' + encodeURIComponent(id) + '/read?event=' + encodeURIComponent(event), {}, 'POST'),
+     rechargeCodeAction: (command) => write(['recharge-codes'], () => request('recharge-codes', command, 'POST')),
+     orderCompletion: (params) => request('order-completion' + (params ? '?' + new URLSearchParams(params) : '')),
+     saveOrderCompletion: (command) => write(['commerce'], () => request('order-completion', command, 'POST')),
+diff --git a/server/local-business.mjs b/server/local-business.mjs
+index 925d41950b9a72f47319a4501d9bfb23c57df7c9..c67d183247c91a54138fe35ee31171d38fb294f1 100644
+--- a/server/local-business.mjs
++++ b/server/local-business.mjs
+@@ -206,7 +206,7 @@ const sessionEventLabels = {
+   relay_history_preview: '预检苹果邮箱历史邮件归属'
+ };
+ const orderFeatureDomains = new Set([
+-  'recharge-codes', 'tenant-cards', 'order-sync', 'finance-rates', cardTypeDocument, orderCardArchiveDocument,
++  'recharge-codes', 'recharge-activity', 'tenant-cards', 'order-sync', 'finance-rates', cardTypeDocument, orderCardArchiveDocument,
+   cardFreezeDocument, 'system-monitoring-config', 'system-monitoring-state', subscriptionDomain, orderExpenseDomain
+ ]);
+ const orderFeatureAuditLabels = {
+diff --git a/server/preview.mjs b/server/preview.mjs
+index 0940b4fbc3fb703739ecc21af440cb659136b621..7fd3f796173b7f0723ce55e6343bf190c4b57943 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -36,6 +36,7 @@ import { claudeGoogleSubscriptionRoutes, createClaudeGoogleSubscriptionsHandler
+ import { createSubscriptionHandler, subscriptionRoutes } from './subscription-management.mjs';
+ import { createRechargeCodeHandler, lookupStorefrontRechargeAdmission, rechargeCodesRoute } from './recharge-code-requests.mjs';
+ import { createRechargeOrderSync, orderSyncRoute } from './recharge-order-sync.mjs';
++import { createRechargeActivity, rechargeActivityDomain, rechargeActivityRoute } from './recharge-activity.mjs';
+ import { createDataChangeStream, dataChangeRoute } from './change-sync.mjs';
+ import { createEmployeeStatisticsHandler, employeeStatisticsRoute } from './employee-statistics.mjs';
+ import { monitorPath, monitorConfigDomain, monitorReportPath, readyPath } from './monitoring-policy.mjs';
+@@ -61,6 +62,7 @@ const files = new Map([
+   ['overview-prototype.css', 'text/css; charset=utf-8'],
+   ['finance-collection.css', 'text/css; charset=utf-8'],
+   ['recharge-integration.css', 'text/css; charset=utf-8'],
++  ['recharge-activity.css', 'text/css; charset=utf-8'],
+   ['bitbrowser-addresses.css', 'text/css; charset=utf-8'],
+   ['order-opening.mjs', 'text/javascript; charset=utf-8'],
+   ...[
+@@ -78,6 +80,7 @@ const files = new Map([
+     'employee-statistics',
+     'order-operations',
+     'order-completion',
++    'recharge-activity',
+     'change-sync',
+     'operations-prototype',
+     'system-monitoring',
+@@ -239,6 +242,7 @@ export async function startPreview(
+   let handleAutomaticSnapshot = null;
+   let financeCollection = null, handleFinanceCollection = null, handleOrderExpense = null;
+   let handleOrderAuxiliary, handleCardManagement, handleClaudeGoogleSubscriptions, handleSubscriptions, handleRechargeCodes, orderSync;
++  let rechargeActivity;
+   let handleEmployeeStatistics;
+   let systemMonitoring, monitoringSources, handleMonitoring, handleProbeReport, handleReadiness;
+   const orderRechargeClient = createOrderRechargeClient(rechargeConfig);
+@@ -291,6 +295,9 @@ export async function startPreview(
+         };
+       }
+       store = localBusiness.createLocalBusinessStore(databasePath);
++      if (rechargeConfig) rechargeActivity = createRechargeActivity({
++        store, client: orderRechargeClient, publicOrigin: secureOrigin, getActor: request => auth?.getActor(request)
++      });
+       systemMonitoring = createSystemMonitoring({ store, origin: secureOrigin,
+         native: rechargeConfig ? createLegacyRechargeNotifications(orderRechargeClient) : undefined,
+         send: publicUrl ? undefined : async () => ({ status: 'failed', reason: 'configuration' }) });
+@@ -427,7 +434,10 @@ export async function startPreview(
+   const dataChanges = store ? createDataChangeStream({
+     getActor: request => auth?.getActor(request, { throwOnUnavailable: true }) || (!authPath && !publicUrl
+       ? { id: 'local-operator', role: 'admin' } : null),
+-    getVersions: actor => ({ ...store.changeVersions(actor), operators: auth?.changeVersion() || '0' }),
++    getVersions: actor => ({
++      ...store.changeVersions(actor), operators: auth?.changeVersion() || '0',
++      ...(rechargeActivity && { [rechargeActivityDomain]: rechargeActivity.version(actor) })
++    }),
+     subscribe: listener => store.subscribeChanges(listener),
+     watchPaths: [
+       ...(databasePath && databasePath !== ':memory:' ? [databasePath, databasePath + '-wal', databasePath + '-journal'] : []),
+@@ -546,6 +556,10 @@ export async function startPreview(
+       if (!actor) return forbidden();
+       return void handleRechargeCodes(request, response, actor);
+     }
++    if (rechargeActivity && (route === rechargeActivityRoute || route.startsWith(rechargeActivityRoute + '/'))) {
++      if (!actor) return forbidden();
++      return void rechargeActivity.handle(request, response, actor);
++    }
+     if (store && route === orderSyncRoute) {
+       if (!actor || !canManage) return forbidden();
+       return void orderSync.handle(request, response, actor);
+@@ -697,6 +711,7 @@ export async function startPreview(
+   });
+   if (financeCollection) server.once('close', () => financeCollection.close());
+   if (systemMonitoring) server.once('close', () => { monitoringSources?.close(); systemMonitoring.close(); });
++  if (rechargeActivity) server.once('close', () => rechargeActivity.close());
+   if (store) server.once('close', () => store.close());
+   if (dataChanges) server.once('close', () => dataChanges.close());
+   if (rechargeOrderSync && orderSync && rechargeConfig) {
+@@ -752,6 +767,7 @@ export async function startPreview(
+   });
+   financeCollection?.start();
+   monitoringSources?.start();
++  rechargeActivity?.start();
+   return { server, url: 'http://127.0.0.1:' + server.address().port + '/' };
+ }
+ 
+diff --git a/frontend/recharge-activity.css b/frontend/recharge-activity.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..883b50991a56ab0b3dd98af620fe2af9c28c7ee1
+--- /dev/null
++++ b/frontend/recharge-activity.css
+@@ -0,0 +1,139 @@
++.recharge-activity-toggle {
++  position: relative;
++  flex: none;
++}
++.recharge-activity-count {
++  position: absolute;
++  inset: 1px 1px auto auto;
++  min-width: 17px;
++  padding: 0 3px;
++  border-radius: 9px;
++  background: var(--primary);
++  color: var(--on-primary);
++  font-size: 10px;
++  line-height: 17px;
++  text-align: center;
++}
++.recharge-activity-toast {
++  position: fixed;
++  z-index: 29;
++  inset: auto max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) auto;
++  width: min(355px, calc(100vw - 32px));
++  max-height: min(460px, 75dvh);
++  overflow: auto;
++  padding: 12px 14px;
++  border: 1px solid var(--line);
++  border-inline-start: 3px solid var(--activity-color);
++  border-radius: 10px;
++  background: var(--surface);
++  color: var(--text);
++  box-shadow: var(--shadow-raised);
++}
++:is(.recharge-activity-toast, .recharge-activity-detail-status) { --activity-color: var(--blue); }
++:is(.recharge-activity-toast, .recharge-activity-detail-status)[data-status='success'] { --activity-color: var(--primary); }
++:is(.recharge-activity-toast, .recharge-activity-detail-status)[data-status='failed'] { --activity-color: var(--danger); }
++:is(.recharge-activity-toast, .recharge-activity-detail-status)[data-status='review'] { --activity-color: var(--warning); }
++.recharge-activity-toast-heading {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  line-height: 1.4;
++}
++.recharge-activity-toast-heading strong {
++  font-size: 14px;
++}
++.recharge-activity-toast-heading .icon-button {
++  flex: none;
++  width: 32px;
++  min-height: 32px;
++  height: 32px;
++}
++.recharge-activity-fields {
++  display: grid;
++  grid-template-columns: max-content minmax(0, 1fr);
++  gap: 6px 12px;
++  margin: 8px 0;
++  font-size: 13px;
++}
++.recharge-activity-fields dt,
++.recharge-activity-meta {
++  color: var(--secondary);
++}
++.recharge-activity-fields dd {
++  margin: 0;
++  overflow-wrap: anywhere;
++}
++.recharge-activity-meta {
++  margin: 8px 0 0;
++  font-size: 12px;
++  font-variant-numeric: tabular-nums;
++}
++.recharge-activity-toast-actions,
++.recharge-activity-history-footer {
++  display: flex;
++  align-items: center;
++  justify-content: flex-end;
++  flex-wrap: wrap;
++  gap: 8px;
++  padding-block: var(--toolbar-padding-block, 12px) 0;
++}
++.recharge-activity-announcement {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  overflow: hidden;
++  clip-path: inset(50%);
++}
++.recharge-activity-history,
++.recharge-activity-timeline {
++  list-style: none;
++  margin: 8px 0 12px;
++  padding: 0;
++}
++.recharge-activity-history li {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: var(--toolbar-padding-block, 12px) 0;
++  border-bottom: 1px solid var(--line);
++}
++.recharge-activity-history li > button { flex: none; }
++.recharge-activity-history-summary { min-width: 0; overflow-wrap: anywhere; }
++.recharge-activity-history-summary > span { display: block; }
++.recharge-activity-history-summary .recharge-activity-meta { margin-top: 3px; }
++.recharge-activity-unread {
++  margin-inline-start: 8px;
++  color: var(--blue);
++  font-size: 12px;
++  font-weight: 500;
++}
++.recharge-activity-detail-status {
++  display: block;
++  margin-bottom: 14px;
++  padding-inline-start: 10px;
++  border-inline-start: 3px solid var(--activity-color);
++}
++.recharge-activity-timeline li {
++  padding: 8px 0;
++  border-bottom: 1px solid var(--line);
++  font-size: 13px;
++}
++.recharge-activity-timeline time { color: var(--secondary); margin-inline-start: 6px; }
++.recharge-activity-timeline p { margin: 4px 0 0; }
++@media (max-width: 900px) {
++  .recharge-activity-toast {
++    inset-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
++    bottom: calc(max(12px, env(safe-area-inset-bottom)) + var(--mobile-keyboard-inset, 0px));
++    width: auto;
++  }
++  #mobile-entry-actions:not([hidden]) ~ .recharge-activity-toast {
++    bottom: calc(84px + env(safe-area-inset-bottom) + var(--mobile-keyboard-inset, 0px));
++  }
++  .recharge-activity-toast-heading .icon-button { width: 44px; min-height: 44px; height: 44px; }
++}
++@media (max-width: 370px) {
++  .recharge-activity-history li { flex-wrap: wrap; }
++  .recharge-activity-history li > button { margin-inline-start: auto; }
++}
+diff --git a/frontend/recharge-activity.js b/frontend/recharge-activity.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..32cc6f81ed83d24997aed88fa1dd448881cf8e34
+--- /dev/null
++++ b/frontend/recharge-activity.js
+@@ -0,0 +1,221 @@
++(() => {
++  'use strict';
++
++  const data = window.IDLocalData, A = window.IDDesignAPI;
++  if (!data?.authRequired || !A) return;
++  const toggle = document.querySelector('#recharge-activity-toggle');
++  const toast = document.querySelector('#recharge-activity-toast');
++  const announcement = document.querySelector('#recharge-activity-announcement');
++  const drawer = document.querySelector('#drawer');
++  const labels = Object.freeze({ running: '正在充值', success: '充值成功', failed: '充值失败', review: '付款待核对' });
++  const coverageMessages = {
++    checking: '正在核对代充任务…',
++    limited: '部分代充任务暂未核对，已保留现有记录。',
++    unavailable: '暂时无法核对新任务，已保留现有记录。'
++  };
++  const time = new Intl.DateTimeFormat('zh-CN', {
++    timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
++    second: '2-digit', hourCycle: 'h23'
++  });
++  const esc = A.esc;
++  const events = new Map();
++  let version, loaded = false, stopped = false, pending = false, refreshQueued = false;
++  let refreshTimer, dismissTimer, retryDelay = 1000, currentToast;
++
++  const plan = row => row.plan ? 'ChatGPT ' + row.plan : 'ChatGPT · 套餐待核对';
++  const owner = row => row.owner ? row.owner.name || '领用人名称待核对' : '归属待核对';
++  const email = row => row.email || '邮箱待核对';
++  const code = row => row.codeTail ? '•••• ' + row.codeTail : '码尾不可用';
++  const status = row => labels[row.status];
++  const action = (label, name, id) =>
++    '<button type="button" class="button compact" data-action="recharge-activity-' + name + '"' +
++    (id ? ' data-id="' + esc(id) + '"' : '') + '>' + label + '</button>';
++  const property = (label, value) => '<dt>' + label + '</dt><dd>' + esc(value) + '</dd>';
++
++  function hideToast() {
++    clearTimeout(dismissTimer);
++    currentToast = undefined;
++    toast.hidden = true;
++    toast.replaceChildren();
++    announcement.textContent = '';
++  }
++
++  function armDismiss() {
++    clearTimeout(dismissTimer);
++    if (!currentToast || toast.matches(':hover') || toast.contains(document.activeElement)) return;
++    dismissTimer = setTimeout(hideToast, currentToast.status === 'review' ? 12_000 : 8000);
++  }
++
++  function showToast(items) {
++    if (!items.length || document.hidden) return;
++    const row = items[0];
++    if (toast.contains(document.activeElement) && currentToast?.id !== row.id) return;
++    const focusedAction = toast.contains(document.activeElement) ? document.activeElement.dataset.action : '';
++    currentToast = row;
++    toast.dataset.status = row.status;
++    toast.innerHTML = '<div class="recharge-activity-toast-heading"><strong>' +
++      esc(status(row) + ' · ' + plan(row)) + '</strong><button type="button" class="icon-button" ' +
++      'aria-label="收起代充提醒" data-action="recharge-activity-dismiss">' + A.icon('close') + '</button></div>' +
++      '<dl class="recharge-activity-fields">' + property('充值邮箱', email(row)) + property('充值码', code(row)) +
++      property('码归属', owner(row)) + '</dl>' +
++      '<p class="recharge-activity-meta">自助代充 · ' + esc(time.format(row.updatedAt)) +
++      ' · 任务尾号 ' + esc(row.jobTail) + '</p>' +
++      '<div class="recharge-activity-toast-actions">' +
++      (items.length > 1 ? action('还有 ' + (items.length - 1) + ' 笔新动态', 'open') : '') +
++      action('查看任务', 'detail', row.id) + '</div>';
++    toast.hidden = false;
++    announcement.textContent = status(row) + '，' + plan(row) + '，' + owner(row);
++    if (focusedAction) toast.querySelector('[data-action="' + focusedAction + '"]')?.focus();
++    armDismiss();
++  }
++
++  function renderBadge(unread) {
++    toggle.hidden = false;
++    toggle.setAttribute('aria-label', unread ? '代充动态，' + unread + ' 条未读' : '代充动态');
++    toggle.innerHTML = A.icon('bolt') +
++      (unread ? '<span class="recharge-activity-count" aria-hidden="true">' + Math.min(unread, 99) + (unread > 99 ? '+' : '') + '</span>' : '');
++  }
++
++  function refresh() {
++    refreshQueued = true;
++    if (stopped || pending) return;
++    pending = true;
++    void (async () => {
++      while (refreshQueued && !stopped) {
++        refreshQueued = false;
++        try {
++          const result = await data.rechargeActivity();
++          if (stopped) return;
++          const newItems = loaded ? result.items.filter(row => row.unread && events.get(row.id) !== row.event) : [];
++          for (const row of result.items) events.set(row.id, row.event);
++          loaded = true;
++          clearTimeout(refreshTimer);
++          retryDelay = 1000;
++          renderBadge(result.unread);
++          showToast(newItems);
++        } catch (error) {
++          if (stopped) return;
++          if ([401, 403].includes(error.status)) return stop();
++          clearTimeout(refreshTimer);
++          refreshTimer = setTimeout(refresh, retryDelay);
++          retryDelay = Math.min(15_000, retryDelay * 2);
++        }
++      }
++      pending = false;
++    })();
++  }
++
++  function openView(title, description) {
++    A.openDrawer(title, description, '<div class="recharge-activity-view" aria-busy="true"><p role="status">正在读取代充动态…</p></div>',
++      '', 'recharge-activity', { kind: 'recharge-activity' });
++    return drawer.querySelector('.recharge-activity-view');
++  }
++
++  const currentView = panel => !stopped && drawer.open && panel.isConnected;
++
++  async function history(page = 1, panel) {
++    if (!panel) panel = openView('代充动态', '查看充值任务的进度、未读提醒和待核对结果。');
++    panel.setAttribute('aria-busy', 'true');
++    try {
++      const result = await data.rechargeActivity(page);
++      if (!currentView(panel)) return;
++      const rows = result.items.map(row =>
++        '<li><div class="recharge-activity-history-summary"><strong>' + esc(status(row) + ' · ' + plan(row)) +
++        (row.unread ? '<span class="recharge-activity-unread">未读</span>' : '') +
++        '</strong><span>' + esc(email(row) + ' · ' + code(row) + ' · ' + owner(row)) + '</span>' +
++        '<span class="recharge-activity-meta">' + esc(time.format(row.updatedAt) + ' · 任务尾号 ' + row.jobTail) + '</span></div>' +
++        action('查看任务', 'detail', row.id) + '</li>').join('');
++      panel.innerHTML =
++        (coverageMessages[result.coverage] ? '<p class="inline-notice" role="status">' + coverageMessages[result.coverage] + '</p>' : '') +
++        (rows ? '<ul class="recharge-activity-history">' + rows + '</ul>' :
++          result.coverage === 'ready' ? '<p class="inline-notice">暂无代充动态。</p>' : '') +
++        '<div class="recharge-activity-history-footer">' + action('刷新', 'page', result.page) +
++        (result.page > 1 ? action('上一页', 'page', result.page - 1) : '') +
++        (result.pages > 1 ? '<span>第 ' + result.page + ' / ' + result.pages + ' 页</span>' : '') +
++        (result.page < result.pages ? action('下一页', 'page', result.page + 1) : '') + '</div>';
++    } catch (error) {
++      if (!currentView(panel)) return;
++      if ([401, 403].includes(error.status)) return stop();
++      panel.innerHTML = '<p class="inline-notice warning" role="status">代充动态暂不可读。</p>' + action('重试', 'page', page);
++    } finally {
++      if (currentView(panel)) panel.removeAttribute('aria-busy');
++    }
++  }
++
++  async function detail(id) {
++    const panel = openView('代充任务', '查看这笔任务的充值资料和状态记录。');
++    hideToast();
++    try {
++      const row = await data.rechargeActivityDetail(id);
++      if (!currentView(panel)) return;
++      const timeline = row.events.map(event => '<li><strong>' + esc(status(event)) + '</strong> <time datetime="' +
++        new Date(event.at).toISOString() + '">' + esc(time.format(event.at)) + '</time>' +
++        (event.reason ? '<p>' + esc(event.reason) + '</p>' : '') + '</li>').join('');
++      panel.innerHTML = '<strong class="recharge-activity-detail-status" data-status="' + esc(row.status) + '">' +
++        esc(status(row) + ' · ' + plan(row)) + '</strong><dl class="recharge-activity-fields">' +
++        property('充值邮箱', row.fullEmail || email(row)) + property('充值码', row.fullCode || code(row)) +
++        property('码归属', owner(row)) + property('来源', '自助代充') + property('任务尾号', row.jobTail) +
++        property('任务登记', time.format(row.createdAt)) +
++        (row.batchNo ? property('领用批次', row.batchNo) : '') +
++        (row.issuedAt && Number.isFinite(Date.parse(row.issuedAt)) ? property('领用时间', time.format(Date.parse(row.issuedAt))) : '') +
++        (row.status === 'success' ? property('订单同步', row.orderSynced ? '已入单' : '未确认入单') : '') +
++        '</dl><ol class="recharge-activity-timeline">' + timeline + '</ol>' + action('返回动态', 'open');
++      if (row.unread) void data.readRechargeActivity(id, row.event).then(refresh, error => {
++        if ([401, 403].includes(error.status)) stop();
++        else refresh();
++      });
++    } catch (error) {
++      if (!currentView(panel)) return;
++      if ([401, 403].includes(error.status)) return stop();
++      panel.innerHTML = '<p class="inline-notice warning" role="status">' +
++        (error.status === 404 ? '这笔任务已无法查看。' : '任务详情暂不可读。') + '</p>' + action('返回动态', 'open');
++    } finally {
++      if (currentView(panel)) panel.removeAttribute('aria-busy');
++    }
++  }
++
++  function stop() {
++    stopped = true;
++    clearTimeout(refreshTimer);
++    events.clear();
++    hideToast();
++    toggle.hidden = true;
++    toggle.replaceChildren();
++    if (drawer.dataset.layout === 'recharge-activity') {
++      if (drawer.open) A.closeDrawer();
++      drawer.replaceChildren();
++    }
++  }
++
++  toast.addEventListener('pointerenter', () => clearTimeout(dismissTimer));
++  toast.addEventListener('pointerleave', armDismiss);
++  toast.addEventListener('focusin', () => clearTimeout(dismissTimer));
++  toast.addEventListener('focusout', () => queueMicrotask(armDismiss));
++  window.IDRechargeActivity = Object.freeze({
++    onVersion(next) {
++      if (typeof next !== 'string' || next === version || stopped) return;
++      version = next;
++      refresh();
++    }
++  });
++  window.IDDesignModules.push({
++    id: 'recharge-activity',
++    matches: () => false,
++    clearPageState: stop,
++    onClick(name, node) {
++      if (stopped || !name.startsWith('recharge-activity-')) return false;
++      if (name === 'recharge-activity-open') {
++        hideToast();
++        void history();
++      } else if (name === 'recharge-activity-page') {
++        const panel = node.closest('.recharge-activity-view');
++        if (panel && !panel.hasAttribute('aria-busy')) void history(Number(node.dataset.id), panel);
++      } else if (name === 'recharge-activity-detail') void detail(node.dataset.id);
++      else if (name === 'recharge-activity-dismiss') {
++        if (toast.contains(document.activeElement)) toggle.focus();
++        hideToast();
++      }
++      return true;
++    }
++  });
++})();
+diff --git a/server/recharge-activity.mjs b/server/recharge-activity.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..93ad06887ca6affbf75c347f6f9d803067f50368
+--- /dev/null
++++ b/server/recharge-activity.mjs
+@@ -0,0 +1,365 @@
++import { createHash } from 'node:crypto';
++import { isDeepStrictEqual } from 'node:util';
++import { originalRechargeNeedsReview, rechargeTaskStepHistory } from '../modules/recharge/codexdaichong/progress-presentation.mjs';
++import { rechargePlanLabels } from './order-policy.mjs';
++import { codeReturnEntry, rechargeCodeItemId } from './recharge-code-returns.mjs';
++
++export const rechargeActivityDomain = 'recharge-activity';
++export const rechargeActivityRoute = '/api/local/' + rechargeActivityDomain;
++
++const jobPattern = /^(\d{13})-[a-z0-9]{12}$/;
++const activityPattern = /^[a-f0-9]{32}$/;
++const codePattern = /^[^\x00-\x1f\x7f]{1,32}$/u;
++const retentionMs = 30 * 24 * 60 * 60_000;
++const pageSize = 20;
++const upstreamPageSize = 100;
++const maximumPages = 5;
++const maximumDetails = 8;
++const planRetryMs = 30_000;
++const planAliases = { pro_5x: 'pro100', pro_20x: 'pro200', pro_50x: 'pro500' };
++const canManage = actor => actor.role === 'admin' || actor.role === 'super';
++const canRead = actor => Boolean(actor?.id && actor.active !== false &&
++  ['employee', 'admin', 'super'].includes(actor.role));
++const digest = value => createHash('sha256').update(value).digest('hex').slice(0, 32);
++const activityId = jobKey => digest('recharge-activity\0' + jobKey);
++const latest = row => row?.events.at(-1);
++const inProgress = row => !latest(row) || latest(row).status === 'running';
++const phaseBeforeExecution = new Set(['created_browser', 'created_provider', 'attempt_started', 'started', 'worker_retry']);
++
++function planLabel(value) {
++  const plan = Object.hasOwn(planAliases, value) ? planAliases[value] : value;
++  return Object.hasOwn(rechargePlanLabels, plan) ? rechargePlanLabels[plan] : '';
++}
++
++function emailAddress(value) {
++  const email = typeof value === 'string' ? value.trim() : '';
++  return email.length <= 254 && /^[^\s@<>\x00-\x1f]+@[A-Za-z0-9.-]+\.[A-Za-z0-9-]+$/.test(email) ? email : '';
++}
++
++function maskEmail(email) {
++  if (!email) return '';
++  const [local, domain] = email.split('@');
++  return [...local].slice(0, Math.min(2, [...local].length - 1)).join('') + '•••@' + domain;
++}
++
++function nativeSession(row) {
++  const match = jobPattern.exec(row?.job_key);
++  const code = row?.cdk_code;
++  if (!match || row.has_session !== true || typeof code !== 'string' || !codePattern.test(code) ||
++      !code.trim() || code === '[checkout-debug]' || code.startsWith('ADMIN_PRODUCT_GEN:')) return null;
++  return {
++    id: activityId(row.job_key), jobKey: row.job_key, createdAt: Number(match[1]),
++    code, email: emailAddress(row.token_preview),
++    status: row.status, message: row.message, progress: Number.isFinite(row.progress) ? row.progress : 0
++  };
++}
++
++function outcome(task, startedAt, now) {
++  const message = typeof task.message === 'string' ? task.message : '';
++  if (task.status === 'running' && (task.progress > 3 || startedAt))
++    return { status: 'running', at: startedAt || now };
++  if (task.status === 'success' && task.progress === 100) {
++    const renewalUnconfirmed = message === '开通成功，但自动续订取消状态未确认，请到目标账户账单页核对';
++    return { status: 'success', at: now, ...(renewalUnconfirmed && { reason: '自动续订取消状态待核对' }) };
++  }
++  if (task.status === 'manual' || (task.status === 'failed' && originalRechargeNeedsReview(message)))
++    return { status: 'review', at: now, reason: '付款结果待核对，请勿重复提交' };
++  if (task.status === 'maintenance')
++    return { status: 'failed', at: now, reason: '原任务因代充服务维护而结束' };
++  if (task.status === 'failed') {
++    let reason = '原代充任务已返回失败';
++    if (/无激活权限|无开通资格|不具备.*资格/.test(message)) reason = '该账号不符合套餐开通条件';
++    else if (/^(?:Session 格式或有效期检查失败|授权资料无效)/i.test(message)) reason = '账号授权资料未通过校验';
++    return { status: 'failed', at: now, reason };
++  }
++  return null;
++}
++
++function issuedCodes(data) {
++  const index = new Map();
++  for (const row of data?.requests || []) {
++    if (row.status !== 'issued' || !row.applicantId || !Array.isArray(row.codes)) continue;
++    for (const code of row.codes) {
++      if (typeof code !== 'string') continue;
++      const key = code.toUpperCase();
++      index.set(key, index.has(key) ? null : { row, code });
++    }
++  }
++  return index;
++}
++
++function ownerFor(issued, task) {
++  if (!issued) return null;
++  const { row, code } = issued;
++  if (Date.parse(row.issuedAt) > task.createdAt) return null;
++  const returned = codeReturnEntry(row, code);
++  if (returned?.state === 'returned' && Date.parse(returned.returnedAt) <= task.createdAt) return null;
++  return {
++    id: row.applicantId, name: row.applicantName || '',
++    requestId: row.id, itemId: rechargeCodeItemId(row.id, code),
++    batchNo: row.batchNo || '', issuedAt: row.issuedAt || ''
++  };
++}
++
++function summary(row, actor) {
++  const event = latest(row);
++  return {
++    id: row.id, plan: row.plan, email: row.email, codeTail: row.codeTail, jobTail: row.jobTail,
++    owner: row.owner ? { name: row.owner.name } : null, createdAt: row.createdAt, updatedAt: row.updatedAt,
++    status: event.status, event: row.events.length, unread: !row.readBy.includes(actor.id)
++  };
++}
++
++function responseJson(response, status, body) {
++  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, no-store' });
++  response.end(JSON.stringify(body));
++}
++
++export function createRechargeActivity({ store, client, publicOrigin, getActor, clock = Date.now, intervalMs = 5000 }) {
++  let snapshot = { version: 0, data: null };
++  try { snapshot = store.featureDocument(rechargeActivityDomain); } catch { /* Retry with the first scan. */ }
++  let coverage = 'checking', timer, running, closed = false, checkedThrough = snapshot.data?.checkedThrough;
++  let detailCursor = 0, lastPlanRead = -Infinity, planReadFailed = false;
++  let nativePlans = new Map();
++  const revisions = new Map();
++
++  function changeCoverage(next) {
++    if (next === coverage || closed) return;
++    coverage = next;
++    revisions.clear();
++    store.notifyChanges();
++  }
++
++  function update(change) {
++    for (let attempt = 0; attempt < 3; attempt++) {
++      const current = store.featureDocument(rechargeActivityDomain);
++      const data = change(current.data);
++      try {
++        const next = isDeepStrictEqual(data, current.data) ? current :
++          store.saveFeatureDocument(rechargeActivityDomain, current.version, data);
++        if (next.version !== snapshot.version) revisions.clear();
++        snapshot = next;
++        return;
++      } catch (error) {
++        if (error.status !== 409 || attempt === 2) throw error;
++      }
++    }
++  }
++
++  function visible(actor) {
++    return (snapshot.data?.rows || []).filter(row => latest(row) && (canManage(actor) || row.owner?.id === actor.id));
++  }
++
++  async function readRecent(floor, cutoff) {
++    const tasks = new Map();
++    for (let page = 0; page < maximumPages; page++) {
++      const offset = page * upstreamPageSize;
++      const { items, total } = await client.get('/api/admin/sessions?limit=' + upstreamPageSize + '&offset=' + offset);
++      if (!Array.isArray(items) || !Number.isSafeInteger(total) || total < 0 || items.length > upstreamPageSize ||
++          (!items.length && offset < total)) throw new Error('代充任务读取不完整');
++      for (const raw of items) {
++        const task = nativeSession(raw);
++        if (task && task.createdAt >= cutoff && !tasks.has(task.id)) tasks.set(task.id, task);
++      }
++      const oldestKey = jobPattern.exec(items.at(-1)?.job_key);
++      if (offset + items.length >= total || (oldestKey && Number(oldestKey[1]) < floor))
++        return { tasks, complete: true };
++    }
++    return { tasks, complete: false };
++  }
++
++  // The stored reference is not the native customer's task lookup credential.
++  async function findOriginal(row) {
++    const { items } = await client.get('/api/admin/sessions?limit=10&offset=0&search=' + row.jobTail);
++    if (!Array.isArray(items)) throw new Error('代充任务读取不完整');
++    return items.map(nativeSession).find(task => task?.id === row.id);
++  }
++
++  async function scan() {
++    const now = clock();
++    if (!snapshot.data) update(data => data || { since: now, checkedThrough: now, rows: [] });
++    const cutoff = Math.max(snapshot.data.since, now - retentionMs);
++    const floor = Math.max(cutoff, (checkedThrough ?? snapshot.data.checkedThrough) - 60_000);
++    const result = await readRecent(floor, cutoff);
++    if (closed) return;
++    const { tasks, complete } = result;
++    const known = new Map(snapshot.data.rows.map(row => [row.id, row]));
++    const pending = [
++      ...snapshot.data.rows.filter(row => inProgress(row) && !tasks.has(row.id)).map(row => ({ row })),
++      ...[...tasks.values()].filter(task => task.status === 'running' && !(task.progress > 3) && !latest(known.get(task.id)))
++        .map(task => ({ task }))
++    ];
++    const cursor = pending.length ? detailCursor % pending.length : 0;
++    const checks = pending.slice(cursor).concat(pending.slice(0, cursor)).slice(0, maximumDetails);
++    detailCursor = cursor + checks.length;
++    const started = new Map();
++    const details = await Promise.allSettled(checks.map(async ({ row, task }) => {
++      if (row) {
++        task = await findOriginal(row);
++        if (!task) return false;
++        tasks.set(task.id, task);
++      }
++      if (task.status === 'running' && !(task.progress > 3) && !latest(known.get(task.id))) {
++        const source = await client.get('/api/admin/task-logs/' + task.jobKey);
++        if (source.task?.cdk !== task.code || source.task.status !== 'running') return false;
++        const steps = rechargeTaskStepHistory(source, { jobKey: task.jobKey, status: task.status })?.steps;
++        const actual = steps?.find(step => !phaseBeforeExecution.has(step.stage) && step.at >= task.createdAt && step.at <= now);
++        if (actual) started.set(task.id, actual.at);
++      }
++      return true;
++    }));
++    if (closed) return;
++
++    const candidates = [...tasks.values()].filter(task => task.createdAt <= now + 30_000 &&
++      ['running', 'success', 'failed', 'manual', 'maintenance'].includes(task.status));
++    const needsPlan = candidates.some(task => !known.get(task.id)?.plan);
++    if (candidates.some(task => !known.has(task.id)) || (needsPlan && now - lastPlanRead >= planRetryMs)) {
++      lastPlanRead = now;
++      try {
++        nativePlans = new Map((await client.listCodes()).filter(row => row.type === '自助' && typeof row.code === 'string')
++          .map(row => [row.code.toUpperCase(), planLabel(row.plan_type)]));
++        planReadFailed = false;
++      } catch { planReadFailed = true; }
++    }
++    if (closed) return;
++    let issued = new Map(), ownershipReadFailed = false;
++    if (candidates.some(task => !known.get(task.id)?.owner)) {
++      try { issued = issuedCodes(store.featureDocument('recharge-codes').data); }
++      catch { ownershipReadFailed = true; }
++    }
++    const limited = !complete || (needsPlan && planReadFailed) || ownershipReadFailed ||
++      details.some(result => result.status === 'rejected' || result.value === false);
++    if (complete) checkedThrough = now;
++    update(data => {
++      const rows = new Map(data.rows.filter(row => row.updatedAt >= cutoff || ['running', 'review'].includes(latest(row)?.status))
++        .map(row => [row.id, row]));
++      for (const task of candidates) {
++        const previous = rows.get(task.id);
++        const key = task.code.toUpperCase();
++        const issue = issued.get(key);
++        const owner = previous?.owner || ownerFor(issue, task);
++        const plan = previous?.plan || (planReadFailed ? '' : nativePlans.get(key)) || '';
++        const characters = [...task.code];
++        const row = {
++          id: task.id, plan, owner, email: maskEmail(task.email) || previous?.email || '',
++          codeTail: characters.length > 4 ? characters.slice(-4).join('') : '',
++          jobTail: task.jobKey.slice(-8), createdAt: task.createdAt,
++          updatedAt: previous?.updatedAt ?? now, events: previous?.events ?? [], readBy: previous?.readBy ?? []
++        };
++        const current = latest(row);
++        const next = outcome(task, started.get(task.id), now);
++        if (next && next.status !== current?.status && current?.status !== 'success' &&
++            (next.status !== 'running' || !current)) {
++          row.events = [...row.events, next];
++          row.updatedAt = now;
++          row.readBy = [];
++        }
++        rows.set(row.id, row);
++      }
++      return { ...data, rows: [...rows.values()], checkedThrough: complete &&
++        now - data.checkedThrough >= 60_000 ? now : data.checkedThrough };
++    });
++    changeCoverage(limited ? 'limited' : 'ready');
++  }
++
++  function collect() {
++    if (closed) return Promise.resolve();
++    running ??= scan().catch(() => changeCoverage('unavailable')).finally(() => { running = undefined; });
++    return running;
++  }
++
++  function findOwnedCode(row, actor) {
++    if (row.owner?.id !== actor.id) return '';
++    const { data } = store.featureDocument('recharge-codes');
++    const request = data?.requests?.find(item => item.id === row.owner.requestId &&
++      item.status === 'issued' && item.applicantId === actor.id);
++    return request?.codes?.find(code => rechargeCodeItemId(request.id, code) === row.owner.itemId &&
++      !['returned', 'pending'].includes(codeReturnEntry(request, code)?.state)) || '';
++  }
++
++  async function handle(request, response, actor) {
++    const send = (status, body) => responseJson(response, status, body);
++    if (!canRead(actor)) return send(401, { error: '请先登录业务管理系统' });
++    const origin = publicOrigin || 'http://' + request.headers.host;
++    if ((request.headers.origin && request.headers.origin !== origin) ||
++        (request.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(request.headers['sec-fetch-site'])))
++      return send(403, { error: '请求来源未通过校验' });
++    try {
++      const url = new URL(request.url, origin);
++      const rows = visible(actor);
++      if (url.pathname === rechargeActivityRoute && request.method === 'GET') {
++        const wanted = Number(url.searchParams.get('page') ?? '1');
++        if (!Number.isSafeInteger(wanted) || wanted < 1) return send(400, { error: '页码无效' });
++        const unread = rows.filter(row => !row.readBy.includes(actor.id)).length;
++        const pages = Math.max(1, Math.ceil(rows.length / pageSize));
++        const page = Math.min(wanted, pages);
++        rows.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
++        return send(200, { coverage, unread, page, pages,
++          items: rows.slice((page - 1) * pageSize, page * pageSize).map(row => summary(row, actor)) });
++      }
++      const [id, action, extra] = url.pathname.slice(rechargeActivityRoute.length + 1).split('/');
++      if (!activityPattern.test(id) || extra !== undefined) return send(404, { error: '未找到代充动态' });
++      const row = rows.find(item => item.id === id);
++      if (!row) return send(404, { error: '未找到代充动态' });
++      if (request.method === 'GET' && action === undefined) {
++        const view = summary(row, actor);
++        const original = canManage(actor) ? await findOriginal(row).catch(() => null) : null;
++        const current = getActor ? getActor(request) : actor;
++        if (!canRead(current) || current.id !== actor.id || current.role !== actor.role)
++          return send(403, { error: '当前账号无权查看这条代充动态' });
++        let fullCode = original?.code, synced = false;
++        if (!fullCode) {
++          try { fullCode = findOwnedCode(row, actor); } catch { /* The masked task is still readable. */ }
++        }
++        if (view.status === 'success') {
++          try {
++            synced = store.featureDocument('order-sync').data?.rows?.some(item =>
++              typeof item.jobKey === 'string' && activityId(item.jobKey) === row.id && Boolean(item.orderNo) && !item.excluded);
++          } catch { /* Keep the order unconfirmed if its receipt cannot be read. */ }
++        }
++        return send(200, {
++          ...view, events: row.events, batchNo: row.owner?.batchNo || '', issuedAt: row.owner?.issuedAt || '',
++          ...(view.status === 'success' && { orderSynced: Boolean(synced) }),
++          ...(fullCode && { fullCode }), ...(original?.email && { fullEmail: original.email })
++        });
++      }
++      if (request.method !== 'POST' || action !== 'read') return send(405, { error: '不支持此操作' });
++      if (request.headers.origin !== origin) return send(403, { error: '请求来源未通过校验' });
++      const event = Number(url.searchParams.get('event'));
++      if (!Number.isSafeInteger(event) || event < 1) return send(400, { error: '代充动态版本无效' });
++      let read = false;
++      update(data => {
++        read = false;
++        return { ...data, rows: data.rows.map(item => {
++          if (item.id !== id || item.events.length !== event || (!canManage(actor) && item.owner?.id !== actor.id)) return item;
++          read = true;
++          return item.readBy.includes(actor.id) ? item : { ...item, readBy: [...item.readBy, actor.id] };
++        }) };
++      });
++      return read ? send(200, { read: true }) : send(409, { error: '代充动态已更新' });
++    } catch {
++      return send(503, { error: '暂时无法读取代充动态，请稍后重试' });
++    }
++  }
++
++  return {
++    handle, collect,
++    version(actor) {
++      if (!canRead(actor)) return undefined;
++      const key = actor.role + ':' + actor.id;
++      if (!revisions.has(key)) revisions.set(key, digest(JSON.stringify([coverage, visible(actor).map(row => summary(row, actor))])));
++      return revisions.get(key);
++    },
++    start() {
++      const tick = async () => {
++        await collect();
++        if (!closed) timer = setTimeout(tick, intervalMs).unref();
++      };
++      void tick();
++    },
++    close() {
++      closed = true;
++      clearTimeout(timer);
++    }
++  };
++}
+diff --git a/test/recharge-activity.browser.mjs b/test/recharge-activity.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..15a49d5d7c14e2a780dcb0a97f25fe2edaa2558b
+--- /dev/null
++++ b/test/recharge-activity.browser.mjs
+@@ -0,0 +1,134 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { pathToFileURL } from 'node:url';
++import { interceptDesign, origin, toggleDesignTheme } from './helpers/offline-design.mjs';
++
++const at = Date.parse('2026-11-12T06:32:18Z');
++const id = '3'.repeat(32);
++const staff = { id: 'fixture-staff', role: 'employee', name: '演示员工', email: 'staff@example.test', active: true };
++const initial = {
++  id, plan: 'Pro 200', email: 'li•••@example.test', codeTail: 'Z7K9', jobTail: '78a8f3k2',
++  owner: { name: '演示员工' }, createdAt: at - 5000, updatedAt: at, status: 'running', event: 1, unread: true
++};
++
++test('the alert uses the live change channel and updates an accessible drawer in desktop and mobile themes', { timeout: 60_000 }, async t => {
++  const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
++  const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
++  t.after(() => browser.close());
++  for (const [width, dark] of [[1440, false], [1440, true], [390, false], [320, true]]) {
++    await t.test(width + 'px ' + (dark ? 'dark' : 'light'), async () => {
++      const context = await browser.newContext({ viewport: { width, height: 850 } });
++      try {
++        await interceptDesign(context, { actor: staff, localFixtures: {}, changeEvents: true, skipRechargeAssets: true });
++        await context.addInitScript(() => {
++          const original = window.fetch.bind(window);
++          const frame = (type, version) => new TextEncoder().encode('event: ' + type + '\ndata: ' +
++            JSON.stringify({ schema: 1, versions: { 'recharge-activity': version } }) + '\n\n');
++          window.fetch = (input, options) => {
++            if (new URL(String(input), location.href).pathname !== '/api/local/change-events') return original(input, options);
++            return Promise.resolve(new Response(new ReadableStream({ start(controller) {
++              window.emitRechargeRevision = (version, type = 'change') => controller.enqueue(frame(type, version));
++              controller.enqueue(frame('snapshot', 'initial'));
++            } }), { headers: { 'Content-Type': 'text/event-stream' } }));
++          };
++        });
++        const page = await context.newPage();
++        page.setDefaultTimeout(6000);
++        const errors = [];
++        page.on('pageerror', error => errors.push(error.message));
++        let rows = [], read = [];
++        await page.route('**/api/local/recharge-activity**', async route => {
++          const url = new URL(route.request().url()), path = '/api/local/recharge-activity';
++          if (url.pathname === path) return route.fulfill({ json: { items: rows, coverage: 'ready',
++            unread: rows.filter(row => row.unread).length, page: 1, pages: 1 } });
++          const row = rows.find(item => item.id === url.pathname.split('/')[4]);
++          if (!row) return route.fulfill({ status: 404, json: { error: '未找到代充动态' } });
++          if (route.request().method() === 'POST') {
++            read.push([row.id, url.searchParams.get('event')]);
++            row.unread = false;
++            return route.fulfill({ json: { read: true } });
++          }
++          return route.fulfill({ json: { ...row, fullCode: 'FIXTURE-RECHARGE-Z7K9', batchNo: 'PC-DEMO-1',
++            events: [{ status: 'running', at }, ...(row.status === 'review'
++              ? [{ status: 'review', at: at + 10_000, reason: '付款结果待核对，请勿重复提交' }] : [])] } });
++        });
++        await page.goto(origin + '/#/workspace/order/gpt');
++        if (dark) await toggleDesignTheme(page);
++        const toggle = page.locator('#recharge-activity-toggle');
++        const toast = page.locator('#recharge-activity-toast');
++        const drawer = page.locator('#drawer');
++        await toggle.waitFor();
++        assert(await toast.isHidden(), '页面初始化不重复弹出旧任务');
++        const form = page.locator('#main input:not([type="hidden"]):visible').first();
++        if (await form.count()) await form.focus();
++        const hadFocus = await form.count() && await form.evaluate(node => node === document.activeElement);
++        rows = [{ ...initial }];
++        await page.evaluate(() => window.emitRechargeRevision('started'));
++        await toast.getByText('正在充值 · ChatGPT Pro 200', { exact: true }).waitFor();
++        assert.match(await toast.innerText(), /li•••@example\.test/);
++        assert.match(await toast.innerText(), /Z7K9/);
++        assert.doesNotMatch(await toast.innerText(), /FIXTURE-RECHARGE/);
++        if (hadFocus) assert(await form.evaluate(node => node === document.activeElement), '新提醒不抢走录单控件焦点');
++        const bounds = await toast.boundingBox(), entryActions = await page.locator('#mobile-entry-actions').boundingBox();
++        assert(bounds.x >= 0 && bounds.x + bounds.width <= width && bounds.y + bounds.height <= 850);
++        assert(width < 900 || width - bounds.x - bounds.width <= 20, '桌面提醒贴右下角');
++        if (entryActions) assert(entryActions.y - (bounds.y + bounds.height) >= 8, '手机提醒让开固定表单操作');
++        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
++
++        await page.evaluate(() => window.IDDesignAPI.go('overview'));
++        await page.locator('#main[data-layout-route="overview"]').waitFor();
++        assert(await toast.isVisible(), '切页保留同一全局提醒');
++        await toast.getByRole('button', { name: '收起代充提醒' }).click();
++        assert.equal(await toggle.getAttribute('aria-label'), '代充动态，1 条未读');
++        await page.evaluate(() => window.emitRechargeRevision('started', 'snapshot'));
++        assert(await toast.isHidden(), '相同版本重连不重弹');
++        await page.reload();
++        await toggle.waitFor();
++        assert(await toast.isHidden(), '刷新后从未读列表补看已有任务');
++        assert.equal(await toggle.getAttribute('aria-label'), '代充动态，1 条未读');
++
++        await toggle.click();
++        await drawer.getByRole('heading', { name: '代充动态', exact: true }).waitFor();
++        const help = drawer.locator('.title-help');
++        assert(await help.count());
++        assert.equal(await help.getAttribute('open'), null);
++        const helpBox = await help.boundingBox(), headingBox = await drawer.getByRole('heading', { name: '代充动态' }).boundingBox();
++        assert(helpBox.x > headingBox.x && Math.abs(helpBox.y - headingBox.y) < 14);
++        const list = drawer.locator('.recharge-activity-history');
++        await list.waitFor();
++        const before = await list.boundingBox();
++        await help.locator('summary').click();
++        assert.equal(await help.getAttribute('open'), '');
++        assert.equal((await list.boundingBox()).y, before.y);
++        await page.keyboard.press('Escape');
++        assert.equal(await help.getAttribute('open'), null);
++        assert(await drawer.isVisible());
++        const spacing = await list.locator('li').evaluate(row => {
++          const b = row.getBoundingClientRect(), control = row.querySelector('button').getBoundingClientRect();
++          return b.bottom - control.bottom;
++        });
++        assert(spacing >= 8, '动态列表的操作按钮与分隔线留出至少 8px');
++
++        await list.getByRole('button', { name: '查看任务' }).click();
++        await drawer.getByText('FIXTURE-RECHARGE-Z7K9', { exact: true }).waitFor();
++        await page.waitForFunction(() => document.querySelector('#recharge-activity-toggle').getAttribute('aria-label') === '代充动态');
++        assert.deepEqual(read, [[id, '1']]);
++        await drawer.getByRole('button', { name: '关闭抽屉' }).click();
++
++        rows[0] = { ...rows[0], status: 'review', event: 2, updatedAt: at + 10_000, unread: true };
++        await page.evaluate(() => window.emitRechargeRevision('review'));
++        await toast.getByText('付款待核对 · ChatGPT Pro 200', { exact: true }).waitFor();
++        await toast.getByRole('button', { name: '查看任务' }).click();
++        await drawer.getByText('付款结果待核对，请勿重复提交', { exact: true }).waitFor();
++        assert.deepEqual(await drawer.locator('.recharge-activity-timeline strong').allTextContents(), ['正在充值', '付款待核对']);
++        await page.evaluate(() => window.IDDesignAPI.clearPageRegions());
++        assert(await toggle.isHidden());
++        assert(await toast.isHidden());
++        assert.equal(await drawer.getByText('FIXTURE-RECHARGE-Z7K9', { exact: true }).count(), 0);
++        assert.deepEqual(errors, []);
++      } finally {
++        await context.close();
++      }
++    });
++  }
++});
+diff --git a/test/recharge-activity.test.mjs b/test/recharge-activity.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4fc464dcccd321d19d9ae5be41dace5aaf0bbb0a
+--- /dev/null
++++ b/test/recharge-activity.test.mjs
+@@ -0,0 +1,214 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { createRechargeActivity, rechargeActivityDomain, rechargeActivityRoute } from '../server/recharge-activity.mjs';
++
++const start = Date.parse('2026-11-12T05:00:00Z');
++const origin = 'https://operations.example.test';
++const actor = (id, role = 'employee') => ({ id, role, active: true });
++const admin = actor('admin', 'admin');
++const superAdmin = actor('super', 'super');
++const ana = actor('staff-a');
++const ben = actor('staff-b');
++const alphaCode = 'KC-ABCDEFGHJKLMNPQ';
++const betaCode = 'KC-RSTUVWXYZ234567';
++const otherCode = 'KC-BCDEFGHJKLMNPQR';
++const job = (createdAt, suffix) => createdAt + '-' + suffix.padStart(12, '0');
++const issue = (employee, code, plan, batchNo) => ({
++  id: 'issue-' + employee.id, applicantId: employee.id, applicantName: '员工 ' + employee.id,
++  status: 'issued', plan, batchNo, issuedAt: new Date(start - 60_000).toISOString(), codes: [code]
++});
++const native = (job_key, cdk_code, extra = {}) => ({
++  job_key, cdk_code, status: 'running', progress: 3, has_session: true, token_preview: 'customer@example.test', ...extra
++});
++
++function harness() {
++  let now = start, unavailable = false;
++  const docs = new Map([['recharge-codes', { version: 1, data: {
++    requests: [issue(ana, alphaCode, 'pro200', 'PC-001'), issue(ben, betaCode, 'plus', 'PC-002')]
++  } }]]);
++  const nativeRows = [], logSteps = new Map(), calls = [];
++  const store = {
++    featureDocument: name => structuredClone(docs.get(name) || { version: 0, data: null }),
++    saveFeatureDocument(name, version, data) {
++      assert.equal(name, rechargeActivityDomain);
++      assert.equal(version, this.featureDocument(name).version);
++      const next = { version: version + 1, data: structuredClone(data) };
++      docs.set(name, next);
++      return structuredClone(next);
++    },
++    notifyChanges() {}
++  };
++  const client = {
++    async listCodes() {
++      return [
++        { code: alphaCode, type: '自助', plan_type: 'pro_20x' },
++        { code: betaCode, type: '自助', plan_type: 'plus' },
++        { code: otherCode, type: '自助', plan_type: 'pro500' }
++      ];
++    },
++    async get(path) {
++      calls.push(path);
++      if (unavailable) throw new Error('fixture unavailable');
++      const url = new URL(path, origin);
++      if (url.pathname === '/api/admin/sessions') {
++        const search = url.searchParams.get('search');
++        const offset = Number(url.searchParams.get('offset'));
++        const matches = search ? nativeRows.filter(row => row.job_key.includes(search)) : nativeRows;
++        return { items: matches.slice(offset, offset + Number(url.searchParams.get('limit'))), total: matches.length };
++      }
++      const id = url.pathname.split('/').at(-1);
++      const row = nativeRows.find(row => row.job_key === id);
++      return { success: true, task: { jobKey: id, cdk: row?.cdk_code, status: row?.status },
++        runtimeEntries: logSteps.get(id) || [] };
++    }
++  };
++  const make = (extra = {}) => createRechargeActivity({ store, client, publicOrigin: origin, clock: () => now, ...extra });
++  return { nativeRows, logSteps, docs, calls, make, tick: (ms = 5000) => (now += ms), offline: value => { unavailable = value; } };
++}
++
++async function request(service, actor, path = rechargeActivityRoute, method = 'GET', requestOrigin = origin) {
++  const result = {};
++  await service.handle({ method, url: path, headers: { host: new URL(origin).host, origin: requestOrigin } }, {
++    writeHead(status, headers) { Object.assign(result, { status, headers }); },
++    end(payload) { result.body = JSON.parse(payload); }
++  }, actor);
++  return result;
++}
++
++test('a confirmed worker step routes one masked notice to the issued employee and every administrator', async () => {
++  const h = harness(), service = h.make();
++  await service.collect();
++  const versions = [ana, ben, admin].map(person => service.version(person));
++  const started = h.tick(), task = native(job(started - 1000, 'a1'), alphaCode);
++  h.nativeRows.push(task, native(job(started - 2000, 'old'), '[checkout-debug]', { progress: 50 }));
++  h.logSteps.set(task.job_key, [{ jobKey: task.job_key, ts: started - 500, source: 'task', text: '尝试 1 启动自动化 proxy=yes' }]);
++  await service.collect();
++  assert.equal((await request(service, admin)).body.items.length, 0, '登记及准备浏览器时没有弹开始');
++  assert.deepEqual([ana, ben, admin].map(person => service.version(person)), versions);
++
++  h.logSteps.get(task.job_key).push({ jobKey: task.job_key, ts: started - 100, source: 'spawn/a1/stdout',
++    text: '正在检查代理连通性...' });
++  h.tick();
++  await service.collect();
++  const first = (await request(service, ana)).body;
++  assert.equal(first.unread, 1);
++  assert.equal(first.items[0].status, 'running');
++  assert.equal(first.items[0].plan, 'Pro 200');
++  assert.equal(first.items[0].email, 'cu•••@example.test');
++  assert.equal(first.items[0].codeTail, alphaCode.slice(-4));
++  assert.deepEqual(first.items[0].owner, { name: '员工 staff-a' });
++  assert.notEqual(service.version(ana), versions[0]);
++  assert.equal(service.version(ben), versions[1], '他人的动态不改变员工的事件版本');
++  assert.equal((await request(service, ben)).body.items.length, 0);
++  assert.equal((await request(service, admin)).body.items[0].id, first.items[0].id);
++  assert.equal((await request(service, superAdmin)).body.items[0].id, first.items[0].id);
++  const { id } = first.items[0], path = rechargeActivityRoute + '/' + id;
++  assert.equal((await request(service, null)).status, 401);
++  assert.equal((await request(service, ben, path)).status, 404);
++  assert.equal((await request(service, ben, path + '/read?event=1', 'POST')).status, 404);
++  assert.equal((await request(service, ana, path + '/read?event=1', 'POST', 'https://other.example.test')).status, 403);
++
++  const employeeDetail = await request(service, ana, path);
++  assert.equal(employeeDetail.body.fullCode, alphaCode);
++  assert.equal(employeeDetail.body.fullEmail, undefined);
++  assert.equal(employeeDetail.body.batchNo, 'PC-001');
++  assert.deepEqual(employeeDetail.body.events, [{ status: 'running', at: started - 100 }]);
++  const managerDetail = await request(service, admin, path);
++  assert.equal(managerDetail.body.fullEmail, 'customer@example.test');
++  assert.equal(managerDetail.body.fullCode, alphaCode);
++  assert.match(managerDetail.headers['Cache-Control'], /no-store/);
++  for (const value of [first, employeeDetail.body, managerDetail.body, h.docs.get(rechargeActivityDomain)]) {
++    assert.equal(JSON.stringify(value).includes(task.job_key), false, '查询原任务的完整凭据只留在原系统');
++  }
++  assert.equal(JSON.stringify(h.docs.get(rechargeActivityDomain)).includes(alphaCode), false);
++  assert.equal(JSON.stringify(h.docs.get(rechargeActivityDomain)).includes('customer@example.test'), false);
++
++  await request(service, ana, path + '/read?event=1', 'POST');
++  assert.equal((await request(service, ana)).body.unread, 0);
++  assert.equal((await request(service, admin)).body.unread, 1);
++  await service.collect();
++  assert.equal((await request(service, ana)).body.items[0].event, 1, '重复采集不产生新动态');
++
++  task.status = 'failed';
++  task.message = '付款结果待核实，已转人工确认，请勿重复充值，请联系客服处理。';
++  h.tick();
++  await service.collect();
++  assert.equal((await request(service, ana, path + '/read?event=1', 'POST')).status, 409);
++  const updated = (await request(service, ana)).body;
++  assert.equal(updated.unread, 1);
++  assert.deepEqual(updated.items.map(row => [row.id, row.status, row.event]), [[id, 'review', 2]]);
++
++  const restarted = h.make();
++  h.offline(true);
++  await restarted.collect();
++  const offline = (await request(restarted, ana)).body;
++  assert.equal(offline.coverage, 'unavailable');
++  assert.equal(offline.unread, 1);
++  assert.equal(offline.items[0].status, 'review');
++});
++
++test('unknown ownership stays administrator-only, and opening success is separate from the order receipt', async () => {
++  const h = harness(), service = h.make();
++  await service.collect();
++  const at = h.tick(), unowned = native(job(at - 1000, 'u1'), otherCode, {
++    progress: 10, token_preview: 'invalid-token-preview...'
++  });
++  const ownerTask = native(job(at - 1500, 'b1'), betaCode.toLowerCase(), { status: 'success', progress: 100 });
++  const prior = native(job(start - 10_000, 'history'), alphaCode, { status: 'success', progress: 100 });
++  h.nativeRows.push(unowned, ownerTask, prior);
++  await service.collect();
++  const all = (await request(service, admin)).body.items;
++  assert.equal(all.length, 2);
++  assert.deepEqual([all[0].owner, all[0].plan, all[0].email], [null, 'Pro 500', '']);
++  assert.equal((await request(service, ana)).body.items.length, 0);
++  const [own] = (await request(service, ben)).body.items;
++  assert.equal(own.status, 'success');
++  const path = rechargeActivityRoute + '/' + own.id;
++  assert.equal((await request(service, ben, path)).body.fullCode, betaCode, '沿用原领取记录的码值');
++  assert.equal((await request(service, ben, path)).body.orderSynced, false);
++  h.docs.set('order-sync', { version: 1, data: { rows: [{ jobKey: ownerTask.job_key, orderNo: 'fixture-order' }] } });
++  assert.equal((await request(service, ben, path)).body.orderSynced, true);
++  assert.equal((await request(service, ben, rechargeActivityRoute + '/' + all[0].id)).status, 404);
++
++  const revoked = h.make({ getActor: () => actor(admin.id, 'employee') });
++  assert.equal((await request(revoked, admin, path)).status, 403, '返回完整字段前复查实时角色');
++});
++
++test('a task that leaves the recent batch is reconciled by its saved reference without publishing old tasks', async () => {
++  const h = harness(), service = h.make();
++  await service.collect();
++  const at = h.tick(), task = native(job(at - 1000, 'running'), alphaCode, { progress: 8 });
++  h.nativeRows.push(task);
++  await service.collect();
++  const [first] = (await request(service, ana)).body.items;
++  assert.equal(first.status, 'running');
++
++  const later = h.tick(3 * 60_000);
++  const filler = Array.from({ length: 100 }, (_, i) => native(job(later - i * 25, 'f' + i), '[checkout-debug]'));
++  h.nativeRows.unshift(...filler);
++  task.status = 'success';
++  task.progress = 100;
++  // The process restarts with the task reference, without the raw upstream identifier.
++  const restarted = h.make();
++  await restarted.collect();
++  let row = (await request(restarted, ana)).body.items[0];
++  assert.deepEqual([row.id, row.status, row.event], [first.id, 'success', 2]);
++  assert(h.calls.includes('/api/admin/sessions?limit=100&offset=100'));
++
++  const next = native(job(later + 1000, 'stillrun'), alphaCode, { progress: 8 });
++  h.nativeRows.unshift(next);
++  h.tick();
++  await restarted.collect();
++  row = (await request(restarted, ana)).body.items[0];
++  assert.equal(row.status, 'running');
++  h.tick(3 * 60_000);
++  await restarted.collect();
++  const end = h.tick(10_000);
++  h.nativeRows.unshift(...Array.from({ length: 100 }, (_, i) => native(job(end - i * 1000, 'n' + i), '[checkout-debug]')));
++  next.status = 'failed';
++  next.message = '该账号无激活权限';
++  await restarted.collect();
++  const finished = (await request(restarted, ana)).body.items.find(item => item.id === row.id);
++  assert.equal(finished.status, 'failed');
++  assert(h.calls.includes('/api/admin/sessions?limit=10&offset=0&search=' + row.jobTail));
++});
