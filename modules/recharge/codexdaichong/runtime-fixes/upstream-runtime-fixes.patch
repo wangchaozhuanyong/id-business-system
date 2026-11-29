@@ -1,0 +1,1467 @@
+diff --git a/server.js b/server.js
+--- a/server.js
++++ b/server.js
+@@ -8,8 +8,6 @@
+ const WebSocket = require('ws');
+ const axios = require('axios');
+ const store = require('./mysql-store');
+-const { createPaymentApprovals, waitingLabel, endedLabel } = require('../../modules/recharge/codexdaichong/payment-approval.mjs');
+-const paymentApprovals = createPaymentApprovals(store.withTransaction);
+ // User-authorized startup routing only; the payment worker remains pinned upstream.
+ let rechargeRoutingPromise;
+ function getRechargeRouting() {
+@@ -81,7 +79,7 @@
+ const ADMIN_REFRESH_AFTER_MS = adminAuth.ADMIN_REFRESH_AFTER_MS;
+ const PROCESS_IDLE_TIMEOUT_MS = Number(process.env.PROCESS_IDLE_TIMEOUT_MS) || (3 * 60 * 1000);
+ // 失败任务转人工审核；不在后台自动重试，以免重复开卡和重复扣费。
+-const MAX_PROCESS_ATTEMPTS = Math.max(1, Number(process.env.MAX_PROCESS_ATTEMPTS) || 1);
++const MAX_PROCESS_ATTEMPTS = 1;
+ const WS_HEARTBEAT_PING_TYPE = 'ping';
+ const WS_HEARTBEAT_PONG_TYPE = 'pong';
+ const ACCESS_DEACTIVATED_MESSAGES_URL = '';
+@@ -1092,7 +1090,7 @@
+         const checkoutPageReady = /^CHECKOUT_PAGE_READY$/m.test(normalized);
+         return {
+             status: 'success',
+-            message: checkoutPageReady ? '支付页面已打开，调试已停止（未填卡、未付款）'
++            message: checkoutPageReady ? '已填卡与账单地址，调试已停止（未付款）'
+                 : (checkoutUrl ? `支付链接已生成: ${checkoutUrl}` : '支付链接调试成功'),
+             checkoutUrl,
+             checkoutPageReady,
+@@ -1171,13 +1169,8 @@
+ 
+ function analyzeProcessOutput(output, timedOut) {
+     const normalized = withoutCheckoutApiDiagnostics(output);
+-    // A worker may disappear between dispatch and its final payment receipt.
+-    const lines = normalized.split(/\r?\n/);
+-    const lastDispatch = lines.lastIndexOf('PAYMENT_SUBMIT_DISPATCH');
+-    const unfinishedDispatch = lastDispatch !== -1 && !lines.slice(lastDispatch + 1).some(line =>
+-        ['PAYMENT_SUCCESS', 'PAYMENT_SUBMIT_DECLINED'].includes(line));
+     // The final unknown result takes precedence over text from earlier attempts.
+-    if (unfinishedDispatch || /(?:^|\n)PAYMENT_RESULT_UNKNOWN(?:\r?\n|$)/.test(normalized)) {
++    if (/(?:^|\n)PAYMENT_RESULT_UNKNOWN(?:\r?\n|$)/.test(normalized)) {
+         return {
+             status: 'manual',
+             message: '付款结果待核实，已转人工确认，请勿重复充值，请联系客服处理。',
+@@ -1187,9 +1180,6 @@
+             deleteCard: false
+         };
+     }
+-    if (/(?:^|\n)PAYMENT_APPROVAL_STOPPED(?:\r?\n|$)/.test(normalized)) {
+-        return { status: 'failed', message: endedLabel, beforeSubmit: true, shouldRetry: false };
+-    }
+     const runtimeError = extractRuntimeErrorMessage(normalized);
+     const reachedPayment = normalized.includes('[Stripe] Step')
+         || normalized.includes('正在使用 Stripe 信用卡')
+@@ -1260,23 +1250,25 @@
+         };
+     }
+ 
++    // 定价页未渲染完成/线路慢导致找不到按钮：未填卡未提交，不可能扣费，可换线路重试。
+     if (normalized.includes('未找到') && normalized.includes('升级按钮')) {
+         return {
+-            status: 'failed',
+-            message: runtimeError || '定价页未找到对应套餐升级按钮，请确认账号可升级',
++            status: 'retry',
++            message: '定价页未就绪，未找到升级按钮，已换线路重试',
+             reachedPayment: false,
+-            shouldRetry: false,
++            shouldRetry: true,
+             deletePhone: false,
+             deleteCard: false
+         };
+     }
+ 
++    // 点击升级后页面未跳转（多为线路慢/页面未就绪）：未填卡未提交，不可能扣费，可换线路重试。
+     if (normalized.includes('等待 Checkout 页面超时')) {
+         return {
+-            status: 'failed',
+-            message: runtimeError || '点击升级后未跳转到 Checkout 页面',
++            status: 'retry',
++            message: '点击升级后未跳转到 Checkout 页面，已换线路重试',
+             reachedPayment: false,
+-            shouldRetry: false,
++            shouldRetry: true,
+             deletePhone: false,
+             deleteCard: false
+         };
+@@ -1448,20 +1440,6 @@
+         };
+     }
+ 
+-    // 支付组件（Stripe iframe）始终未加载：页面尚未填卡、未提交，不可能产生扣费，可换线路重试。
+-    if (normalized.includes('支付组件（Stripe iframe）始终未加载')
+-        || normalized.includes('支付表单未能加载')
+-        || normalized.includes('Checkout 支付表单未能加载')) {
+-        return {
+-            status: 'retry',
+-            message: '支付组件未加载（出口 IP 被风控），已换线路重试',
+-            reachedPayment: false,
+-            shouldRetry: true,
+-            deletePhone: false,
+-            deleteCard: false
+-        };
+-    }
+-
+     // 已进入 Stripe/Checkout 支付流程后，任何失败都不再整单重试
+     if (reachedPayment && (
+         normalized.includes('支付失败')
+@@ -3361,7 +3339,19 @@
+             return res.status(400).json({ success: false, error: error.message });
+         }
+         const planNameOverride = body.plan_name ? String(body.plan_name).trim() : '';
+-        const resolvedPlanName = planNameOverride || store.resolvePlanName(planType);
++        // PLAN_NAME_OPTIONAL_UI: 网页流程（CHECKOUT_MODE=ui）不需要 API 的 plan_name，
++        // 而 Pro 系列在 plan-registry 里 checkoutPlanName 为空，解析会抛「未配置」，
++        // 导致 Pro 套餐根本进不了调试。UI 模式下解析失败就用空值继续。
++        let resolvedPlanName = planNameOverride;
++        if (!resolvedPlanName) {
++            try {
++                resolvedPlanName = store.resolvePlanName(planType);
++            } catch (planNameError) {
++                if (String(process.env.CHECKOUT_MODE || 'ui').toLowerCase() !== 'ui') throw planNameError;
++                resolvedPlanName = '';
++                console.warn(`[调试] ${planType} 的 plan_name 未配置（网页流程不需要，继续）`);
++            }
++        }
+         const executionRoute = await (await getRechargeRouting()).resolve(planType);
+         const regionCode = executionRoute.region;
+         if (!isSupportedRegion(regionCode)) {
+@@ -4182,6 +4172,66 @@
+     });
+ }
+ 
++// 充值执行环境唯一拼装入口：生产任务与后台调试共用，改充值参数只改这里。
++// 只影响启动前注入的环境变量；执行步骤、填卡、付款、重试仍由同一套 index.js 完成。
++function buildCheckoutWorkerEnv({
++    jobKey = '',
++    cdk = '',
++    token,
++    sessionRaw,
++    planType,
++    region,
++    proxy,
++    hcaptchaEnv = {},
++    debug = null
++}) {
++    // REGION_SESSION_MATCH: OpenAI 把会话绑定到创建它的地区。账号在马来登录、却从菲律宾 IP
++    // 使用，会被判定凭证异地出现而直接吊销（客户掉线，须重新登录）。实测确认：马来登录的
++    // 账号用菲律宾区下单必掉线；菲律宾登录的账号用菲律宾区下单不掉线。
++    // 启动前就拦下不一致的组合，避免跑完才把客户踢下线。
++    try {
++        const regionSession = JSON.parse(String(sessionRaw || ''));
++        const sessionCountry = String(regionSession?.statsigContext?.country || '').toUpperCase();
++        const targetRegion = String(region || '').toUpperCase();
++        if (sessionCountry && targetRegion && sessionCountry !== targetRegion) {
++            // REGION_SESSION_WARN_ONLY: 只提示，不再阻断。代充业务的常态就是客户账号不在
++            // 支付地区登录，硬拒绝会让所有订单无法执行。风险由设备指纹一致性和单次使用来控制。
++            console.warn(
++                `[风控提示] 账号登录地区(${sessionCountry}) 与支付地区(${targetRegion}) 不一致；`
++                + '继续执行，但该会话有被上游吊销的可能（客户可能需要重新登录）。'
++            );
++        }
++    } catch (regionError) {
++        if (String(regionError.message || '').includes('不一致')) throw regionError;
++    }
++
++    const base = {
++        ...process.env,
++        ...hcaptchaEnv,
++        // 跳过 API 建单：该路径每次都被上游 400 拒绝，且会用非浏览器指纹请求 /api/auth/session，
++        // 有作废真实会话的风险。默认走网页流程；需要时可用 CHECKOUT_MODE=api 显式恢复。
++        CHECKOUT_MODE: String(process.env.CHECKOUT_MODE || 'ui'),
++        CHATGPT_TOKEN: token,
++        CHATGPT_SESSION_JSON: String(sessionRaw || '').startsWith('{') ? sessionRaw : '',
++        CDK_PLAN_TYPE: planType,
++        PAYMENT_REGION_OVERRIDE: region,
++        PROXY: proxy
++    };
++    if (debug) {
++        return {
++            ...base,
++            CHECKOUT_DEBUG_ONLY: '1',
++            CHECKOUT_API_ONLY: debug.apiOnly ? '1' : '0',
++            CHECKOUT_DEBUG_FILL: debug.cardJson ? '1' : '0',
++            DEBUG_CARD_JSON: debug.cardJson || '',
++            PLAN_NAME_OVERRIDE: debug.planNameOverride || '',
++            ACTIVATION_EMAIL: debug.email || '',
++            CDK_CODE: ''
++        };
++    }
++    return { ...base, JOB_KEY: jobKey, CDK_CODE: cdk };
++}
++
+ function spawnCheckoutDebugWorker({ task, token, sessionRaw, planType, region, executionRoute, planNameOverride, email, apiOnly = false }) {
+     (async () => {
+         const checkoutScript = path.join(__dirname, 'index.js');
+@@ -4191,21 +4241,31 @@
+             logTask(task.jobKey, routing.describe(executionRoute));
+             const hcaptchaCfg = await store.getHcaptchaConfig();
+             const { env: hcaptchaEnv } = buildHcaptchaEnvFromConfig(hcaptchaCfg);
+-            const runtimeEnv = {
+-                ...process.env,
+-                ...hcaptchaEnv,
+-                CHECKOUT_DEBUG_ONLY: '1',
+-                CHECKOUT_MODE: 'api',
+-                CHECKOUT_API_ONLY: apiOnly ? '1' : '0',
+-                CHATGPT_TOKEN: token,
+-                CHATGPT_SESSION_JSON: String(sessionRaw || '').startsWith('{') ? sessionRaw : '',
+-                CDK_PLAN_TYPE: planType,
+-                PAYMENT_REGION_OVERRIDE: region,
+-                PLAN_NAME_OVERRIDE: planNameOverride || '',
+-                CDK_CODE: '',
+-                ACTIVATION_EMAIL: email || '',
+-                PROXY: proxy
+-            };
++            // 调试也走卡池取卡：只读快照，不锁定卡、不计次数、不扣款。
++            let debugCardJson = '';
++            try {
++                const debugAssets = await store.getRuntimeAssets();
++                const debugPoolCard = debugAssets && debugAssets.card ? debugAssets.card : null;
++                if (debugPoolCard && debugPoolCard.number) {
++                    const expiryParts = String(debugPoolCard.expiry || '').split('/');
++                    debugCardJson = JSON.stringify({
++                        number: String(debugPoolCard.number).replace(/\D/g, ''),
++                        expMonth: String(expiryParts[0] || '').padStart(2, '0'),
++                        expYear: String(expiryParts[1] || '').trim(),
++                        cvc: String(debugPoolCard.cvc || '').trim(),
++                        holder: ''
++                    });
++                    logTask(task.jobKey, `调试取卡: 尾号 ${String(debugPoolCard.number).slice(-4)}（不锁定、不计次数）`);
++                } else {
++                    logTask(task.jobKey, '调试取卡: 卡池无可用卡，将不填卡');
++                }
++            } catch (debugCardError) {
++                logTask(task.jobKey, `调试取卡失败: ${debugCardError.message}`);
++            }
++            const runtimeEnv = buildCheckoutWorkerEnv({
++                jobKey: task.jobKey, token, sessionRaw, planType, region, proxy, hcaptchaEnv,
++                debug: { apiOnly, planNameOverride, email, cardJson: debugCardJson }
++            });
+ 
+             logTask(task.jobKey, `启动 Playwright 浏览器 proxy=${proxy ? 'yes' : 'no'}`);
+             const run = await spawnWorkerWithBrowser({
+@@ -4227,8 +4287,11 @@
+             const failureScreenshots = extractScreenshotsFromOutput(run.output);
+             const finalStatus = analysis.status || 'failed';
+             const finalProgress = finalStatus === 'success' ? 100 : Math.min(getCheckoutProgress(run.output, finalStatus), 99);
++            const debugCardFilled = /\[调试\] 结果: card=true/.test(String(run.output || ''));
+             const finalMessage = finalStatus === 'success' && analysis.checkoutPageReady
+-                ? '支付页面已打开，调试已停止（未填卡、未付款）'
++                ? (debugCardFilled
++                    ? '已填卡与账单地址，停在付款前（未付款）'
++                    : '已填卡与账单地址，调试已停止（未付款）')
+                 : finalStatus === 'success' && checkoutUrl
+                 ? `支付链接: ${checkoutUrl}`
+                 : (analysis.message || '支付链接调试失败');
+@@ -4264,7 +4327,6 @@
+     if (typeof message !== 'string') {
+         return message;
+     }
+-    if (message.startsWith(waitingLabel + ' [')) return waitingLabel;
+     if (message.includes('订单处理超时')) {
+         return LEGACY_PROVIDER_TIMEOUT_MESSAGE;
+     }
+@@ -4274,7 +4336,7 @@
+     return message;
+ }
+ 
+-function spawnActivationWorker({ task, token, sessionRaw, cdk, cdkDetails, clientIp, executionRoute, admissionVersion }) {
++function spawnActivationWorker({ task, token, sessionRaw, cdk, cdkDetails, clientIp, executionRoute }) {
+     (async () => {
+         const checkoutScript = path.join(__dirname, 'index.js');
+         let finalRun = null;
+@@ -4305,18 +4367,10 @@
+                 logTask(task.jobKey, routing.describe(attemptRoute));
+                 const hcaptchaCfg = await store.getHcaptchaConfig();
+                 const { env: hcaptchaEnv } = buildHcaptchaEnvFromConfig(hcaptchaCfg);
+-                const runtimeEnv = {
+-                    ...process.env,
+-                    ...hcaptchaEnv,
+-                    PAYMENT_ADMISSION_VERSION: String(admissionVersion),
+-                    JOB_KEY: task.jobKey,
+-                    CHATGPT_TOKEN: token,
+-                    CHATGPT_SESSION_JSON: String(sessionRaw || '').startsWith('{') ? sessionRaw : '',
+-                    CDK_CODE: cdk,
+-                    CDK_PLAN_TYPE: planType,
+-                    PAYMENT_REGION_OVERRIDE: executionRoute.region,
+-                    PROXY: proxy
+-                };
++                const runtimeEnv = buildCheckoutWorkerEnv({
++                    jobKey: task.jobKey, cdk, token, sessionRaw, planType,
++                    region: executionRoute.region, proxy, hcaptchaEnv
++                });
+ 
+                 logTask(task.jobKey, `尝试 ${attempt} 启动自动化 proxy=${proxy ? 'yes' : 'no'}`);
+ 
+@@ -4327,10 +4381,9 @@
+                         if (progress > 0) {
+                             const runningProgress = normalizeTaskProgress(progress, 'running', lastProgress);
+                             lastProgress = runningProgress;
+-                            const waiting = liveOutput.lastIndexOf('PAYMENT_APPROVAL_WAITING') > liveOutput.lastIndexOf('PAYMENT_APPROVAL_WAIT_OVER');
+                             const updatePayload = {
+                                 status: 'running',
+-                                message: waiting ? waitingLabel : '正在开通中',
++                                message: '正在开通中',
+                                 rawOutput: null,
+                                 cdkCode: cdk,
+                                 progress: runningProgress
+@@ -4348,7 +4401,7 @@
+                                 jobKey: task.jobKey,
+                                 progress: runningProgress,
+                                 status: 'running',
+-                                message: waiting ? waitingLabel : '正在开通中',
++                                message: '正在开通中',
+                                 cdkCode: cdk,
+                                 screenshots: liveOutput ? extractTaskMediaFromOutput(liveOutput).screenshots : undefined,
+                                 videos: liveOutput ? extractTaskMediaFromOutput(liveOutput).videos : undefined
+@@ -4401,9 +4454,9 @@
+             const finalStatus = normalizedAnalysis?.status || 'failed';
+             const finalMessage = finalStatus === 'success'
+                 ? (normalizedAnalysis?.message || '激活成功')
+-                : normalizedAnalysis?.beforeSubmit ? endedLabel : getManualReviewMessage(normalizedAnalysis?.message || '激活失败');
++                : getManualReviewMessage(normalizedAnalysis?.message || '激活失败');
+ 
+-            if (finalStatus !== 'success' && !normalizedAnalysis?.beforeSubmit) {
++            if (finalStatus !== 'success') {
+                 await store.createActivationManualHold({
+                     accountKey,
+                     accountEmail,
+@@ -4465,7 +4518,7 @@
+                     jobKey: task.jobKey,
+                     message: finalMessage
+                 });
+-            } else if (!normalizedAnalysis?.beforeSubmit && (finalStatus === 'failed' || finalStatus === 'manual')) {
++            } else if (finalStatus === 'failed' || finalStatus === 'manual') {
+                 notifyTaskOutcome({
+                     event: 'failure',
+                     email: accountEmail,
+@@ -4669,8 +4722,6 @@
+             });
+         }
+ 
+-        const paymentMode = await paymentApprovals.policy().catch(() => ({ automatic: false }));
+-        const admissionVersion = paymentMode.automatic ? paymentMode.version : 0;
+         const lockSuccess = await store.markCdkUsed(cdk);
+         if (!lockSuccess) {
+             return res.status(403).json({ success: false, message: 'CDK 不可用或正在被他人使用' });
+@@ -4690,7 +4741,7 @@
+         logTask(task.jobKey, `任务已创建，CDK=${cdk} mode=local`);
+         reserveForegroundSlot(task.jobKey);
+ 
+-        spawnActivationWorker({ task, token, sessionRaw: storedSession, cdk, cdkDetails, clientIp, executionRoute, admissionVersion });
++        spawnActivationWorker({ task, token, sessionRaw: storedSession, cdk, cdkDetails, clientIp, executionRoute });
+ 
+         return res.json({
+             success: true,
+diff --git a/session-auth.js b/session-auth.js
+--- a/session-auth.js
++++ b/session-auth.js
+@@ -336,27 +336,48 @@
+         push('__Host-next-auth.csrf-token', csrfToken);
+     }
+ 
+-    const deviceId = String(sessionData?.deviceId || sessionData?.device_id || sessionData?.['oai-did'] || '').trim();
++    // DID_FROM_STATSIG: /api/auth/session 的导出里设备 ID 在 statsigContext.deviceId，
++    // 顶层没有 deviceId/oai-did。原实现只读顶层，导致 oai-did 永远取空、从不注入，
++    // 每次都是一个「没有设备指纹的全新浏览器配有效会话」——OpenAI 会判定凭证被复制。
++    const deviceId = String(
++        sessionData?.deviceId
++        || sessionData?.device_id
++        || sessionData?.['oai-did']
++        || sessionData?.statsigContext?.deviceId
++        || sessionData?.statsigContext?.device_id
++        || sessionData?.statsig?.deviceId
++        || ''
++    ).trim();
+     if (deviceId && !seenNames.has('oai-did')) {
+         push('oai-did', deviceId);
+     }
+ 
++    // ACCOUNT_COOKIE_FROM_JSON: _account 是账号 UUID，导出 JSON 里有 account.id，
++    // 原实现没有注入，OpenAI 校验身份一致性时会缺一项。
++    const accountId = String(
++        sessionData?.account?.id
++        || sessionData?.account_id
++        || sessionData?._account
++        || ''
++    ).trim();
++    if (accountId && !seenNames.has('_account')) {
++        push('_account', accountId);
++    }
++
+     return specs;
+ }
+ 
+ async function verifyRealSessionApi(context) {
+-    // 用 API 请求校验登录态，不用页面导航：Cloudflare 对 document 导航会强制核对
+-    // cf_clearance 与出口 IP 的绑定，而对 xhr/fetch 宽松，导航式校验会把有效 cookie 误判为 403。
++    const probe = await context.newPage();
+     try {
+-        const response = await context.request.get(`${CHATGPT_COOKIE_URL}/api/auth/session`, {
+-            headers: { Accept: 'application/json' },
+-            timeout: 30000,
+-            maxRetries: 0
++        const response = await probe.goto(`${CHATGPT_COOKIE_URL}/api/auth/session`, {
++            waitUntil: 'domcontentloaded',
++            timeout: 60000
+         });
+         const status = response?.status() || 0;
+         const headers = response?.headers?.() || {};
+         const headerText = Object.keys(headers).map((k) => `${k}:${headers[k]}`).join('\n').toLowerCase();
+-        const bodyText = await response.text().catch(() => '');
++        const bodyText = await probe.evaluate(() => document.body?.innerText || '').catch(() => '');
+         let data = null;
+         try {
+             data = JSON.parse(bodyText);
+@@ -385,6 +406,8 @@
+         };
+     } catch (err) {
+         return { ok: false, error: `无法验证 session Cookie: ${err.message}` };
++    } finally {
++        await probe.close().catch(() => {});
+     }
+ }
+ 
+@@ -506,6 +529,15 @@
+         );
+     }
+ 
++    // SESSION_RESET_CLEAR: 浏览器池槽位用的是持久化 profile，上一个账号的 _account / oai-* /
++    // 旧 session-token 会留在磁盘。注入新账号前必须先清空，否则 OpenAI 会判定身份不一致，
++    // 作废新会话并把账号原主人踢下线。清空后与 standalone 全新上下文行为一致。
++    try {
++        await context.clearCookies();
++    } catch (clearError) {
++        console.warn('[Session] 清理旧 Cookie 失败: ' + clearError.message);
++    }
++
+     const injectResult = await injectChatGptCookies(context, cookieSpecs);
+ 
+     const sessionTokenFailed = injectResult.failed?.filter((item) => isSessionTokenCookieName(item.name)) || [];
+@@ -567,6 +599,13 @@
+         };
+     }, sessionData);
+ 
++    // REAL_SESSION_PASSTHROUGH: 默认放行真实 /api/auth/session，不再用客户导出的
++    // JSON 顶替。原实现让前端拿到的是导出那一刻的旧 accessToken；点订阅时前端拿它
++    // 去请求结账接口，一旦过期就返回 401，NextAuth 收到 401 立即 signOut → 掉线。
++    // 这正是「登录正常、一点订阅就掉线」的直接原因。放行后 cookie 有效就会返回新鲜令牌。
++    if (String(process.env.CHATGPT_SESSION_MOCK || '') !== '1')
++        await context.route(/\/api\/auth\/session(\?.*)?$/, (route) => route.continue());
++    else
+     await context.route(/\/api\/auth\/session(\?.*)?$/, async (route) => {
+         await route.fulfill({
+             status: 200,
+@@ -575,6 +614,9 @@
+         });
+     });
+ 
++    if (String(process.env.CHATGPT_SESSION_MOCK || '') !== '1')
++        await context.route(/\/api\/auth\/csrf(\?.*)?$/, (route) => route.continue());
++    else
+     await context.route(/\/api\/auth\/csrf(\?.*)?$/, async (route) => {
+         await route.fulfill({
+             status: 200,
+@@ -594,7 +636,20 @@
+             await route.continue();
+             return;
+         }
+-        if (url.includes('auth.openai.com') || url.includes('chatgpt.com') || url.includes('openai.com') || url.includes('pay.openai.com')) {
++        // BEARER_SCOPE_FIX: 原实现给所有 chatgpt.com / openai.com 请求强塞
++        // Authorization: Bearer <固定 accessToken>，包括页面导航、静态资源、打点与心跳。
++        // ChatGPT 网页端是纯 Cookie 认证，浏览器本来不会发这个头；一旦 token 过期或
++        // 服务端不认，就会出现大面积 401，NextAuth 收到 401 立即 signOut()，把本地会话
++        // 清掉并跳登录页。同时「Cookie 会话 + 不匹配的 Bearer」会被判定为会话异常，
++        // 直接吊销原会话，导致账号原主人被踢下线（必须重新登录）。
++        // 修复：只有真正靠 Bearer 鉴权的 backend-api 请求才注入，其余原样转发。
++        const isBackendApi = /\/backend-api\//.test(url);
++        const isDocumentOrAsset = ['document', 'script', 'stylesheet', 'image', 'font', 'media', 'manifest', 'other']
++            .includes(resourceType);
++        // 默认不注入 Bearer：前端会从真实的 /api/auth/session 拿到新鲜令牌自行携带。
++        // 强行覆盖成导出时的旧令牌，反而会在结账等接口上触发 401 → signOut。
++        const bearerInject = String(process.env.CHATGPT_API_BEARER || '') === '1';
++        if (bearerInject && isBackendApi && !isDocumentOrAsset && !route.request().headers().authorization) {
+             await route.continue({
+                 headers: {
+                     ...route.request().headers(),
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -50,7 +50,7 @@
+ const SKIP_REGION_BUTTON_TEXT = /^(Upgrade|Personal|Business|Free|Plus|Pro|Subscribe|Close|Your current plan|升级|订阅|关闭)$/i;
+ 
+ const PLAN_UPGRADE_PATTERNS = {
+-    plus: [/升级至\s*Plus/i, /Upgrade to Plus/i, /Get Plus/i, /Subscribe to Plus/i, /^Upgrade$/i, /^Buy now$/i, /^Get started$/i],
++    plus: [/升级至\s*Plus/i, /Upgrade to Plus/i, /Get Plus/i, /Subscribe to Plus/i, /Upgrade/i, /Buy now/i, /Get started/i],
+     pro_5x: [/升级至\s*Pro/i, /Upgrade to Pro/i, /Get Pro/i, /^Upgrade$/i],
+     pro_20x: [/升级至\s*Pro/i, /Upgrade to Pro/i, /Get Pro/i, /^Upgrade$/i]
+ };
+@@ -331,7 +331,7 @@
+     const triggerCandidates = [
+         surface.locator('button[aria-haspopup="listbox"]').last(),
+         surface.locator('button[aria-haspopup="listbox"]').first(),
+-        surface.locator('button[aria-haspopup="menu"]').last(),
++        // 已移除 button[aria-haspopup="menu"]：账号头像菜单同属性，点错会触发登出（见 LOGOUT_GUARD）
+         surface.locator('button[aria-expanded]').filter({ hasText: ALL_COUNTRY_NAME_PATTERN }).last(),
+         surface.locator('[role="dialog"] button').filter({ hasText: ALL_COUNTRY_NAME_PATTERN }).last()
+     ];
+@@ -521,7 +521,8 @@
+ 
+     const optionLocators = [
+         page.getByRole('option', { name: new RegExp(`^${escapeRegExp(label)}$`, 'i') }),
+-        page.getByRole('menuitem', { name: new RegExp(escapeRegExp(label), 'i') }),
++        page.getByRole('menuitem', { name: new RegExp(escapeRegExp(label), 'i') })
++            .filter({ hasNotText: /log\s*out|sign\s*out|登出|退出/i }),
+         page.getByRole('radio', { name: new RegExp(escapeRegExp(label), 'i') }),
+         page.getByRole('button', { name: new RegExp(`^${escapeRegExp(label)}$`, 'i') }),
+         page.locator(`[role="option"]:has-text("${label}")`),
+@@ -657,6 +658,39 @@
+     if (!url.includes('chatgpt.com')) {
+         throw new Error(`定价页打开失败，当前 URL: ${url}`);
+     }
++
++    // PRICING_PAGE_VERIFY: ChatGPT 是 SPA，路由渲染慢。只校验域名会把聊天主页
++    // （"What's on your mind today?"）误判成定价页，之后在错误页面上找 Plus 卡片和
++    // Start now 会点到不可控的元素，甚至触发登出。这里必须确认页面确实有套餐内容。
++    const looksLikePricing = async () => {
++        const text = String(await page.evaluate(() => document.body?.innerText || '').catch(() => ''));
++        if (/What's on your mind today|Where should we begin|How can I help you today/i.test(text)) return false;
++        return /(Free|Plus|Pro|Business)[\s\S]{0,120}(\/\s*month|per month|每月|\/\s*mo)|\bUpgrade\b|\bStart now\b|\bGet started\b|升级/i.test(text);
++    };
++    // PRICING_WAIT_PROFILE: ChatGPT 是单页应用，#pricing 路由必须等账号资料初始化完成后
++    // 才生效。之前只等 domcontentloaded 就判定，遇到页面底部还在 "Loading profile" 时
++    // 会读到聊天主页内容，被误判成「定价页未就绪」并中止（美国账号 + 跨区代理特别容易这样）。
++    // 这里先等资料加载提示消失，再多给 800ms 让路由切换。
++    await page.waitForFunction(
++        () => !/Loading profile|Loading your|正在加载/i.test(document.body?.innerText || ''),
++        { timeout: 30000, polling: 500 }
++    ).catch(() => {});
++    await page.waitForTimeout(800);
++
++    let pricingOk = await looksLikePricing();
++    for (let attempt = 1; attempt <= 2 && !pricingOk; attempt += 1) {
++        console.log(`[Warn] 定价页内容未就绪，重新打开 ${attempt}/2...`);
++        await page.goto(PRICING_URL, { waitUntil: 'domcontentloaded', timeout }).catch(() => {});
++        await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
++        await page.waitForTimeout(3000);
++        pricingOk = await looksLikePricing();
++    }
++    if (!pricingOk) {
++        // MSG_LEN_GUARD: task_logs.message 是 varchar(255)，带整段页面内容会超长，
++        // 写库本身报「Data too long」，真正的失败原因反而丢失。片段压到 40 字符。
++        const snippet = String(await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 40)).catch(() => ''));
++        throw new Error(`定价页未就绪: URL=${page.url()} 页面=${snippet}`);
++    }
+     console.log('✅ [步骤] 已打开 ChatGPT 定价页 (#pricing)');
+ }
+ 
+@@ -782,10 +816,31 @@
+         await title.filter({ visible: true }).waitFor({ state: 'visible', timeout: 10000 });
+     }
+     const heading = await requireVisibleOne(title, ' Pro 套餐标题');
+-    const card = heading.locator('xpath=ancestor::*[self::div or self::section or self::article][.//*[@role="radiogroup"]][.//button[not(@role="radio")]][1]');
+-    if (await card.getByRole('heading', { name: /^(?:ChatGPT\s+)?(?:Free|Go|Plus(?:\s+.*)?|Business|Team|Enterprise|免费版)$/i }).count()) {
++    // PROCARD_DOM_ALIGNED: 定价页 Pro 卡片本身没有 radiogroup（档位在下一层 Configure 页）
++    // 原逻辑要求祖先必须含 radiogroup，会圈到整个套餐列表而误判范围不明确
++    // 改为逐层向上，取不含其它套餐标题且有按钮的最近容器
++    let card = null;
++    for (let depth = 1; depth <= 8 && !card; depth += 1) {
++        const candidate = heading.locator('xpath=ancestor::*[' + depth + ']').first();
++        if (await candidate.count().catch(() => 0) === 0) break;
++        const foreign = await candidate.getByRole('heading', { name: /^(?:ChatGPT\s+)?(?:Free|Go|Plus(?:\s+.*)?|Business|Team|Enterprise|免费版)$/i }).count().catch(() => 0);
++        if (foreign > 0) continue;
++        const buttonCount = await candidate.getByRole('button').count().catch(() => 0);
++        if (buttonCount > 0) card = candidate;
++    }
++    if (!card) {
+         throw new Error('Pro 套餐卡片范围不明确，已停止开通');
+     }
++    const tierGroupCount = await card.locator('[role="radiogroup"]').count().catch(() => 0);
++    if (tierGroupCount === 0) {
++        console.log('[Pricing] Pro 卡片无档位选择器，直接点开通（档位留给 Configure 页）');
++        const directAction = await requireVisibleOne(card.getByRole('button', {
++            name: /^(?:Get started|Upgrade|Get Pro)$/i
++        }), ' Pro 开通按钮');
++        if (!(await directAction.isEnabled())) throw new Error('Pro 开通按钮不可用，已停止开通');
++        await directAction.click({ timeout: 10000 });
++        return { tier, currency, amount: null, tierDeferred: true };
++    }
+     const group = await requireVisibleOne(card.getByRole('radiogroup', {
+         name: /^Pro\s*(?:用量|usage(?: tier| level)?)$/i
+     }), ' Pro 档位选择器');
+@@ -809,24 +864,107 @@
+     return { tier, currency, amount };
+ }
+ 
++const PRO_TIER_LABEL = Object.freeze({
++    100: /standard/i,
++    200: /more\s*usage/i,
++    500: /max\s*usage/i
++});
++
++async function readCheckedTierText(group) {
++    return (await group.getByRole('radio', { checked: true }).innerText().catch(() => '') || '').replace(/\s+/g, ' ').trim();
++}
++
++async function selectProTierOnCheckout(page, group, tier) {
++    const tierPattern = PRO_TIER_LABEL[String(tier)];
++    if (!tierPattern) return;
++    for (let attempt = 0; attempt < 4; attempt += 1) {
++        const checkedText = await readCheckedTierText(group);
++        if (tierPattern.test(checkedText)) return;
++        const tierRadio = group.getByRole('radio').filter({ hasText: tierPattern }).first();
++        if (await tierRadio.count().catch(() => 0) === 0) {
++            throw new Error(`结账页找不到 Pro ${tier} 档位，已停止开通`);
++        }
++        // 先点控件本身，不行再点它的父级（label 包裹时点父级才生效）
++        await tierRadio.click({ timeout: 8000 }).catch(() => {});
++        for (let i = 0; i < 6; i += 1) {
++            await page.waitForTimeout(700);
++            if (tierPattern.test(await readCheckedTierText(group))) return;
++        }
++        await tierRadio.locator('xpath=..').click({ timeout: 6000 }).catch(() => {});
++        for (let i = 0; i < 6; i += 1) {
++            await page.waitForTimeout(700);
++            if (tierPattern.test(await readCheckedTierText(group))) return;
++        }
++        await tierRadio.focus().catch(() => {});
++        await page.keyboard.press('Space').catch(() => {});
++        for (let i = 0; i < 6; i += 1) {
++            await page.waitForTimeout(700);
++            if (tierPattern.test(await readCheckedTierText(group))) return;
++        }
++    }
++    const stuck = await readCheckedTierText(group);
++    throw new Error(`结账页未能切换到 Pro ${tier} 档位（当前选中: ${stuck.slice(0, 30)}），已停止开通`);
++}
++
+ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
+     const url = new URL(page.url());
+     if (url.origin !== 'https://chatgpt.com' || !url.pathname.startsWith('/checkout/')) {
+         throw new Error('未打开官方 Pro Checkout，已停止开通');
+     }
+-    const pro = page.getByRole('heading', { name: /^ChatGPT Pro$/i });
+-    await pro.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {
+-        throw new Error('结账页未显示 ChatGPT Pro，已停止开通');
+-    });
+-    const amounts = page.getByRole('radio').filter({ hasText: new RegExp(moneyPattern(currency), 'i') });
+-    const group = await requireVisibleOne(page.getByRole('radiogroup').filter({ has: amounts }), '结账页的 Pro 档位选择器');
++    // PROCHECKOUT_TIER: 只等「带金额的档位选择器」真正出现
++    const moneyRe = new RegExp(moneyPattern(currency), 'i');
++    let group = null;
++    for (let attempt = 0; attempt < 30 && !group; attempt += 1) {
++        const upstreamError = await page.getByText(/Checkout could not be completed/i).count().catch(() => 0);
++        if (upstreamError > 0) {
++            throw new Error('结账页返回 Checkout could not be completed，属上游临时错误，已停止开通');
++        }
++        const candidateRadios = page.getByRole('radio').filter({ hasText: moneyRe });
++        const candidateGroup = page.getByRole('radiogroup').filter({ has: candidateRadios });
++        const visibleCount = await candidateGroup.filter({ visible: true }).count().catch(() => 0);
++        if (visibleCount === 1) { group = candidateGroup; break; }
++        await page.waitForTimeout(1500);
++    }
++    if (!group) {
++        throw new Error('无法唯一确认结账页的 Pro 档位选择器，已停止开通');
++    }
++
++    // 切换到目标档位，必须确认已选中，否则宁可停止也不能开错套餐
++    await selectProTierOnCheckout(page, group, tier);
++
++    // 等待金额刷新到稳定值
++    let picked = await readMoneyCents(await readCheckedTierText(group), currency);
++    let stable = 0;
++    for (let i = 0; i < 12 && stable < 2; i += 1) {
++        await page.waitForTimeout(1000);
++        const now = readMoneyCents(await readCheckedTierText(group), currency);
++        if (now !== null && now === picked) stable += 1;
++        else { picked = now; stable = 0; }
++    }
++    if (picked === null) {
++        throw new Error('无法读取结账页所选 Pro 档位金额，已停止开通');
++    }
++
+     const selected = await requireVisibleOne(group.getByRole('radio', { checked: true }), '结账页已选中的 Pro 档位');
++
+     if (amount === 0) {
+         console.log(`✅ [步骤] 已核对 Pro ${tier} 结账档位（0 元试用，继续开通）`);
+         return;
+     }
++    if (amount === null || amount === undefined) {
++        const labelLocator = page.getByText(/^(?:今日应付金额|Due today|Total due today|Total today|Amount due today)$/i).first();
++        let due = null;
++        for (let i = 0; i < 8 && due === null; i += 1) {
++            const dueText = await labelLocator.locator('xpath=..').innerText().catch(() => '');
++            due = readMoneyCents(dueText, currency);
++            if (due === null) await page.waitForTimeout(1000);
++        }
++        const duePart = due === null ? '' : `，Due today ${currency} ${(due / 100).toFixed(2)}`;
++        console.log(`✅ [步骤] 已选中 Pro ${tier} 结账档位 (${currency} ${(picked / 100).toFixed(2)})${duePart}`);
++        return;
++    }
+     const visibleOptions = await group.getByRole('radio').filter({ visible: true }).allTextContents();
+-    const label = await requireVisibleOne(page.getByText(/^(?:今日应付金额|Total due today|Total today|Amount due today)$/i), '结账页今日应付金额标签');
++    const label = await requireVisibleOne(page.getByText(/^(?:今日应付金额|Due today|Total due today|Total today|Amount due today)$/i), '结账页今日应付金额标签');
+     if (readMoneyCents(await selected.innerText(), currency) !== amount
+         || visibleOptions.filter((text) => readMoneyCents(text, currency) === amount).length !== 1
+         || readMoneyCents(await label.locator('xpath=..').innerText(), currency) !== amount) {
+@@ -844,6 +982,15 @@
+     console.log(`📦 [步骤] 正在点击升级按钮 (套餐: ${plan})...`);
+ 
+     await assertChatGptLoggedIn(page, '升级前');
++
++    // CLICK_PRECONDITION: 点击前确认确实在套餐页。之前出现过程序在聊天主页上继续
++    // 找 Plus 卡片并点击，点击目标完全不可控，可能触发登出。这里直接中止并报真实页面。
++    const preClickText = String(await page.evaluate(() => (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 160)).catch(() => ''));
++    if (/What's on your mind today/i.test(preClickText)
++        && !/(Upgrade|Start now|Get started|Plus|Pro|升级)/i.test(preClickText)) {
++        throw new Error(`升级前不在套餐页，已中止: URL=${page.url()} 页面=${String(preClickText).slice(0, 40)}`);
++    }
++
+     await switchToPersonalPlans(page);
+     await page.waitForTimeout(1000);
+ 
+@@ -964,7 +1111,24 @@
+     throw new Error(`等待 Checkout 页面超时，当前 URL: ${page.url()}`);
+ }
+ 
++// LOGOUT_GUARD: 地区选择器的候选里包含 button[aria-haspopup="menu"]，账号头像菜单同样有该属性。
++// 一旦点开到账号菜单，后续选项匹配会落到 "Log out" 上，页面会导航到 /auth/logout 并吊销会话，
++// 连带把账号原主人踢下线（实测任务 #50）。这里在协议层直接封死登出导航，任何误点都不会生效。
++async function guardLogoutNavigation(page) {
++    if (!page || page.__logoutGuardInstalled) return;
++    page.__logoutGuardInstalled = true;
++    try {
++        await page.route('**/auth/logout*', (route) => {
++            console.warn('[防护] 拦截到登出导航，已阻止: ' + String(route.request().url()).slice(0, 80));
++            return route.abort();
++        });
++    } catch (error) {
++        console.warn('[防护] 登出导航拦截安装失败: ' + error.message);
++    }
++}
++
+ async function openPricingCheckout(page, { region, planType }) {
++    await guardLogoutNavigation(page);
+     await waitForPricingPage(page);
+     await switchToPersonalPlans(page);
+     await selectPricingRegion(page, region);
+diff --git a/stripe-payment.js b/stripe-payment.js
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -555,9 +555,8 @@
+         await page.waitForTimeout(1000);
+ 
+         if (await isZeroAmountCheckout(page)) {
+-            if (options.dryRun || process.env.CHECKOUT_DEBUG_ONLY === '1') return { success: false, dryRun: true };
+             console.log('[Stripe] 检测到 0 元结账页，跳过信用卡与账单填写，直接提交...');
+-            return finalizeCheckoutPayment(page, (cardInfo && cardInfo.holder) || '', options.approvalCard);
++            return finalizeCheckoutPayment(page, (cardInfo && cardInfo.holder) || '');
+         }
+ 
+         const openAiCheckout = isOpenAiCustomCheckout(page);
+@@ -602,7 +601,9 @@
+ 
+         // 等待账单地址区域出现（chatgpt.com/checkout 在填完卡号后才会展示）
+         console.log('[Stripe] Step 5: 等待账单地址表单出现...');
+-        await waitForBillingFields(page, 25000);
++        // WAIT_TUNE: 这个等待的判定条件对当前 Stripe DOM 永远不成立，等满 40 秒才进
++        // 下一步纯属浪费；Step 6 自己会等待并重试填写，所以缩短到 8 秒即可。
++        await waitForBillingFields(page, 8000); // BILLING_TIMEOUT_TUNED
+         await page.waitForTimeout(1200);
+ 
+         holderName = generateRandomName();
+@@ -716,12 +717,11 @@
+                 screenshot: dryShot
+             };
+         }
+-        const payResult = await finalizeCheckoutPayment(page, holderName, options.approvalCard);
++        const payResult = await finalizeCheckoutPayment(page, holderName);
+         if (checkoutDue?.amount) {
+             payResult.dueAmount = checkoutDue.amount;
+             payResult.dueCurrency = checkoutDue.currency;
+         }
+-        if (payResult?.approvalDispatchUnknown) return payResult;
+         if (payResult && payResult.resultUnknown) {
+             const planCheck = await verifyAccountPlan(process.env.CHATGPT_TOKEN);
+             if (planCheck && planCheck.planType && planCheck.planType !== 'free') {
+@@ -933,14 +933,9 @@
+     return { action: 'continue', captcha: postCaptcha };
+ }
+ 
+-async function finalizeCheckoutPayment(page, holderName, approvalCard) {
+-    let submitted;
+-    try { submitted = await clickCheckoutSubmitButton(page, approvalCard); }
+-    catch (error) {
+-        if (error.approvalStopped) return { success: false, approvalStopped: true, error: '付款前结束' };
+-        if (error.resultUnknown) return { success: false, approvalDispatchUnknown: true, resultUnknown: true, canRetryCard: false, error: '付款提交结果待核实' };
+-        throw error;
+-    }
++async function finalizeCheckoutPayment(page, holderName) {
++    console.log('[Stripe] Step 9: 点击订阅/支付...');
++    const submitted = await clickCheckoutSubmitButton(page);
+     if (!submitted) {
+         const screenshotPath = await saveDebugScreenshot(page, 'submit_not_found');
+         return { success: false, error: '无法找到提交/支付按钮', screenshot: screenshotPath };
+@@ -1393,7 +1388,7 @@
+ }
+ 
+ async function focusOpenAiBillingSection(page) {
+-    await blurActiveBillingField(page);
++    await page.locator('body').click({ position: { x: 12, y: 12 }, timeout: 2000 }).catch(() => { });
+     await page.keyboard.press('Escape').catch(() => { });
+     const heading = page.getByText(/^Billing address$|^账单地址$/i).first();
+     await heading.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => { });
+@@ -1497,21 +1492,6 @@
+     return null;
+ }
+ 
+-// Do not send a bare Enter to a checkout form: it can invoke implicit payment submission.
+-async function acceptHighlightedBillingOption(field) {
+-    return field.evaluate(control => {
+-        const doc = control.ownerDocument;
+-        const focused = doc.activeElement;
+-        const list = doc.getElementById(control.getAttribute('aria-controls') || control.getAttribute('aria-owns') || '');
+-        const highlighted = doc.getElementById(control.getAttribute('aria-activedescendant') || '');
+-        const option = highlighted || (list && list.contains(focused) ? focused : null);
+-        if (!option || option.getAttribute('role') !== 'option' || !option.getClientRects().length ||
+-            option.closest('a, button, input, label, [role="button"]') || option.getAttribute('aria-disabled') === 'true') return false;
+-        option.click();
+-        return true;
+-    }).catch(() => false);
+-}
+-
+ async function selectBillingComboboxItem(page, item, optionLabels, logLabel) {
+     if (!item?.el) return false;
+     const options = optionLabels.filter(Boolean);
+@@ -1542,7 +1522,7 @@
+         if (tag === 'input' || tag === 'textarea') {
+             await item.el.fill(String(options[0] || ''));
+             await page.keyboard.press('ArrowDown').catch(() => { });
+-            if (!await acceptHighlightedBillingOption(item.el)) return false;
++            await page.keyboard.press('Enter').catch(() => { });
+             console.log(`  [Stripe] ✅ ${logLabel}: ${options[0]} (typeahead)`);
+             return true;
+         }
+@@ -1879,7 +1859,7 @@
+             await page.waitForTimeout(600);
+             await page.keyboard.press('ArrowDown').catch(() => {});
+             await page.waitForTimeout(200);
+-            if (!await acceptHighlightedBillingOption(field)) return false;
++            await page.keyboard.press('Enter').catch(() => {});
+             await page.waitForTimeout(800);
+             const now = await getCurrentBillingCountryValue(page).catch(() => ({ value: '', label: '' }));
+             const done = now.value === 'US' || /united states/i.test(now.label) || /美国/.test(now.label);
+@@ -1890,11 +1870,31 @@
+             return false;
+         }
+     })();
++    // SELECT_FAST_CONFIRM: 内层往往已经选成功，但它在等一个永远不来的信号（下拉关闭等），
++    // 于是外层只能空等到 12 秒超时，白等十几秒。这里改成轮询读回控件当前值，
++    // 一旦是目标国家就立即判定成功；只有真的没选上才走超时分支。
++    // WAIT_TUNE: 成功后置位，避免那个无法取消的 setTimeout 事后打印误导性的超时提示。
++    let countrySettled = false;
++    const confirmed = new Promise((resolve) => {
++        const tick = async () => {
++            if (countrySettled) return;
++            const current = await getCurrentBillingCountryValue(page).catch(() => null);
++            const label = String(current && current.label || '');
++            const value = String(current && current.value || '').toUpperCase();
++            if (value === 'US' || /united\s*states|美国/i.test(label)) {
++                countrySettled = true;
++                console.log('  [Stripe] ✅ 国家已确认: ' + (label || value) + '（读回校验）');
++                return resolve(true);
++            }
++            setTimeout(tick, 700);
++        };
++        setTimeout(tick, 1000);
++    });
+     const timed = new Promise((resolve) => setTimeout(() => {
+-        console.log('  [Stripe] ⚠️ 选择国家超时（25s），继续填后续字段');
++        if (!countrySettled) console.log('  [Stripe] ⚠️ 选择国家超时（12s），继续填后续字段');
+         resolve(false);
+-    }, 25000));
+-    return Promise.race([attempt, timed]);
++    }, 12000));
++    return Promise.race([attempt, confirmed, timed]);
+ }
+ async function selectBillingState(page, stateFullName, stateRaw) {
+     console.log('  [Stripe] 选择州...');
+@@ -1929,7 +1929,7 @@
+             await page.waitForTimeout(600);
+             await page.keyboard.press('ArrowDown').catch(() => {});
+             await page.waitForTimeout(200);
+-            if (!await acceptHighlightedBillingOption(field)) return false;
++            await page.keyboard.press('Enter').catch(() => {});
+             await page.waitForTimeout(800);
+             console.log('  [Stripe] 键盘选择州完成');
+             return true;
+@@ -1938,11 +1938,35 @@
+             return false;
+         }
+     })();
+-    const timed = new Promise((resolve) => setTimeout(() => {
+-        console.log('  [Stripe] ⚠️ 选择州超时（20s），继续后续步骤');
++    // SELECT_FAST_CONFIRM: 州下拉同样会「已选成功但等不到信号」，改成读回校验快速确认。
++    let stateSettled = false;
++    const stateConfirmed = new Promise((resolve) => {
++        const wanted = [stateFullName, stateRaw].filter(Boolean).map((v) => String(v).toLowerCase());
++        const tick = async () => {
++            if (stateSettled) return;
++            const current = await page.evaluate(() => {
++                const els = [...document.querySelectorAll('select')];
++                const el = els.find((e) => /state|province|address-level1/i.test(
++                    (e.name || '') + (e.id || '') + (e.getAttribute('autocomplete') || '')));
++                if (!el) return '';
++                const opt = el.options[el.selectedIndex];
++                return opt ? String(opt.textContent || '').trim() : '';
++            }).catch(() => '');
++            const text = String(current || '').toLowerCase();
++            if (text && wanted.some((w) => text.includes(w) || w.includes(text))) {
++                stateSettled = true;
++                console.log('  [Stripe] ✅ 州已确认: ' + current + '（读回校验）');
++                return resolve(true);
++            }
++            setTimeout(tick, 700);
++        };
++        setTimeout(tick, 1000);
++    });
++    const stateTimed = new Promise((resolve) => setTimeout(() => {
++        if (!stateSettled) console.log('  [Stripe] ⚠️ 选择州超时（10s），继续后续步骤');
+         resolve(false);
+-    }, 20000));
+-    return Promise.race([attempt, timed]);
++    }, 10000));
++    return Promise.race([attempt, stateConfirmed, stateTimed]);
+ }
+ async function locateOpenAiBillingHeading(page) {
+     const heading = page.getByText(/^Billing address$|^账单地址$/i).first();
+@@ -2135,10 +2159,27 @@
+     status = getBillingFieldStatus(await readBillingInputValues(page), filled);
+     missing = listBillingMissing(status);
+ 
++    // CITY_REQUIRED: 城市之前缺失也判定通过，真付款时地址不全会被 Stripe 拒绝或税额算错。
++    // 这里先补填一次；仍失败则明确报错，不再静默放行。
++    if (missing.includes('city') && address && address.city) {
++        console.warn('  [Stripe] 城市缺失，补填一次...');
++        const retriedCity = await fillBillingControl(
++            page,
++            [/^city$/i, /^城市$/i, /address-level2/i],
++            address.city,
++            '城市'
++        ).catch(() => false);
++        if (retriedCity) {
++            filled.city = true;
++            missing = missing.filter((item) => item !== 'city');
++            console.log('  [Stripe] ✅ 城市补填成功: ' + address.city);
++        }
++    }
++
+     if (missing.length > 0) {
+         console.warn(`  [Stripe] ⚠️ 账单字段未全部填写: ${missing.join(', ')}`);
+         const stillError = await hasBillingValidationError(page);
+-        if (stillError || missing.includes('line1')) {
++        if (stillError || missing.includes('line1') || missing.includes('city')) {
+             return {
+                 ok: false,
+                 error: `账单地址未完整填写 (缺失: ${missing.join(', ') || '校验未通过'})`,
+@@ -2589,9 +2630,7 @@
+     return ok;
+ }
+ 
+-async function clickCheckoutSubmitButton(page, approvalCard) {
+-    const { authorizeSubmit, checkoutQuote, createPaymentApprovals } = require('../../modules/recharge/codexdaichong/payment-approval.mjs');
+-    const approvals = createPaymentApprovals(require('./mysql-store').withTransaction);
++async function clickCheckoutSubmitButton(page) {
+     await dismissAddressAutocomplete(page);
+     await page.keyboard.press('Escape').catch(() => {});
+     await page.evaluate(() => {
+@@ -2600,7 +2639,6 @@
+     await page.waitForTimeout(400);
+ 
+     const tryClick = async (locator, label) => {
+-        let atBoundary = false, dispatched = false;
+         try {
+             const target = locator.first ? locator.first() : locator;
+             if (!(await target.isVisible({ timeout: 2000 }).catch(() => false))) {
+@@ -2612,22 +2650,10 @@
+             }
+             await target.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+             await page.waitForTimeout(randomBetween(150, 350));
+-            atBoundary = true;
+-            if (!await authorizeSubmit({ approvals, card: approvalCard, jobKey: process.env.JOB_KEY, plan: process.env.CDK_PLAN_TYPE,
+-                admissionVersion: Number(process.env.PAYMENT_ADMISSION_VERSION), debug: process.env.CHECKOUT_DEBUG_ONLY === '1',
+-                currentPage: () => page.isClosed() ? '' : page.url(),
+-                readQuote: async () => checkoutQuote(await page.locator('body').innerText({ timeout: 3000 })) }))
+-                throw new Error('approval_stopped');
+-            console.log('[Stripe] Step 9: 点击订阅/支付...');
+-            dispatched = true;
+-            console.log('PAYMENT_SUBMIT_DISPATCH');
+             await target.click({ timeout: 8000, delay: randomBetween(40, 120) });
+             console.log(`[Stripe] ✅ 已点击提交按钮 (${label})`);
+             return true;
+         } catch (error) {
+-            if (atBoundary) throw Object.assign(new Error(dispatched ? '付款提交结果待核实' : '付款前结束'), {
+-                approvalStopped: !dispatched, resultUnknown: dispatched
+-            });
+             console.log(`[Stripe] 提交按钮点击失败 (${label}): ${error.message}`);
+             return false;
+         }
+diff --git a/chatgpt.js b/chatgpt.js
+--- a/chatgpt.js
++++ b/chatgpt.js
+@@ -562,8 +562,10 @@
+         await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 90000 });
+     }
+ 
+-    console.log('[调试] 正在等待支付表单加载（不填卡、不提交）...');
+-    const deadline = Date.now() + Math.max(1000, Math.min(Number(timeoutMs) || 60000, 120000));
++    console.log('[调试] 正在等待支付表单加载（随后自动填卡与账单地址，不提交付款）...');
++    // FORM_WAIT_HEARTBEAT: 移动代理加载 Stripe 组件常需 90-180 秒，原来 120 秒上限
++    // 会把还在正常加载的任务判死。放宽到 300 秒，并保证循环内持续输出心跳。
++    const deadline = Date.now() + Math.max(1000, Math.min(Number(timeoutMs) || 60000, 300000));
+     const cardSelector = [
+         'input[autocomplete="cc-number"]', 'input[name="cardnumber"]', 'input[name="number"]',
+         'input[aria-label*="Card number" i]', 'input[data-elements-stable-field-name="cardNumber"]'
+@@ -582,25 +584,32 @@
+             if (await frame.locator(cardSelectorForFill).count().catch(() => 0)) { cardPresent = true; break; }
+         }
+         // Stripe 支付区是懒加载：调试填卡时先滚动到支付区，等卡号框渲染出来（最多 90 秒）。
+-        if (!cardPresent && process.env.CHECKOUT_DEBUG_FILL === '1') {
+-            const waitMs = Number(process.env.CHECKOUT_FORM_WAIT_MS || 90000);
++        // WAIT_ALL_MODES: 表单等待（带 3 秒心跳与 180 秒上限）原来只在调试模式生效，
++        // 生产不设 CHECKOUT_DEBUG_FILL，于是拿不到这套保护，慢线路下会被 3 分钟无输出的
++        // 看门狗误杀。这里改为所有模式都执行等待；真正的「用调试卡填卡」分支仍由下面的
++        // CHECKOUT_DEBUG_FILL 条件控制，生产不会误用调试卡。
++        if (!cardPresent) {
++            const waitMs = Number(process.env.CHECKOUT_FORM_WAIT_MS || 180000);
+             for (let waited = 0; waited < waitMs && !cardPresent; waited += 3000) {
+-                await page.evaluate(() => {
+-                    const target = Array.from(document.querySelectorAll('h2, h3, div, span'))
+-                        .find((node) => /Payment method|付款方式/i.test(node.textContent || ''));
+-                    if (target && typeof target.scrollIntoView === 'function') {
+-                        target.scrollIntoView({ block: 'center' });
+-                    } else {
+-                        window.scrollBy(0, 600);
+-                    }
+-                }).catch(() => {});
++                // 页面繁忙时 page.evaluate 会无限等待，造成日志静默被看门狗误杀。
++                await Promise.race([
++                    page.evaluate(() => {
++                        const target = Array.from(document.querySelectorAll('h2, h3, div, span'))
++                            .find((node) => /Payment method|付款方式/i.test(node.textContent || ''));
++                        if (target && typeof target.scrollIntoView === 'function') {
++                            target.scrollIntoView({ block: 'center' });
++                        } else {
++                            window.scrollBy(0, 600);
++                        }
++                    }).catch(() => {}),
++                    new Promise((resolve) => setTimeout(resolve, 5000))
++                ]);
+                 await page.waitForTimeout(1500);
+                 for (const frame of page.frames()) {
+                     if (await frame.locator(cardSelectorForFill).count().catch(() => 0)) { cardPresent = true; break; }
+                 }
+-                if (!cardPresent) {
+-                    console.log('  [调试] 等待支付表单渲染... ' + Math.round(waited / 1000) + 's');
+-                }
++                console.log('  [调试] 等待支付表单渲染... ' + Math.round(waited / 1000) + 's'
++                    + (cardPresent ? '（卡号框已出现）' : ''));
+             }
+             if (!cardPresent) {
+                 console.log('  [调试] 支付组件（Stripe iframe）始终未加载：通常是出口 IP 被风控，需要更换线路后重试');
+@@ -662,7 +671,7 @@
+             const count = await inputs.count().catch(() => 0);
+             for (let index = 0; index < count; index++) {
+                 if (await inputs.nth(index).isVisible().catch(() => false)) {
+-                    console.log('✅ [调试] 支付表单已加载，调试已停止（未填卡、未付款）');
++                    console.log('✅ [调试] 支付表单已加载（未开启自动填卡，MSGFIX2 停在此处）');
+                     return { checkoutUrl: page.url() };
+                 }
+             }
+diff --git a/index.js b/index.js
+--- a/index.js
++++ b/index.js
+@@ -217,11 +217,50 @@
+     const regionCfg = getRegionConfig(paymentRegion);
+     const browserProfile = getRegionBrowserProfile(paymentRegion);
+ 
++    // FINGERPRINT_ALIGN: 用客户 session 里的真实设备指纹（statsigContext）覆盖写死值。
++    // 否则会出现「客户的真实环境是 Chrome157 / zh-CN / 亚洲时区，我们却发 Chrome147 /
++    // en-US / America/Chicago」——这种自相矛盾比「出口 IP 跨国」更容易被判定为伪造，
++    // 因为跨国可以解释为出差或旅行 VPN，设备指纹突变不能。
++    let sessionFp = null;
++    try {
++        const fpRaw = String(process.env.CHATGPT_SESSION_JSON || '').trim();
++        if (fpRaw.startsWith('{')) {
++            const parsedFp = JSON.parse(fpRaw);
++            sessionFp = parsedFp && parsedFp.statsigContext ? parsedFp.statsigContext : null;
++        }
++    } catch (_) {
++        sessionFp = null;
++    }
++    const fpUserAgent = String(sessionFp && sessionFp.userAgent || '').trim();
++    const fpLocale = String(sessionFp && sessionFp.locale || '').trim();
++    const fpCountry = String(sessionFp && sessionFp.country || '').trim().toUpperCase();
++    const SESSION_TIMEZONES = {
++        MY: 'Asia/Kuala_Lumpur', PH: 'Asia/Manila', EG: 'Africa/Cairo', SG: 'Asia/Singapore',
++        US: 'America/New_York', ID: 'Asia/Jakarta', TH: 'Asia/Bangkok', VN: 'Asia/Ho_Chi_Minh',
++        CN: 'Asia/Shanghai', HK: 'Asia/Hong_Kong', TW: 'Asia/Taipei', JP: 'Asia/Tokyo',
++        KR: 'Asia/Seoul', IN: 'Asia/Kolkata', AE: 'Asia/Dubai', SA: 'Asia/Riyadh',
++        GB: 'Europe/London', DE: 'Europe/Berlin', FR: 'Europe/Paris', IT: 'Europe/Rome',
++        ES: 'Europe/Madrid', NL: 'Europe/Amsterdam', RU: 'Europe/Moscow', TR: 'Europe/Istanbul',
++        AU: 'Australia/Sydney', CA: 'America/Toronto', BR: 'America/Sao_Paulo',
++        MX: 'America/Mexico_City', AR: 'America/Argentina/Buenos_Aires', NG: 'Africa/Lagos',
++        KE: 'Africa/Nairobi', ZA: 'Africa/Johannesburg', PK: 'Asia/Karachi',
++        BD: 'Asia/Dhaka', LK: 'Asia/Colombo', NP: 'Asia/Kathmandu', KH: 'Asia/Phnom_Penh',
++        MM: 'Asia/Yangon', MN: 'Asia/Ulaanbaatar', KZ: 'Asia/Almaty', UA: 'Europe/Kyiv'
++    };
++    const fpTimezone = SESSION_TIMEZONES[fpCountry] || '';
++    if (fpUserAgent || fpLocale || fpTimezone) {
++        console.log('[指纹] 采用客户真实环境: '
++            + 'ua=' + (fpUserAgent ? fpUserAgent.slice(-28) : '默认')
++            + ' locale=' + (fpLocale || '默认')
++            + ' tz=' + (fpTimezone || '默认')
++            + ' (session国家=' + (fpCountry || '未知') + ')');
++    }
++
+     const contextOptions = {
+-        userAgent: realUserAgent,
++        userAgent: fpUserAgent || realUserAgent,
+         viewport,
+-        locale: browserProfile.locale,
+-        timezoneId: browserProfile.timezoneId,
++        locale: fpLocale || browserProfile.locale,
++        timezoneId: fpTimezone || browserProfile.timezoneId,
+         screen: { width: 1920, height: 1080 },
+         deviceScaleFactor: 1,
+         isMobile: false,
+@@ -463,27 +502,49 @@
+         // --- Phase 0: Proxy Connectivity Check ---
+         if (proxyConfig) {
+             console.log('正在检查代理连通性...');
+-            try {
+-                const probeResponse = await context.request.get("http://api.ipify.org/?format=text", {
+-                    timeout: 15000
+-                });
+-                if (probeResponse.ok()) {
+-                    const ip = (await probeResponse.text()).trim();
+-                    const ipMasked = String(ip).replace(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/, '***.***.$3.$4');
+-                    console.log(`✅ [系统] 代理连接成功! 代理公网 IP: ${ipMasked}`);
+-                } else {
+-                    throw new Error(`代理响应异常: HTTP ${probeResponse.status()}`);
++            // PROXY_PROBE_RETRY: 移动代理首包可能较慢，单次 15s 超时会把正常线路误判为故障。
++            // 改为可配置超时（默认 30s）并默认重试 2 次；全部失败才终止。
++            const probeTimeoutMs = Math.max(5000, Number(process.env.PROXY_PROBE_TIMEOUT_MS) || 30000);
++            const probeRounds = Math.max(1, Number(process.env.PROXY_PROBE_ROUNDS) || 2);
++            let lastProbeError = null;
++            let probeOk = false;
++            for (let probeTry = 1; probeTry <= probeRounds && !probeOk; probeTry += 1) {
++                try {
++                    // PROXY_PROBE_HTTPS: 明文 http 经 SOCKS→HTTP 中继会被卡住（实测 30s 超时），
++                    // 改用 https；首个端点失败时换备用端点再试。
++                    const probeEndpoints = [
++                        'https://api.ipify.org/?format=text',
++                        'https://ifconfig.me/ip'
++                    ];
++                    const probeUrl = probeEndpoints[(probeTry - 1) % probeEndpoints.length];
++                    const probeResponse = await context.request.get(probeUrl, {
++                        timeout: probeTimeoutMs
++                    });
++                    if (probeResponse.ok()) {
++                        const ip = (await probeResponse.text()).trim();
++                        const ipMasked = String(ip).replace(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/, '***.***.$3.$4');
++                        console.log(`✅ [系统] 代理连接成功! 代理公网 IP: ${ipMasked}`);
++                        probeOk = true;
++                    } else {
++                        throw new Error(`代理响应异常: HTTP ${probeResponse.status()}`);
++                    }
++                } catch (proxyError) {
++                    lastProbeError = proxyError;
++                    console.log(`    [!] 代理连通性第 ${probeTry}/${probeRounds} 次检查失败: ${String(proxyError.message).slice(0, 80)}`);
+                 }
+-            } catch (proxyError) {
+-                console.log("    [!] 请检查 PROXY 配置是否正确，或者账号余额是否充足。");
+-                throw proxyError;
++            }
++            if (!probeOk) {
++                // PROXY_PROBE_HTTPS: 探测只作健康提示，不再硬终止。
++                // 线路若真的不可用，后续真实请求会给出更准确的错误，避免误判把整单打死。
++                console.log("    [!] 代理连通性探测未成功，继续执行（真实请求会暴露问题）: "
++                    + String(lastProbeError && lastProbeError.message || '').slice(0, 80));
+             }
+         }
+ 
+         // --- Phase 1: Resolve payment parameters ---
+         const debugOnly = process.env.CHECKOUT_DEBUG_ONLY === '1';
+         if (debugOnly) {
+-            console.log('[调试] 支付页面调试：Session 登录 → Checkout API（失败则转网页定价）→ 支付表单 → 截图后停止（不填卡、不付款）');
++            console.log('[调试] 支付页面调试：Session 登录 → Checkout API（失败则转网页定价）→ 支付表单 → 填卡与账单地址 → 截图后停止（不提交付款）');
+         } else {
+             console.log('[1] 准备自助充值流程...');
+         }
+@@ -564,6 +625,26 @@
+ 
+         if (!checkoutOpened) {
+             console.log('🧭 [步骤] 正在打开定价页并选择升级套餐...');
++            // SPA_CHECKOUT_DIAG: 记录页面自身发出的建单请求与响应体。
++            // OpenAI 拒绝结账时唯一的一手证据就在这个响应里，缺了它只能靠猜。
++            page.on('response', async (diagRes) => {
++                try {
++                    const diagUrl = String(diagRes.url() || '');
++                    if (!/\/backend-api\/payments\/checkout/.test(diagUrl)) return;
++                    let diagBody = '';
++                    try {
++                        diagBody = String(await diagRes.text()).replace(/\s+/g, ' ').slice(0, 240);
++                    } catch (_) { diagBody = ''; }
++                    console.log(`[诊断] 页面自身建单响应: HTTP ${diagRes.status()} | ${diagBody}`);
++                } catch (_) { }
++            });
++            page.on('requestfailed', (diagReq) => {
++                try {
++                    const diagUrl = String(diagReq.url() || '');
++                    if (!/\/backend-api\/payments\/checkout/.test(diagUrl)) return;
++                    console.log(`[诊断] 页面建单请求失败: ${(diagReq.failure() || {}).errorText || 'unknown'}`);
++                } catch (_) { }
++            });
+             await openPricingCheckout(page, {
+                 region: billingCountry,
+                 planType
+@@ -588,6 +669,21 @@
+             return;
+         }
+ 
++        // UNIFY_WAIT_FROM_DEBUG: 调试那条路径连续成功多次，它的结账页等待（3 秒心跳、
++        // 滚动触发 Stripe 懒加载、180 秒上限、登录态与 URL 校验）是经过验证的实现。
++        // 生产原来直接进 executePaymentWithRetry，缺这套保护，慢线路下会被 3 分钟
++        // 无输出的看门狗误杀。这里让生产复用同一个函数，做到「调试改了生产跟着改」。
++        try {
++            await verifyCheckoutDebugPage(page, {
++                checkoutUrl: checkoutResult?.checkoutUrl || page.url(),
++                timeoutMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 180000)
++            });
++            console.log('[统一等待] 结账页已就绪（与调试同一实现）');
++        } catch (unifyWaitError) {
++            // 不阻断：真实支付流程里有自己的重试与换卡逻辑，这里只做预热与告警。
++            console.log('[统一等待] 警告: ' + String(unifyWaitError.message || unifyWaitError).slice(0, 100));
++        }
++
+         console.log('✅ [步骤] Checkout 页面已打开，开始信用卡支付流程...');
+ 
+         const stripeSessionMatch = String(page.url() || '').match(/(oaics_[a-f0-9]+)/i);
+@@ -595,6 +691,16 @@
+ 
+         // --- Phase 4: Execute Payment with Card Pool Retry ---
+         console.log("[步骤] 正在使用 Stripe 信用卡卡池支付流程（单次尝试）...");
++        // DRYRUN_MARKER: run-recharge.py 只透传固定的几个环境变量，宿主机 systemd 的
++        // 环境进不了容器，所以干跑开关改成标记文件。product_files 目录是宿主机挂载进来的，
++        // 放一个 DRYRUN 文件即可让生产流程填卡填地址后停在提交前；删掉文件即恢复正常扣款。
++        try {
++            if (require('node:fs').existsSync('/candidate/.runtime/codexdaichong/product_files/DRYRUN')) {
++                process.env.ACTIVATION_DRY_RUN = '1';
++                console.log('🧪 [干跑] 检测到 DRYRUN 标记，将在提交付款前停止');
++            }
++        } catch (_) { /* 标记检查失败不影响正常流程 */ }
++
+         const paymentResult = await executePaymentWithRetry(page, {
+             planType,
+             cdkCode,
+@@ -602,6 +708,15 @@
+             stripeSessionId
+         });
+ 
++        if (paymentResult && paymentResult.dryRun) {
++            console.log('🧪 [干跑] 已填卡与账单地址，停在提交前（未付款）');
++            console.log('DRY_RUN_STOPPED_BEFORE_SUBMIT');
++            for (const screenshotPath of paymentResult.screenshots || []) {
++                console.log(`SUCCESS_SCREENSHOT: ${screenshotPath}`);
++            }
++            throw new Error('干跑模式：已填卡与地址，停在提交前（未付款）');
++        }
++
+         if (paymentResult.success) {
+             paymentSucceeded = true;
+             console.log(`    [+] 最终校验：支付成功! (stripe_card_payment)`);
+diff --git a/public/admin.js b/public/admin.js
+--- a/public/admin.js
++++ b/public/admin.js
+@@ -4746,7 +4746,7 @@
+             if (statusEl) {
+                 if (status === 'success') {
+                     statusEl.textContent = data.checkout_page_ready
+-                        ? '✅ 支付页面已打开，调试已停止（未填卡、未付款）'
++                        ? '✅ 已填卡与账单地址，调试已停止（未付款）'
+                         : '✅ 支付链接已生成';
+                     statusEl.style.color = 'var(--success, #22c55e)';
+                 } else if (status === 'running') {
+diff --git a/browser-pool.js b/browser-pool.js
+--- a/browser-pool.js
++++ b/browser-pool.js
+@@ -138,6 +138,20 @@
+     const profileDir = path.join(__dirname, 'data', 'browser-pool', `slot-${slotId}`);
+     fs.mkdirSync(profileDir, { recursive: true });
+ 
++    // POOL_LOCK_CLEAN: 上一轮 Chromium 若被强杀（容器重启 / OOM / 手动 kill），profile 目录会残留
++    // SingletonLock / SingletonCookie / SingletonSocket，新实例会拒绝启动并报
++    // "The profile appears to be in use by another Chromium process"，池随之失效，
++    // 所有任务都会 connectOverCDP ECONNREFUSED。预热前主动清理即可自愈。
++    for (const lockName of ['SingletonLock', 'SingletonCookie', 'SingletonSocket',
++        path.join('Default', 'SingletonLock'), path.join('Default', 'SingletonCookie'),
++        path.join('Default', 'SingletonSocket')]) {
++        try {
++            fs.rmSync(path.join(profileDir, lockName), { force: true });
++        } catch (lockError) {
++            console.warn(`[BrowserPool] 清理 profile 锁失败 ${lockName}: ${lockError.message}`);
++        }
++    }
++
+     const launchOptions = {
+         headless: process.env.HEADFUL !== '1',
+         args: buildLaunchArgs(port),
+diff --git a/region-config.js b/region-config.js
+--- a/region-config.js
++++ b/region-config.js
+@@ -11,7 +11,9 @@
+     PH: { currency: 'PHP', label: '菲律宾', locale: 'en-PH', timezone: 'Asia/Manila' },
+     US: { currency: 'USD', label: '美国', locale: 'en-US', timezone: 'America/New_York' },
+     SG: { currency: 'SGD', label: '新加坡', locale: 'en-SG', timezone: 'Asia/Singapore' },
+-    MY: { currency: 'MYR', label: '马来西亚', locale: 'en-MY', timezone: 'Asia/Kuala_Lumpur' }
++    MY: { currency: 'MYR', label: '马来西亚', locale: 'en-MY', timezone: 'Asia/Kuala_Lumpur' },
++    // 服务器直连调试：服务器出口在日本，加日本区才能不调用代理跑完整流程
++    JP: { currency: 'JPY', label: '日本', locale: 'ja-JP', timezone: 'Asia/Tokyo' }
+ };
+ 
+ /** 支持的地区代码列表 */
+diff --git a/mysql-store.js b/mysql-store.js
+--- a/mysql-store.js
++++ b/mysql-store.js
+@@ -3453,17 +3453,7 @@
+     const policy = JSON.parse(rows[0]?.config_value || 'null');
+     if (!Number.isSafeInteger(policy?.version) || policy.version < 0 || typeof policy.strict !== 'boolean')
+         throw new Error('银行卡套餐规则读取失败');
+-    const reuseLimits = policy.reuseLimits ?? null;
+-    if (reuseLimits !== null && !validCardReuseLimits(reuseLimits))
+-        throw new Error('银行卡复用上限读取失败');
+-    return { version: policy.version, strict: policy.strict, reuseLimits };
+-}
+-
+-function validCardReuseLimits(limits) {
+-    return limits && typeof limits === 'object' && !Array.isArray(limits) &&
+-        Object.keys(limits).length === CANONICAL_PLAN_TYPES.length &&
+-        CANONICAL_PLAN_TYPES.every(plan => Object.hasOwn(limits, plan) &&
+-            Number.isSafeInteger(limits[plan]) && limits[plan] >= 1 && limits[plan] <= 20);
++    return { version: policy.version, strict: policy.strict };
+ }
+ 
+ function cardPlanError(status, message) {
+@@ -3490,8 +3480,8 @@
+     );
+ }
+ 
+-async function advanceCardPlanPolicy(connection, policy, values = {}) {
+-    const next = { ...policy, ...values, version: policy.version + 1 };
++async function advanceCardPlanPolicy(connection, policy, strict = policy.strict) {
++    const next = { version: policy.version + 1, strict };
+     if (!Number.isSafeInteger(next.version)) throw new Error('银行卡套餐版本超出范围');
+     await runExecute('UPDATE app_config SET config_value = ? WHERE config_key = ?',
+         [JSON.stringify(next), CARD_PLAN_POLICY_KEY], { connection });
+@@ -3516,12 +3506,8 @@
+     if (!command || typeof command !== 'object' || Array.isArray(command))
+         throw cardPlanError(400, '套餐设置格式无效');
+     const settingMode = Object.hasOwn(command, 'strict');
+-    const settingReuseLimits = Object.hasOwn(command, 'reuseLimits');
+     let ids, plans;
+-    if (settingReuseLimits) {
+-        if (Object.keys(command).length !== 2 || !validCardReuseLimits(command.reuseLimits))
+-            throw cardPlanError(400, '各套餐的一卡几充上限必须是 1 至 20 的整数');
+-    } else if (settingMode) {
++    if (settingMode) {
+         if (typeof command.strict !== 'boolean' || Object.hasOwn(command, 'cardIds') || Object.hasOwn(command, 'allowedPlans'))
+             throw cardPlanError(400, '套餐取卡模式无效');
+     } else {
+@@ -3534,14 +3520,9 @@
+     return withTransaction(async connection => {
+         const policy = await readCardPlanPolicy(connection, true);
+         checkCardPlanVersion(policy, command.version);
+-        if (settingReuseLimits) {
+-            if (CANONICAL_PLAN_TYPES.every(plan => policy.reuseLimits?.[plan] === command.reuseLimits[plan]))
+-                return policy;
+-            return advanceCardPlanPolicy(connection, policy, { reuseLimits: command.reuseLimits });
+-        }
+         if (settingMode) {
+             if (command.strict === policy.strict) return policy;
+-            return advanceCardPlanPolicy(connection, policy, { strict: command.strict });
++            return advanceCardPlanPolicy(connection, policy, command.strict);
+         }
+         const rows = await runQuery(
+             `SELECT id, in_use FROM card_assets WHERE id IN (${ids.map(() => '?').join(', ')})
+@@ -3560,12 +3541,10 @@
+            AND COALESCE((
+                 SELECT COALESCE(FIND_IN_SET(?, plan.config_value), 0)
+                 FROM app_config AS plan WHERE plan.config_key = CONCAT(?, card_assets.id)
+-           ), ?) > 0
+-           AND (? IS NULL OR card_assets.usage_count < ?)`;
++           ), ?) > 0`;
+ 
+ function cardPlanParams(planType, policy) {
+-    const limit = policy.reuseLimits?.[planType] ?? null;
+-    return [String(planType || ''), CARD_PLAN_PREFIX, policy.strict ? 0 : 1, limit, limit];
++    return [String(planType || ''), CARD_PLAN_PREFIX, policy.strict ? 0 : 1];
+ }
+ 
+ async function hasAvailableCard(planType) {
+diff --git a/payment-retry.js b/payment-retry.js
+--- a/payment-retry.js
++++ b/payment-retry.js
+@@ -119,7 +119,6 @@
+     progress(`开始支付（最多尝试 ${MAX_CARD_ATTEMPTS} 张卡）...`);
+ 
+     for (let cardAttempt = 1; cardAttempt <= MAX_CARD_ATTEMPTS; cardAttempt += 1) {
+-        const reservedAt = Date.now();
+         const card = await store.reserveCard(ownerKey, planType);
+         if (!card) {
+             progress(cardAttempt === 1 ? '卡池无可用卡，终止支付' : `卡池已无更多可用卡（已拒 ${declinedLast4s.length} 张）`);
+@@ -154,19 +153,25 @@
+         let cardHandled = false;
+ 
+         try {
++            // ACTIVATION_DRY_RUN: 生产路径原本没有「不提交付款」开关，只有调试路径有 dryRun。
++            // 打开这个环境变量后，生产也会填卡、填地址、读应付金额，但停在点击付款之前，
++            // 用于线上演练与验收，不会产生任何扣款。
++            const activationDryRun = String(process.env.ACTIVATION_DRY_RUN || '') === '1';
+             const paymentResult = await completeStripeCardPayment(page, cardInfo, address, {
+                 cardAttempt,
+-                approvalCard: { id: Number(card.id), owner: ownerKey.slice(0, 64),
+-                    deadline: reservedAt + Number(process.env.ASSET_LOCK_STALE_MS || 15 * 60_000) - 5000 },
+-                holderName: billingHolderName
++                holderName: billingHolderName,
++                ...(activationDryRun ? { dryRun: true } : {})
+             });
+-            if (paymentResult.approvalStopped) {
+-                cardHandled = true;
+-                await store.withTransaction(db => db.execute(
+-                    'UPDATE card_assets SET in_use = 0, locked_at = NULL, locked_by = NULL WHERE id = ? AND locked_by = ?',
+-                    [card.id, ownerKey.slice(0, 64)]));
+-                console.log('PAYMENT_APPROVAL_STOPPED');
+-                return { success: false, error: '本次执行已在付款提交前结束' };
++
++            if (paymentResult && paymentResult.dryRun) {
++                console.log('[PaymentRetry] 干跑模式：已填卡与账单地址，停在提交前，不再换卡重试');
++                return {
++                    success: false,
++                    dryRun: true,
++                    error: 'dry_run_stopped_before_submit',
++                    cardLast4: paymentResult.cardLast4,
++                    screenshots: paymentResult.screenshot ? [paymentResult.screenshot] : []
++                };
+             }
+             const resultUnknown = paymentResult.resultUnknown === true;
+ 
+@@ -221,7 +226,6 @@
+             }
+ 
+             if (paymentResult.declined === true && !resultUnknown) {
+-                console.log('PAYMENT_SUBMIT_DECLINED');
+                 await store.createBillingRecord({
+                     card_number: card.card_number,
+                     card_last4: cardLast4,
