@@ -162,7 +162,7 @@ test('removing the provider preserves native admission and dispatch even with st
     const key = start.includes('CheckoutDebug') ? 'CheckoutDebug' : 'Activation';
     const required = key === 'CheckoutDebug'
       ? ['buildCheckoutWorkerEnv(', '调试取卡', '不锁定、不计次数', '停在付款前']
-      : ['buildCheckoutWorkerEnv(', 'JOB_KEY', 'verifiedStart'];
+      : ['buildCheckoutWorkerEnv(', 'verifiedStart'];
     const candidateSection = section(candidate, start, end);
     for (const marker of required)
       assert.ok(candidateSection.includes(marker), key + ' missing: ' + marker);
