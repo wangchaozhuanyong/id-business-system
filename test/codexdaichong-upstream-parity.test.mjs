@@ -30,14 +30,23 @@ before(async () => {
   previous = join(fixture, 'before-provider-retirement');
   await mkdir(previous);
   await Promise.all(['server.js', 'mysql-store.js', 'payment-retry.js'].map(name => copyFile(join(prepared, name), join(previous, name))));
-  // runtime-fixes 覆盖 11 个文件，这里只反向撤销本基线用到的三个，
-  // 其余文件不在 previous 目录中，全量反向会报 No such file。
-  const fixesPath = fileURLToPath(new URL('../modules/recharge/codexdaichong/runtime-fixes/upstream-runtime-fixes.patch', import.meta.url));
-  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse',
-    '--include=server.js', '--include=mysql-store.js', '--include=payment-retry.js', fixesPath], { cwd: previous });
-  for (const patch of ['card-plans/upstream-card-plans.patch', 'provider-retirement/upstream-provider-retirement.patch']) {
+  // 补丁链的完整顺序是 routing → returns → provider-retirement → card-plans →
+  // plus-trial → retry → payment-approval → runtime-fixes。要重建
+  // 「provider-retirement 之前」的状态，必须按逆序撤销这之后的所有补丁；
+  // 只撤最后两个会残留后续补丁的改动，反向应用随即失败。
+  // previous 只有三个文件，因此用 --include 限定范围。
+  const reverseChain = [
+    'runtime-fixes/upstream-runtime-fixes.patch',
+    'payment-approval/upstream-payment-approval.patch',
+    'retry/upstream-retry.patch',
+    'plus-trial/upstream-plus-trial.patch',
+    'card-plans/upstream-card-plans.patch',
+    'provider-retirement/upstream-provider-retirement.patch'
+  ];
+  for (const patch of reverseChain) {
     const path = fileURLToPath(new URL('../modules/recharge/codexdaichong/' + patch, import.meta.url));
-    await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse', path], { cwd: previous });
+    await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse',
+      '--include=server.js', '--include=mysql-store.js', '--include=payment-retry.js', path], { cwd: previous });
   }
 });
 after(async () => {
