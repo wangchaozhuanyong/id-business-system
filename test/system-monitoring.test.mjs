@@ -1019,13 +1019,16 @@ test('monitoring emits changed samples and their exact stale deadline without po
   assert.equal(notifications, 2, 'removed observers are never called');
 });
 
-test('pending payment sends one reminder to each verified recharge recipient across repeated observations', async t => {
+test('pending payment sends one reminder to the existing verified operations recipient', async t => {
   const f = fixture(t);
   await enable(f, { rechargeAdmin: security, rechargeGroup: group, operations: ops });
   const sample = { code: 'recharge_approval', scope: 'fixture-approval', status: 'bad' };
   f.monitor.observe([sample]); f.monitor.observe([sample]);
   for (let i = 0; i < 8; i++) { f.tick(); await f.monitor.dispatch(); }
   const notices = f.sent.filter(item => item.text.includes('有一笔充值等待确认付款'));
-  assert.deepEqual(notices.map(item => item.chatId).sort(), [security, group].sort());
+  assert.deepEqual(notices.map(item => item.chatId), [ops]);
   assert(notices.every(item => item.text.includes('待确认付款') && !item.text.includes('fixture-approval')));
+  const recipients = new Map(f.monitor.configView().rules.map(row => [row.code, row.recipient]));
+  assert.equal(recipients.get('recharge_approval'), '运维接收人');
+  assert.equal(recipients.get('recharge_approval'), recipients.get('recharge_runtime'));
 });
