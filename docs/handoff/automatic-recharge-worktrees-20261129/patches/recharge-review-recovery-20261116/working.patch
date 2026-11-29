@@ -1,0 +1,551 @@
+diff --git a/frontend/index.html b/frontend/index.html
+index 74cc87ff4772bd4ff7074cd18e885fb7627744d8..970d990fd1376505fc5f68b3ab95a0d04a0880aa 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -48,7 +48,7 @@
+     <script src="./employee-statistics.js?v=20261112-employee-dashboard" defer></script>
+     <script src="./order-completion.js?v=20261116-loading-layout" defer></script>
+     <script src="./order-operations.js?v=20261112-order-workflow-release" defer></script>
+-    <script src="./operations-prototype.js?v=20261114-business-recovery" defer></script>
++    <script src="./operations-prototype.js?v=20261116-storefront-review" defer></script>
+     <script src="./sheets-status.js" defer></script>
+     <script src="./data-center.js?v=1" defer></script>
+     <script src="./site-management.js?v=2" defer></script>
+diff --git a/frontend/operations-prototype.js b/frontend/operations-prototype.js
+index 2e7e8dccf4b96d47921fa476bfd54d2cf9672a1e..1c9cd420bb68ed1337c34cc9c2c0e03f1d8be5ed 100644
+--- a/frontend/operations-prototype.js
++++ b/frontend/operations-prototype.js
+@@ -755,6 +755,100 @@
+     }
+     drawer.addEventListener('close', releaseLog);
+   }
++  function mountStorefrontReview(frame) {
++    if (frame.dataset.viewGroup !== 'admin' ||
++        !document.querySelector('meta[name="id-recharge-partner-api"][content="enabled"]')) return;
++    const toolbar = frame.contentDocument?.querySelector('[data-switch-panel="holds"] .log-page-toolbar');
++    if (!toolbar || toolbar.querySelector('[data-storefront-review]')) return;
++    const trigger = frame.contentDocument.createElement('button');
++    trigger.type = 'button';
++    trigger.className = 'btn btn-secondary';
++    trigger.dataset.storefrontReview = '';
++    trigger.textContent = '查商城回执';
++    trigger.addEventListener('click', () => {
++      if (frame.isConnected && !frame.hidden && state.route === onlineRechargeRoute && activeOnlineView === 'logs' && isAdmin())
++        openStorefrontReview(trigger);
++    });
++    toolbar.append(trigger);
++  }
++  function openStorefrontReview(trigger) {
++    openDrawer('商城充值回执', '当执行器的待人工确认列表为空，但商城仍显示待核对时，用原兑换码查询。',
++      `<form class="drawer-form" id="storefront-recharge-review" autocomplete="off">
++        ${field('商城兑换码', 'storefront-review-code',
++          input('storefront-review-code', '', 'required maxlength="64" spellcheck="false" data-no-draft'), true)}
++        <div class="form-footer"><button type="submit" class="button primary">查询商城回执</button>
++        <button type="button" class="button" data-release-review hidden>解除商城锁定</button></div>
++        <p class="footnote" role="status"></p>
++      </form>`);
++    const form = $('#storefront-recharge-review');
++    const drawer = form.closest('dialog');
++    const inputNode = form.elements['storefront-review-code'];
++    const query = form.querySelector('[type="submit"]');
++    const release = form.querySelector('[data-release-review]');
++    const status = form.querySelector('[role="status"]');
++    const lifecycle = new AbortController();
++    let receipt;
++    drawer.addEventListener('id-view-deactivate', () => lifecycle.abort(), { once: true, signal: lifecycle.signal });
++    drawer.addEventListener('close', () => {
++      lifecycle.abort();
++      inputNode.value = '';
++      status.textContent = '';
++      if (!drawer.open && trigger.isConnected) trigger.focus({ preventScroll: true });
++    }, { once: true });
++    inputNode.addEventListener('input', () => {
++      receipt = null;
++      release.hidden = true;
++      status.textContent = '';
++    });
++    async function run(action, code, details = {}) {
++      if (query.disabled || lifecycle.signal.aborted || !drawer.open || !form.isConnected || inputNode.value.trim() !== code) return;
++      inputNode.disabled = query.disabled = release.disabled = true;
++      status.textContent = action === 'lookup' ? '正在查询商城回执…' : '正在解除商城锁定…';
++      try {
++        const send = () => fetch(onlineRechargeMount + 'api/admin/storefront-recharge-review', {
++          method: 'POST', headers: { 'Content-Type': 'application/json' },
++          body: JSON.stringify({ action, code, ...details }),
++          signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(15000)])
++        });
++        let response = await send();
++        let result = await response.json().catch(() => ({}));
++        if (response.status === 403 && result.code === 'SECURITY_CONFIRMATION_REQUIRED' &&
++            await window.IDAccountSecurity?.verify() && !lifecycle.signal.aborted) {
++          response = await send();
++          result = await response.json().catch(() => ({}));
++        }
++        if (!response.ok) throw new Error(result.error || '商城回执处理失败，请重试。');
++        if (lifecycle.signal.aborted) return;
++        receipt = result.receipt;
++        release.hidden = !receipt?.canRelease;
++        if (!receipt) {
++          status.textContent = '未找到该码的商城回执。若仍待核对，请查看执行器的人工确认记录。';
++          return;
++        }
++        const label = receipt.released ? '已解除商城锁定。请让客户用原兑换码重新查询。'
++          : receipt.canRelease ? '原任务已失败。请先核对扣款、订阅和执行器人工锁。'
++          : ({ queued: '商城任务正在等待执行。', running: '商城任务执行中。', succeeded: '商城任务已开通。',
++              failed: '商城任务已失败。', awaiting_review: '商城回执待核对。' }[receipt.status] || '商城回执暂不可处理。');
++        status.textContent = label + (receipt.originalTaskId ? ' 原任务 ' + receipt.originalTaskId : '');
++      } catch (error) {
++        if (!lifecycle.signal.aborted) status.textContent = error.message || '未能确认操作结果，请重新查询。';
++      } finally {
++        inputNode.disabled = query.disabled = release.disabled = false;
++      }
++    }
++    form.addEventListener('submit', event => {
++      event.preventDefault();
++      release.hidden = true;
++      void run('lookup', inputNode.value.trim());
++    });
++    release.addEventListener('click', () => {
++      if (!receipt?.canRelease) return;
++      const code = inputNode.value.trim();
++      const { id, updatedAt } = receipt;
++      confirmAction('解除商城锁定', '确认已核对这笔原任务未扣款、未开通。解除后客户可用原码重新提交，原记录会保留。',
++        () => run('release', code, { id, updatedAt, verifiedNoChargeOrActivation: true }), '确认解除');
++    });
++  }
+   function setFrameVisible(frame, visible) {
+     frame.contentWindow?.postMessage(
+       { source: 'id-recharge-shell', type: 'visibility', visible }, window.location.origin
+@@ -915,6 +1009,7 @@
+     }
+     frame.dataset.description = description || '';
+     frame.hidden = false;
++    mountStorefrontReview(frame);
+     setFrameVisible(frame, true);
+     api.restorePendingPageScroll();
+     updateRechargeDescription(description);
+diff --git a/modules/recharge/vendure/loopback-bridge.mjs b/modules/recharge/vendure/loopback-bridge.mjs
+index 3dd281eeb0cdb8842b9718c53c231ade284ec544..963f7f4713e46373ff0f94d1fa82357abaeacbb1 100644
+--- a/modules/recharge/vendure/loopback-bridge.mjs
++++ b/modules/recharge/vendure/loopback-bridge.mjs
+@@ -208,6 +208,55 @@ export function createLoopbackVendureRechargeBridge({
+     return { ...task, status, updatedAt: Math.max(at, task.updatedAt + 1) };
+   }
+ 
++  function rejectedBeforeExecution(task) {
++    return task?.status === 'failed' && task.result?.status === 'failed' &&
++      !task.upstreamJobId && !task.result.upstreamJobId &&
++      ['route', 'cards'].some(kind => secureEqual(
++        fingerprint('evidence', 'codexdaichong:' + kind + ':' + task.id), task.result.evidenceRef
++      ));
++  }
++
++  function reviewableFailure(task) {
++    return rejectedBeforeExecution(task) || Boolean(
++      ['failed', 'awaiting_review'].includes(task.status) && upstreamJobPattern.test(task.upstreamJobId ?? '')
++    );
++  }
++
++  async function handleStorefrontReview(action, body, res) {
++    const code = storefrontRechargeCode(body.code);
++    if (!code) return send(res, 400, {});
++    const codeRef = fingerprint('code', code);
++    const latest = () => [...tasks.values()].findLast(task => task.codeRef === codeRef);
++    const task = latest();
++    if (!task || task.partnerId || legacy.byCode.has(codeRef)) return send(res, 404, {});
++    const view = row => ({
++      ...taskView(row),
++      upstreamJobId: row.upstreamJobId,
++      reviewable: reviewableFailure(row),
++      released: Boolean(row.retryReview)
++    });
++    if (action === 'review-lookup') return send(res, 200, view(task));
++
++    if (task.id !== body.id || !reviewableFailure(task) ||
++        typeof body.actorId !== 'string' || !body.actorId || body.actorId.length > 128 ||
++        !isIP(body.clientIp ?? '')) return send(res, 409, {});
++    if (task.retryReview?.previousVersion === body.updatedAt) return send(res, 200, view(task));
++    if (task.retryReview || taskView(task).updatedAt !== body.updatedAt) return send(res, 409, {});
++
++    const admitted = await lookupAdmission(code, body.clientIp);
++    if (closed || needsRecovery) return send(res, 503, {});
++    if (latest() !== task || issuing.has(codeRef) ||
++        admitted?.status !== 'available' || admitted.plan !== task.plan) return send(res, 409, {});
++
++    const at = now();
++    const reviewed = {
++      ...transition(task, 'failed', at),
++      retryReview: { at, by: body.actorId, previousStatus: task.status, previousVersion: body.updatedAt }
++    };
++    commit(new Map(tasks).set(task.id, reviewed));
++    return send(res, 200, view(reviewed));
++  }
++
+   function commit(nextTasks, nextNonces = nonces) {
+     if (store) {
+       try {
+@@ -286,12 +335,10 @@ export function createLoopbackVendureRechargeBridge({
+     const differentOwner = () => send(res, 400, { reason: 'storefront_code_not_admitted' });
+     const recover = task => task && (useAdmission || task.status !== 'failed' || legacy.byCode.has(codeRef));
+     // A reviewed failure is tied to this exact receipt, not every failure of the code.
+-    const approvedFailure = task => useAdmission && isReviewed(task?.id) &&
+-      task.status === 'failed' && task.result?.status === 'failed' &&
+-      !task.upstreamJobId && !task.result.upstreamJobId &&
+-      ['route', 'cards'].some(type => secureEqual(
+-        fingerprint('evidence', 'codexdaichong:' + type + ':' + task.id), task.result.evidenceRef
+-      ));
++    const approvedFailure = task => useAdmission && (
++      (task?.status === 'failed' && Boolean(task.retryReview)) ||
++      (isReviewed(task?.id) && rejectedBeforeExecution(task))
++    );
+     let prior = lastTask();
+     if (!sameOwner(prior)) return differentOwner();
+     const checkedTaskId = prior?.id;
+@@ -541,7 +588,7 @@ export function createLoopbackVendureRechargeBridge({
+       });
+     },
+     async handlePartner(req, res) {
+-      const action = /^\/(config|query|submit|task|issue)$/.exec(req.url)?.[1];
++      const action = /^\/(config|query|submit|task|issue|review-lookup|review-release)$/.exec(req.url)?.[1];
+       if (!lookupAdmission || !action || req.method !== 'POST' || req.headers.origin || req.headers.cookie)
+         return send(res, 404, {});
+       if (closed || needsRecovery) return send(res, 503, {});
+@@ -549,6 +596,8 @@ export function createLoopbackVendureRechargeBridge({
+         const raw = await readBody(req, action === 'submit' ? 1_600_000 : action === 'issue' ? 131_072 : 1024);
+         if (!raw) return send(res, 413, {});
+         const body = JSON.parse(raw);
++        if (action === 'review-lookup' || action === 'review-release')
++          return await handleStorefrontReview(action, body, res);
+         const { partnerId, clientIp, requestId, code, session } = body;
+         if (typeof partnerId !== 'string' || !rechargePartnerIdPattern.test(partnerId) || !isIP(clientIp ?? '') ||
+             (['submit', 'query'].includes(action) && !storefrontRechargeCode(code)) ||
+diff --git a/server/preview.mjs b/server/preview.mjs
+index fe4ee81d65a90530275507c419192109add8b3bd..141af1fc2b1196acddfdecfd7a9b67bf77302390 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -39,7 +39,8 @@ import { createSubscriptionHandler, subscriptionRoutes } from './subscription-ma
+ import { createCustomerQueryHandler, customerQueryRoutes } from './customer-query.mjs';
+ import { createRechargeCodeHandler, rechargeCodesRoute } from './recharge-code-requests.mjs';
+ import {
+-  createRechargePartnerHandlers, partnerAdminRoute, partnerApiPrefix, partnerAuthorizationPage, partnerAuthorizationRoute
++  createRechargePartnerHandlers, partnerAdminRoute, partnerApiPrefix, partnerAuthorizationPage, partnerAuthorizationRoute,
++  storefrontReviewRoute
+ } from './recharge-partner-api.mjs';
+ import { rechargePartnerGateway } from './recharge-partner-gateway.mjs';
+ import { createRechargeOrderSync, orderSyncRoute } from './recharge-order-sync.mjs';
+@@ -758,6 +759,8 @@ export async function startPreview(
+     }
+     if (route === partnerAdminRoute)
+       return rechargePartnerEnabled ? void partnerRecharge.admin(request, response, actor) : response.writeHead(404).end();
++    if (route === storefrontReviewRoute)
++      return rechargePartnerEnabled ? void partnerRecharge.storefrontReview(request, response, actor) : response.writeHead(404).end();
+     if (rechargeActivity && (route === rechargeActivityRoute || route.startsWith(rechargeActivityRoute + '/'))) {
+       if (!actor) return forbidden();
+       return void rechargeActivity.handle(request, response, actor);
+diff --git a/server/recharge-partner-api.mjs b/server/recharge-partner-api.mjs
+index af28fac061ea6c1829ea278a2691123d0794be40..b7f6ce3b869059b18913654c92c03093132c4eb5 100644
+--- a/server/recharge-partner-api.mjs
++++ b/server/recharge-partner-api.mjs
+@@ -7,6 +7,7 @@ import {
+ } from '../modules/recharge/vendure/admission.mjs';
+ 
+ export const partnerAdminRoute = '/api/local/recharge-partners';
++export const storefrontReviewRoute = '/integrations/codexdaichong/api/admin/storefront-recharge-review';
+ export const partnerApiPrefix = '/api/recharge/v1';
+ export const partnerAuthorizationPage = '/recharge/authorize';
+ export const partnerAuthorizationRoute = partnerAuthorizationPage + '/request';
+@@ -162,6 +163,58 @@ export function createRechargePartnerHandlers({
+     return { ...taskView(row, task, clock()), ...(includeAuthorization && { authorizationUrl:
+       origin + partnerAuthorizationPage + '#' + row.id + '.' + store.rechargePartnerTicket(row.id) }) };
+   }
++
++  const storefrontReview = handleErrors(async (req, res, actor) => {
++    if (!actor?.id || actor.active !== true || !['super', 'admin'].includes(actor.role))
++      throw new RequestError(actor ? 403 : 401, 'forbidden', '请使用充值管理员账号');
++    if (req.method !== 'POST' || req.headers.origin !== origin ||
++        (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin'))
++      throw new RequestError(403, 'forbidden', '请在 ID 后台操作');
++    const body = await readBody(req, ['action', 'code', 'id', 'updatedAt', 'verifiedNoChargeOrActivation']);
++    const code = storefrontRechargeCode(body.code);
++    if (!code || !['lookup', 'release'].includes(body.action)) throw invalid();
++    const release = body.action === 'release';
++    if (release) {
++      if (actor.role !== 'super') throw new RequestError(403, 'forbidden', '请使用超级管理员账号');
++      if (!authorizeAdmin(req))
++        throw new RequestError(403, 'SECURITY_CONFIRMATION_REQUIRED', '请先完成安全确认，再继续这项操作');
++      if (!rechargeRequestIdPattern.test(body.id ?? '') || typeof body.updatedAt !== 'string' ||
++          body.verifiedNoChargeOrActivation !== true) throw invalid();
++    }
++
++    const row = await queue('review-lookup', { code });
++    if (!row) {
++      if (release) throw conflict('商城回执已变化，请重新查询');
++      return json(res, 200, { receipt: null });
++    }
++    const projection = (task, canRelease = false) => ({
++      id: task.id, updatedAt: task.updatedAt, plan: task.plan, status: task.status,
++      originalTaskId: task.upstreamJobId, released: task.released, canRelease
++    });
++    if (release && (row.id !== body.id || (!row.released && row.updatedAt !== body.updatedAt)))
++      throw conflict('商城回执已变化，请重新查询');
++
++    let confirmedFailure = row.reviewable && !row.released;
++    if (confirmedFailure && row.upstreamJobId) {
++      if (!/^[A-Za-z0-9_-]{1,128}$/.test(row.upstreamJobId)) throw unavailable();
++      const original = await transport.get('/api/admin/task-logs/' + row.upstreamJobId)
++        .catch(error => { if (error?.upstreamStatus !== 404) throw error; });
++      confirmedFailure = original?.task?.jobKey === row.upstreamJobId &&
++        original.task.cdk === code && original.task.status === 'failed';
++    }
++    if (!release)
++      return json(res, 200, { receipt: projection(row, confirmedFailure && actor.role === 'super') });
++    if (!row.released && !confirmedFailure)
++      throw conflict('原任务的失败结果无法确认，暂不能解除');
++    const clientIp = readSource(req);
++    if (!clientIp) throw invalid();
++    const reviewed = await queue('review-release', { code, id: row.id, updatedAt: body.updatedAt,
++      actorId: actor.id, clientIp });
++    if (!reviewed?.released)
++      throw conflict('回执已变化或兑换码仍不可用。请核对原任务和执行器的人工锁，再重新查询');
++    return json(res, 200, { receipt: projection(reviewed) });
++  });
++
+   const admin = handleErrors(async (req, res, actor) => {
+     if (!actor?.id || actor.active !== true || actor.role !== 'super')
+       throw new RequestError(actor ? 403 : 401, 'forbidden', '请使用超级管理员账号');
+@@ -425,5 +478,5 @@ export function createRechargePartnerHandlers({
+     }
+   }
+ 
+-  return { admin, api, authorization, lookupAdmission, issueBatch };
++  return { admin, api, authorization, lookupAdmission, issueBatch, storefrontReview };
+ }
+diff --git a/server/recharge-partner-gateway.mjs b/server/recharge-partner-gateway.mjs
+index 5899a77e1484d44d0692195ff55f489d83c2f9b4..adcbec48385e786796815c0ae70acf91cc1664e1 100644
+--- a/server/recharge-partner-gateway.mjs
++++ b/server/recharge-partner-gateway.mjs
+@@ -18,9 +18,9 @@ export function rechargePartnerGateway(directory) {
+           if (bytes > 4096) throw new Error('Invalid gateway response');
+           chunks.push(chunk);
+         }
+-        if (response.statusCode === 404 && action === 'task') return resolve(null);
++        if (response.statusCode === 404 && ['task', 'review-lookup', 'review-release'].includes(action)) return resolve(null);
+         if (response.statusCode === 400 && action === 'query') return resolve(null);
+-        if (response.statusCode === 409 && action === 'issue') return resolve(false);
++        if (response.statusCode === 409 && ['issue', 'review-release'].includes(action)) return resolve(false);
+         if (response.statusCode !== 200) throw new Error('Partner gateway unavailable');
+         resolve(JSON.parse(Buffer.concat(chunks)));
+       } catch (error) {
+diff --git a/test/codexdaichong-pagination.browser.mjs b/test/codexdaichong-pagination.browser.mjs
+index f8ee38e095b5a0ea49336c69fc8709296c658c1b..c731557a8f528ddbc762b56c5b3526024b5c1622 100644
+--- a/test/codexdaichong-pagination.browser.mjs
++++ b/test/codexdaichong-pagination.browser.mjs
+@@ -26,10 +26,10 @@ const holds = fixtureRows(23, (id) => ({
+   reason: `合成原因 ${id}`
+ }));
+ 
+-async function openFixture(browser, t, view, { embedded = false, ...options } = {}) {
++async function openFixture(browser, t, view, { embedded = false, rechargePartnerApi = false, ...options } = {}) {
+   const context = await browser.newContext(options);
+   t.after(() => context.close());
+-  const offline = await interceptDesign(context);
++  const offline = await interceptDesign(context, { rechargePartnerApi, ...(rechargePartnerApi && { localFixtures: {} }) });
+   const page = await context.newPage();
+   page.setDefaultTimeout(6000);
+   const errors = [];
+@@ -112,7 +112,7 @@ async function openFixture(browser, t, view, { embedded = false, ...options } =
+     await page.goto(origin + '/#/online-recharge/chatgpt');
+     await page
+       .getByRole('navigation', { name: 'ChatGPT 充值功能' })
+-      .getByRole('button', { name: 'CDK 管理' })
++      .getByRole('button', { name: view === 'logs' ? '任务管理' : 'CDK 管理' })
+       .tap();
+   } else {
+     await page.goto(base + '/admin?view=' + view);
+@@ -346,6 +346,55 @@ test(
+       }
+     );
+ 
++    await t.test(
++      'storefront review finds a failed receipt even with no native hold and requires confirmation',
++      async t => {
++        const { page } = await openFixture(browser, t, 'logs', {
++          embedded: true, rechargePartnerApi: true, hasTouch: true, viewport: { width: 390, height: 844 }
++        });
++        const code = 'KC-' + 'A'.repeat(15);
++        const receipt = { id: '21111111-1111-4111-8111-111111111111', updatedAt: '2026-11-16T08:00:00.000Z',
++          plan: 'plus', status: 'awaiting_review', originalTaskId: 'fixture-original-job', canRelease: true };
++        const requests = [];
++        await page.route(base + '/api/admin/storefront-recharge-review', route => {
++          const data = route.request().postDataJSON();
++          requests.push(data);
++          return route.fulfill({ json: { receipt: data.action === 'lookup' ? receipt
++            : { ...receipt, status: 'failed', canRelease: false, released: true } } });
++        });
++        await page.route(base + '/api/admin/activation-manual-holds?*', route =>
++          route.fulfill({ json: { success: true, holds: [] } }));
++        const frame = page.frameLocator('iframe[data-view="logs"]:not([hidden])');
++        await frame.getByRole('tab', { name: '待人工确认' }).click();
++        await frame.getByText('暂无待人工确认记录', { exact: true }).waitFor();
++        const findReceipt = frame.getByRole('button', { name: '查商城回执' });
++        const gap = await findReceipt.evaluate(button => {
++          const table = button.closest('[data-switch-panel="holds"]').querySelector('.table-container');
++          return table.getBoundingClientRect().top - button.getBoundingClientRect().bottom;
++        });
++        assert(gap >= 8, '商城回执入口与人工确认表格分隔线需保留至少 8px');
++        await findReceipt.click();
++        const form = page.locator('#storefront-recharge-review');
++        const release = form.getByRole('button', { name: '解除商城锁定' });
++        assert.equal(await release.isVisible(), false);
++        await form.getByLabel('商城兑换码').fill(code);
++        await form.getByLabel('商城兑换码').press('Enter');
++        await form.getByText(/原任务 fixture-original-job/).waitFor();
++        const fits = await form.evaluate(element => element.scrollWidth <= element.clientWidth + 1);
++        assert(fits, '手机上商城回执查询及操作应留在表单可视范围内');
++        await release.click();
++        await page.getByText(/确认已核对这笔原任务未扣款、未开通/).waitFor();
++        await page.locator('#confirm-dialog').getByRole('button', { name: '取消' }).click();
++        assert.deepEqual(requests, [{ action: 'lookup', code }]);
++        await release.click();
++        await page.locator('#confirm-dialog').getByRole('button', { name: '确认解除' }).click();
++        await form.getByText(/已解除商城锁定/).waitFor();
++        assert.deepEqual(requests[1], { action: 'release', code, id: receipt.id, updatedAt: receipt.updatedAt,
++          verifiedNoChargeOrActivation: true });
++        assert.equal(await release.isVisible(), false);
++      }
++    );
++
+     await t.test(
+       'task and manual hold snapshots use local paging while runtime log keeps its cursor stream',
+       async (t) => {
+diff --git a/test/recharge-partner-api.test.mjs b/test/recharge-partner-api.test.mjs
+index 430b7742e93f8d1c700a8a11342665d1d843d461..edd82c59596e65014e1701038351b622f1c92d5a 100644
+--- a/test/recharge-partner-api.test.mjs
++++ b/test/recharge-partner-api.test.mjs
+@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
+ import { join } from 'node:path';
+ import test from 'node:test';
+ import { fileURLToPath } from 'node:url';
+-import { createRechargePartnerHandlers, partnerApiPrefix } from '../server/recharge-partner-api.mjs';
++import { createRechargePartnerHandlers, partnerApiPrefix, storefrontReviewRoute } from '../server/recharge-partner-api.mjs';
+ import { rechargePartnerGateway } from '../server/recharge-partner-gateway.mjs';
+ import {
+   commitPartnerIssue, createStorefrontAdmissionClient, listenPrivateRechargeSocket, listenStorefrontAdmission,
+@@ -57,12 +57,19 @@ async function fixture(t) {
+   };
+   let now = Date.now();
+   const stock = nativeCodes.map(code => ({ code, plan: 'plus' }));
++  const originalTasks = new Map();
++  const nativeHolds = new Set();
+   let beforeNativeLookup;
+   const transport = {
+     listCodeStock: async () => stock,
++    get: async path => ({ task: originalTasks.get(path.split('/').at(-1)) }),
+     async verifyStorefrontCode(code) {
+       await beforeNativeLookup?.(code);
+-      return stock.some(row => row.code === code) ? { plan: 'plus', status: 'available' } : null;
++      return stock.some(row => row.code === code) ? { plan: 'plus',
++        ...(nativeHolds.has(code)
++          ? { status: 'reserved', reason: 'manual_review_required' }
++          : { status: 'available' })
++      } : null;
+     }
+   };
+   let partnerHandlers;
+@@ -74,6 +81,8 @@ async function fixture(t) {
+   const partnerServer = createServer(bridge.handlePartner);
+   const server = createServer((req, res) => {
+     const url = req.url;
++    if (url === storefrontReviewRoute) return void partnerHandlers.storefrontReview(req, res, req.headers['x-test-role']
++      ? { ...admin, role: req.headers['x-test-role'] } : admin);
+     if (url === '/admin') return void partnerHandlers.admin(req, res, req.headers['x-test-role']
+       ? { ...admin, role: req.headers['x-test-role'] } : admin);
+     if (url === '/authorize') return void partnerHandlers.authorization(req, res);
+@@ -97,8 +106,9 @@ async function fixture(t) {
+     const res = await fetch(address(partnerServer) + '/' + action, {
+       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+     });
+-    if (action === 'issue' && res.status === 409) return false;
+-    if ((action === 'query' && res.status === 400) || (action === 'task' && res.status === 404)) return null;
++    if (['issue', 'review-release'].includes(action) && res.status === 409) return false;
++    if ((action === 'query' && res.status === 400) ||
++        (['task', 'review-lookup', 'review-release'].includes(action) && res.status === 404)) return null;
+     const value = await res.json();
+     if (action === 'submit' && loseResponse) throw new Error('synthetic lost response');
+     assert.equal(res.status, 200);
+@@ -118,6 +128,8 @@ async function fixture(t) {
+     return { status: res.status, body: await res.json() };
+   };
+   return {
++    originalTasks, nativeHolds,
++    storefrontReview: (body, headers) => call(storefrontReviewRoute, body, { origin: publicOrigin, ...headers }),
+     documents, advance: ms => { now += ms; }, setMaintenance: flag => { maintenance = flag; },
+     rejectSubmit: flag => { rejectSubmit = flag; },
+     onNativeLookup: fn => { beforeNativeLookup = fn; },
+@@ -138,6 +150,66 @@ async function fixture(t) {
+   };
+ }
+ 
++test('an already unlocked original failure can be reviewed in ID and retried once with the same storefront code', async t => {
++  const f = await fixture(t);
++  const [code, uncertainCode] = nativeCodes;
++  const upstreamJobId = 'original-upgrade-failure';
++  const first = (await f.legacy('submit', { code, session })).body;
++  const { task } = (await f.worker('claim')).body;
++  const lease = { id: task.id, leaseToken: task.leaseToken };
++  await f.worker('progress', { ...lease, upstreamJobId, stage: 'started' });
++  assert.equal((await f.worker('result', { ...lease, upstreamJobId, outcome: 'unknown' })).body.status, 'awaiting_review');
++  f.originalTasks.set(upstreamJobId, { jobKey: upstreamJobId, cdk: code, status: 'failed',
++    rawOutput: 'private-original-output' });
++  assert.equal((await f.legacy('query', { code })).body.reason, 'manual_review_required');
++  assert.equal((await f.legacy('submit', { code, session })).body.id, first.id);
++
++  const lookup = { action: 'lookup', code };
++  const { receipt } = (await f.storefrontReview(lookup)).body;
++  assert.equal(receipt.canRelease, true);
++  assert.equal(receipt.originalTaskId, upstreamJobId);
++  assert(!JSON.stringify(receipt).includes('private-original-output'));
++  const release = { action: 'release', code, id: receipt.id, updatedAt: receipt.updatedAt,
++    verifiedNoChargeOrActivation: true };
++  assert.equal((await f.storefrontReview(release, { origin: 'https://other.example.test' })).status, 403);
++  assert.equal((await f.storefrontReview(release, { 'x-test-role': 'admin' })).status, 403);
++  assert.equal((await f.storefrontReview(release, { 'x-test-unverified': '1' })).body.code, 'SECURITY_CONFIRMATION_REQUIRED');
++  assert.equal((await f.storefrontReview({ ...release, verifiedNoChargeOrActivation: false })).status, 400);
++  assert.equal((await f.legacy('review-release', release)).status, 404);
++
++  f.nativeHolds.add(code);
++  assert.equal((await f.storefrontReview(release)).status, 409);
++  f.nativeHolds.delete(code);
++  f.originalTasks.get(upstreamJobId).status = 'success';
++  assert.equal((await f.storefrontReview(release)).status, 409);
++  f.originalTasks.get(upstreamJobId).status = 'failed';
++  assert.equal((await f.storefrontReview({ ...release, updatedAt: first.updatedAt })).status, 409);
++
++  const cleared = await f.storefrontReview(release);
++  assert.equal(cleared.status, 200);
++  assert.equal(cleared.body.receipt.released, true);
++  assert.deepEqual(await f.storefrontReview(release), cleared);
++  const current = (await f.legacy('query', { code })).body;
++  assert.equal(current.status, 'available');
++  assert.equal(current.reason, 'verified_retry_available');
++  assert.equal(current.task.id, first.id);
++  assert.equal(current.task.status, 'failed');
++  assert.equal((await f.worker('claim')).body.task, null);
++
++  const submissions = await Promise.all(Array.from({ length: 2 },
++    () => f.legacy('submit', { code, session, afterFailedTask: first.id })));
++  assert.notEqual(submissions[0].body.id, first.id);
++  assert.equal(submissions[0].body.id, submissions[1].body.id);
++  assert.equal((await f.legacy('task', { id: first.id, taskToken: first.taskToken })).body.status, 'failed');
++  assert.equal((await f.storefrontReview(release)).status, 409);
++
++  await f.worker('claim');
++  await f.legacy('submit', { code: uncertainCode, session });
++  const uncertain = (await f.worker('claim')).body.task;
++  await f.worker('result', { id: uncertain.id, leaseToken: uncertain.leaseToken, outcome: 'unknown' });
++  assert.equal((await f.storefrontReview({ ...lookup, code: uncertainCode })).body.receipt.canRelease, false);
++});
++
+ async function enrollment(f, name, count = 1) {
+   const result = await f.admin({ action: 'create', name, operationId: 'create-' + name });
+   assert.equal(result.status, 201);

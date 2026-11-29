@@ -1,0 +1,363 @@
+{
+  "generatedAtUtc": "2026-11-29T09:42:30.868342+00:00",
+  "caseCount": 24,
+  "includedSourcePaths": 614,
+  "filesRetainedOnlyLocally": 196,
+  "cases": [
+    {
+      "worktree": "checkout-debug-workspace-20261115",
+      "base": "f94f02ddaca10df8bf13cba02a477766025c79e1",
+      "patches": {
+        "working": {
+          "file": "patches/checkout-debug-workspace-20261115/working.patch",
+          "sha256": "95050f3507288dc9931e74586fa5ef958e5948c125b372cf5ad7fb4380c8ff1c"
+        }
+      },
+      "sourceFilesIncluded": 39,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 1
+      },
+      "verifiedReconstructedTree": "f3306979b4d9685a3b53bdf242c4731ae3ca4bba"
+    },
+    {
+      "worktree": "claude-order-history-backfill-20261111",
+      "base": "6b814597a97abb3b101625f31964492d527dd20f",
+      "patches": {
+        "working": {
+          "file": "patches/claude-order-history-backfill-20261111/working.patch",
+          "sha256": "90816a4f4c23eb1d4a62af94b2dffe2f1579e0409088094c40e0ea883c46a681"
+        }
+      },
+      "sourceFilesIncluded": 3,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "292a4b02ab60b1aefdf0d70e39d3e55e7492f482"
+    },
+    {
+      "worktree": "confirmed-orders-release-ready-20261111",
+      "base": "5547dd5c8269742411441c2046d0dbe821fe4fc4",
+      "patches": {
+        "staged": {
+          "file": "patches/confirmed-orders-release-ready-20261111/staged.patch",
+          "sha256": "c665818a69d0ae88a99eba4b853e4027d282daa81f1c75bb3d97fadf79fe4f2e"
+        }
+      },
+      "sourceFilesIncluded": 39,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "d15992ce36b7a0a6ce63add4a5c80afb305dba8b",
+      "verifiedReconstructedIndexTree": "d15992ce36b7a0a6ce63add4a5c80afb305dba8b"
+    },
+    {
+      "worktree": "data-integrity-audit-20261113",
+      "base": "a506d13d39f7b3d3da1fa7bec308ed9483821e26",
+      "patches": {
+        "working": {
+          "file": "patches/data-integrity-audit-20261113/working.patch",
+          "sha256": "2c9eb44574e336196e51381045fc305d12b2a0b2bf75f06c3c5d2449ebc1ab58"
+        }
+      },
+      "sourceFilesIncluded": 26,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 1,
+        "local_artifact_or_unreviewed_format": 3
+      },
+      "verifiedReconstructedTree": "f6ad03d6a13d9d8081e123ab2bbfe08fb98d7681"
+    },
+    {
+      "worktree": "data-integrity-closeout-20261114",
+      "base": "6c0e3a93f1fcff450820f24c6699f30efda8d362",
+      "patches": {
+        "staged": {
+          "file": "patches/data-integrity-closeout-20261114/staged.patch",
+          "sha256": "efdd86f722fae20b0de72b5ac278ce47d890b2db3c71be82c38f1c4915897dc3"
+        },
+        "working": {
+          "file": "patches/data-integrity-closeout-20261114/working.patch",
+          "sha256": "9cc339efc7f76ac233d480d66acdc99eb6266f1d80bd477be7b076e1375ed201"
+        }
+      },
+      "sourceFilesIncluded": 19,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "30b546100795b258ed0539d3386188738b4dc271",
+      "verifiedReconstructedIndexTree": "8846175ecfd67cb470fbc96da7176063ebd399d2"
+    },
+    {
+      "worktree": "data-integrity-integration-20261114",
+      "base": "a48c22873c07eb23819122d46274e4185a04f772",
+      "patches": {
+        "staged": {
+          "file": "patches/data-integrity-integration-20261114/staged.patch",
+          "sha256": "a6bd04841621e4ea12c4e27440dffcc4d65cba97d9242ae3f4e3cfef2c590a44"
+        },
+        "working": {
+          "file": "patches/data-integrity-integration-20261114/working.patch",
+          "sha256": "edef7b9bf9825aaffede5edaef508fe62ebe7b6e66372084e40e3c9fde56ff9c"
+        }
+      },
+      "sourceFilesIncluded": 19,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "1fb19fbdbd6086ab109a39ee2aea32c75f671877",
+      "verifiedReconstructedIndexTree": "29db36b804e0a84fe1670b576cd626683121ab93"
+    },
+    {
+      "worktree": "dead-account-material-correction-20261112",
+      "base": "0c10c700641412cbeb8842b2f300d05a506c67b3",
+      "patches": {
+        "working": {
+          "file": "patches/dead-account-material-correction-20261112/working.patch",
+          "sha256": "c483910c246db0bd5d1eed9c668f842af57042cdd7cd17fe44105ba4740b1232"
+        }
+      },
+      "sourceFilesIncluded": 48,
+      "localItemsExcluded": {
+        "local_artifact_or_unreviewed_format": 18
+      },
+      "verifiedReconstructedTree": "01985fab551ca842673771d6bcb90186bc35c8fb"
+    },
+    {
+      "worktree": "full-bank-card-display-20261120",
+      "base": "f54a7390c5745d6d9c130a16bae8d526abd006df",
+      "patches": {
+        "working": {
+          "file": "patches/full-bank-card-display-20261120/working.patch",
+          "sha256": "84979189d1f0946062f49a4a6605482d1b1e5a6679a6a4f13df8f319a70428b7"
+        }
+      },
+      "sourceFilesIncluded": 53,
+      "localItemsExcluded": {
+        "possible_payment_card": 1
+      },
+      "verifiedReconstructedTree": "c1b775b4fa02f10699f7392490d31849a510eaa0"
+    },
+    {
+      "worktree": "order-supplement-layout-20261121",
+      "base": "10515d29d8bc57418bbf420d762a91beb589d38d",
+      "patches": {
+        "working": {
+          "file": "patches/order-supplement-layout-20261121/working.patch",
+          "sha256": "81c77c5a6fb4a18ca97280c9a9515097a01efd14d50f8352085470f094e6663e"
+        }
+      },
+      "sourceFilesIncluded": 87,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 1
+      },
+      "verifiedReconstructedTree": "743f6d6d45ee0b6fd035afb3f95537b24e63b42f"
+    },
+    {
+      "worktree": "recharge-activity-20261112",
+      "base": "7c5aa4a9702380bca40a24cb118c8a977a3acd87",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-activity-20261112/working.patch",
+          "sha256": "8e331170c2fc4a65d3b1dc0ac86f66340aefd42e603e090373a5fcb6e4ea4712"
+        }
+      },
+      "sourceFilesIncluded": 11,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "e372fb912c7b2daed46d7af2b39675993134336d"
+    },
+    {
+      "worktree": "recharge-card-pool-reuse-20261114",
+      "base": "01d029e85b4f492208cc4cf90dd5481144a19902",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-card-pool-reuse-20261114/working.patch",
+          "sha256": "45808879b584d6e5b7f461808b468c366cfc76d3e1ba2e219d611277967b60aa"
+        }
+      },
+      "sourceFilesIncluded": 26,
+      "localItemsExcluded": {
+        "local_artifact_or_unreviewed_format": 10
+      },
+      "verifiedReconstructedTree": "262fdcb545ca671c6d5160349ed2bd9bc241988a"
+    },
+    {
+      "worktree": "recharge-code-plan-single-line-20261119",
+      "base": "45ba71fbd4054669a029ab2b565f49ceb6a3242b",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-code-plan-single-line-20261119/working.patch",
+          "sha256": "ea9efc90edab6f1b6a5f6fb5f3affbcb7785eca8708766ebe7c945034980c919"
+        }
+      },
+      "sourceFilesIncluded": 3,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "5663352c00ce1c6faef34de68ecf3aaf462152db"
+    },
+    {
+      "worktree": "recharge-invoice-release-20261113",
+      "base": "4f49095e98a45e9de4e0b2b27aec42517918dab4",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-invoice-release-20261113/working.patch",
+          "sha256": "a218c82cd9a2cf31924c1ea65342a00f4f4deab8ce62804b9dca334b62ba7913"
+        }
+      },
+      "sourceFilesIncluded": 3,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "7b6a656fb48145796450797ad8b5d4c3bdbc1c0a"
+    },
+    {
+      "worktree": "recharge-live-progress-20261116",
+      "base": "3865504672b5bd6e120f3148153ba177c65dc727",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-live-progress-20261116/working.patch",
+          "sha256": "20c11ce403f9f726c5ac2acf9aa9a88c3111aa034614595343e34e84d2d02f70"
+        }
+      },
+      "sourceFilesIncluded": 7,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 2,
+        "local_artifact_or_unreviewed_format": 9
+      },
+      "verifiedReconstructedTree": "dad74c8cdc89b9d2531475e706abff1b4023980f"
+    },
+    {
+      "worktree": "recharge-origin-isolation-20261115",
+      "base": "3865504672b5bd6e120f3148153ba177c65dc727",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-origin-isolation-20261115/working.patch",
+          "sha256": "520f29034804e2d32ea78e7984be5964b41f98b1bd688be13faf8eb27d70ae4a"
+        }
+      },
+      "sourceFilesIncluded": 4,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 2
+      },
+      "verifiedReconstructedTree": "454aa3e26968876554b8c131453807e091eb93e4"
+    },
+    {
+      "worktree": "recharge-review-recovery-20261116",
+      "base": "18ca7897c494352f5ab0ce0217d11b294ac645b8",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-review-recovery-20261116/working.patch",
+          "sha256": "9e2925f6457b258146d0282026d887d49d8918c4f21fc058e4832e5a9c5f1f24"
+        }
+      },
+      "sourceFilesIncluded": 8,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "4a2d40d8add68effad6c4adfbbd52120d9fecc00"
+    },
+    {
+      "worktree": "recharge-support-completion-20261116",
+      "base": "d584666b8bdadd67231e0482998da9a5427bdeea",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-support-completion-20261116/working.patch",
+          "sha256": "9e12de822983c9c113b202ce6ed6be520bdf77ce9b93534a23e9f068963cca30"
+        }
+      },
+      "sourceFilesIncluded": 17,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 1
+      },
+      "verifiedReconstructedTree": "d2a37aa9cd82d1abe37778aca8ba5b8aa3918e2a"
+    },
+    {
+      "worktree": "recharge-task-columns-20261116",
+      "base": "d584666b8bdadd67231e0482998da9a5427bdeea",
+      "patches": {
+        "working": {
+          "file": "patches/recharge-task-columns-20261116/working.patch",
+          "sha256": "f774b60c2cba39b0098bab678b60d2092b4f983f95f3398eba58f423e6b32144"
+        }
+      },
+      "sourceFilesIncluded": 4,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 1
+      },
+      "verifiedReconstructedTree": "a6097221cd11e9eb7818354e76f3fdc946b6f2ea"
+    },
+    {
+      "worktree": "recovery-closeout-20261114",
+      "base": "2b80239d9c3e1eb0e64bbecc1d5b9b5a7a7a214b",
+      "patches": {
+        "working": {
+          "file": "patches/recovery-closeout-20261114/working.patch",
+          "sha256": "6e86faac06d2d140ae3cc29cddd693a98f67ca03349bb94162980f42beb6e32e"
+        }
+      },
+      "sourceFilesIncluded": 17,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "32dfe547ba72a019f64d4e8a0e32f67b11112d4c"
+    },
+    {
+      "worktree": "site-foundation-closeout-20261113",
+      "base": "350f5081e788830e06dc7f8b90cdb933e2845ff9",
+      "patches": {
+        "working": {
+          "file": "patches/site-foundation-closeout-20261113/working.patch",
+          "sha256": "b4731257ee624fc8f64f1e50a87920c20900ed83a00b942f607837f8694b8eb7"
+        }
+      },
+      "sourceFilesIncluded": 87,
+      "localItemsExcluded": {
+        "credential_literal_requires_review": 1,
+        "possible_payment_card": 1
+      },
+      "verifiedReconstructedTree": "1e483c09089c84de2b296fffc39e61bbf812ea2a"
+    },
+    {
+      "worktree": "site-visual-v2-20261113",
+      "base": "4f49095e98a45e9de4e0b2b27aec42517918dab4",
+      "patches": {
+        "working": {
+          "file": "patches/site-visual-v2-20261113/working.patch",
+          "sha256": "3e8768f6798ebaa44aee89f14dc99a659c4d233de2762ffc10606f9cc1096bb6"
+        }
+      },
+      "sourceFilesIncluded": 29,
+      "localItemsExcluded": {
+        "local_artifact_or_unreviewed_format": 139,
+        "credential_literal_requires_review": 1
+      },
+      "verifiedReconstructedTree": "3b2a02d53ff286f8e9092ba533eb2f140ccda9ad"
+    },
+    {
+      "worktree": "table-action-width-20261112",
+      "base": "7c5aa4a9702380bca40a24cb118c8a977a3acd87",
+      "patches": {
+        "working": {
+          "file": "patches/table-action-width-20261112/working.patch",
+          "sha256": "a37132d27ce6c36db1d191c434c1b59396062190d9c30f9b0a71ac59a35f0021"
+        }
+      },
+      "sourceFilesIncluded": 14,
+      "localItemsExcluded": {},
+      "verifiedReconstructedTree": "d8e03392546cd267fc2c0a63c034eae53ab9e8c2"
+    },
+    {
+      "worktree": "uniform-control-borders-20261113",
+      "base": "0a033adf14eee1a2594d1cd80058af1b703ab6f2",
+      "patches": {
+        "working": {
+          "file": "patches/uniform-control-borders-20261113/working.patch",
+          "sha256": "c89e192501ef513c0a1456315d95413a9727b5c9524ea2aff052a781d1848c24"
+        }
+      },
+      "sourceFilesIncluded": 35,
+      "localItemsExcluded": {
+        "local_artifact_or_unreviewed_format": 3
+      },
+      "verifiedReconstructedTree": "70dd3809d41da66b15e39742548390841ad168e2"
+    },
+    {
+      "worktree": "vendure-pro500-20261120",
+      "base": "f54a7390c5745d6d9c130a16bae8d526abd006df",
+      "patches": {
+        "working": {
+          "file": "patches/vendure-pro500-20261120/working.patch",
+          "sha256": "c799f09df489caad74d6cb5d43469b01d0dbeec1570eac445215911d713ba228"
+        }
+      },
+      "sourceFilesIncluded": 16,
+      "localItemsExcluded": {
+        "secret_detection_review": 1
+      },
+      "verifiedReconstructedTree": "5bc9210f424c095d8f4d7f0048ba48accf1638a5"
+    }
+  ]
+}

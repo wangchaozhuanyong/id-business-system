@@ -1,0 +1,1251 @@
+diff --git a/frontend/renewal-handoff.js b/frontend/renewal-handoff.js
+index 3635867320d872c1dcaa9275e50a2d74fd1a51b4..7a908b65771a0588ac02a1fedba51d72514ad846 100644
+--- a/frontend/renewal-handoff.js
++++ b/frontend/renewal-handoff.js
+@@ -100,8 +100,9 @@
+       if (row.canTransfer) return button('移交', 'transfer', row.id);
+       return row.processingBy ? E(row.processingBy) : '—';
+     }
+-    if (row.canFinish && !row.sourceChanged)
+-      return '<a class="button compact primary" href="#/' + finishPrefix + E(row.id) + '">补资料并提交</a>';
++    if (row.canFinish && (!row.sourceChanged || row.canReviewSource))
++      return '<a class="button compact primary" href="#/' + finishPrefix + E(row.id) + '">' +
++        (row.sourceChanged ? '核对原单并补资料' : '补资料并提交') + '</a>';
+     return row.newOrderId && A.canVisit('orders/detail/' + row.newOrderId)
+       ? '<a class="button compact" href="#/orders/detail/' + E(encodeURIComponent(row.newOrderId)) + '">查看新订单</a>' : '—';
+   }
+@@ -179,16 +180,25 @@
+       '<a class="button" href="#/workspace/renewals/history">查看办理记录</a>' +
+       (row.newOrderId && A.canVisit('orders/detail/' + row.newOrderId)
+         ? ' <a class="button" href="#/orders/detail/' + E(encodeURIComponent(row.newOrderId)) + '">查看新订单</a>' : '') + '</div>';
+-    if (row.sourceChanged || !row.canFinish) return A.empty('这笔续费暂不能提交', '请先核对原单和财务处理结果。');
++    if ((row.sourceChanged && !row.canReviewSource) || !row.canFinish)
++      return A.empty('这笔续费暂不能提交', '请先核对原单和财务处理结果。');
+     const draft = A.state.drafts.get(storeKey(view.route + ':form')) || {};
+     const { order } = row;
+     const date = dateValue(new Date());
++    const review = row.sourceChanged && row.canReviewSource ?
++      '<p class="inline-notice warning" role="status">原单在财务登记实付后发生变化。本次续费保留登记时的客户、账号、套餐和付款资料，请核对下面的当前原单。</p>' +
++      props([['当前客户', row.currentOrder.customer], ['当前订阅账号', row.currentOrder.account],
++        ['当前产品与套餐', row.currentOrder.product + ' · ' + row.currentOrder.plan],
++        ['当前付款方式', row.currentOrder.payment], ['当前原单到期时间', beijing(row.currentOrder.expiry)]]) +
++      '<input type="hidden" name="renewal-sourceReview" value="' + E(row.reviewStamp) + '">' +
++      inputField('核对原因', 'renewal-reviewReason', draft['renewal-reviewReason'] || '', 'required maxlength="160"') +
++      '<label class="checkbox-label"><input type="checkbox" name="renewal-confirmSource" required> 已核对原单变化，按财务登记时的资料完成本次续费</label>' : '';
+     return '<div class="form-section panel-body">' + props([['原订单', order.number], ['客户', order.customer],
+       ['产品与套餐', order.product + ' · ' + order.plan], ['原到期时间', beijing(order.expiry)],
+       ['财务已登记实付', row.amount + ' ' + row.currency], ['本次付款方式', order.payment],
+       ...(row.last4 ? [['本次银行卡尾号', row.last4]] : [])]) +
+       '<form id="renewal-finish-form" data-renewal-id="' + E(row.id) + '" data-renewal-version="' + row.version +
+-      '" data-renewal-draft="' + E(storeKey(view.route + ':form')) + '"><div class="form-grid">' +
++      '" data-renewal-draft="' + E(storeKey(view.route + ':form')) + '">' + review + '<div class="form-grid">' +
+       (order.account ? props([['订阅账号', order.account]]) : inputField('订阅邮箱', 'renewal-email', draft['renewal-email'] || '',
+         'type="email" maxlength="254"') + (order.product === 'Grok' ? inputField('X 账号', 'renewal-xHandle', draft['renewal-xHandle'] || '',
+           'maxlength="16" placeholder="@账号"') : '')) +
+@@ -248,7 +258,9 @@
+       const openForm = $('#renewal-finish-form', view.host);
+       view.data = data;
+       if (openForm?.contains(document.activeElement) && data.items.some(row => row.id === openForm.dataset.renewalId &&
+-          row.version === Number(openForm.dataset.renewalVersion) && row.canFinish && !row.sourceChanged)) {
++          row.version === Number(openForm.dataset.renewalVersion) && row.canFinish &&
++          (!row.sourceChanged || row.canReviewSource &&
++            row.reviewStamp === openForm.elements['renewal-sourceReview']?.value))) {
+         notifyError(view, '');
+         return true;
+       }
+@@ -396,6 +408,8 @@
+     delete values['renewal-cardNumber'];
+     delete values['renewal-cardSerial'];
+     delete values['renewal-confirmed'];
++    delete values['renewal-confirmSource'];
++    delete values['renewal-sourceReview'];
+     A.state.drafts.set(form.dataset.renewalDraft, values);
+   }
+ 
+@@ -473,8 +487,9 @@
+     const view = active, fields = Object.fromEntries(new FormData(form));
+     const command = { action, id: form.dataset.renewalId, version: Number(form.dataset.renewalVersion) };
+     for (const key of ['email', 'xHandle', 'start', 'expiry', 'saleAmount', 'saleCurrency', 'amount', 'currency',
+-      'reference', 'reason', 'cardMode', 'cardId', 'cardNumber', 'cardSerial'])
++      'reference', 'reason', 'cardMode', 'cardId', 'cardNumber', 'cardSerial', 'reviewReason'])
+       if (typeof fields['renewal-' + key] === 'string') command[key] = fields['renewal-' + key].trim();
++    if (action === 'finish' && fields['renewal-confirmSource'] === 'on') command.sourceReview = fields['renewal-sourceReview'];
+     if (action === 'paid' && command.cardMode === 'pool' && !command.cardId) {
+       const notice = $('[data-renewal-form-error]', form);
+       notice.textContent = '请选择本次实际使用的银行卡。';
+@@ -531,7 +546,7 @@
+         view.filter.page = 1;
+         drawList(view);
+       } else if (node.form?.id === 'renewal-finish-form') {
+-        A.state.drafts.set(storeKey(route + ':form'), Object.fromEntries(new FormData(node.form)));
++        preserveForm(node.form);
+       }
+     });
+     host.addEventListener('id-pagination-change', ({ detail }) => {
+diff --git a/modules/recharge/codexdaichong/gateway.mjs b/modules/recharge/codexdaichong/gateway.mjs
+index 38e360c22eedfec0f3bf40c7691d0a5f23b86f38..3a8c16fa0e5e0ff3dd516fe6f268084018a71f44 100644
+--- a/modules/recharge/codexdaichong/gateway.mjs
++++ b/modules/recharge/codexdaichong/gateway.mjs
+@@ -299,6 +299,13 @@ export function createCodexdaichongGateway({
+     }
+     if (!external && !readMethods.has(req.method) && !canMutate(req))
+       return respond(res, 403, '请求来源未通过校验');
++    if (req.method === 'DELETE') {
++      let decoded;
++      try { decoded = decodeURIComponent(path.pathname); }
++      catch { return respond(res, 404, '页面不存在'); }
++      if (/^\/api\/admin\/billing(?:\/|$)/i.test(decoded))
++        return respond(res, 403, '账单是历史付款依据，不能删除；可查询或导出核对');
++    }
+     if (/^\/api\/admin\/cards\/stop-use\/?$/i.test(path.pathname))
+       return respond(res, 404, '页面不存在');
+     const deletedCard = req.method === 'DELETE' && /^\/api\/admin\/cards\/([^/]+)\/?$/i.exec(path.pathname);
+diff --git a/modules/recharge/codexdaichong/native-adapter.mjs b/modules/recharge/codexdaichong/native-adapter.mjs
+index 9853588b751b97f40b7cbdf5fc8b17eed95e4cb7..a3af7a90ac4c0d3589750d063c8531a1a60fe9c0 100644
+--- a/modules/recharge/codexdaichong/native-adapter.mjs
++++ b/modules/recharge/codexdaichong/native-adapter.mjs
+@@ -125,6 +125,13 @@ export function createNativeRechargeAdapter({ nativeUrl, secret, getNativeAdminT
+     if (path.startsWith('/api/admin/cdks/returns') && actor.id !== 'order-reconciliation')
+       return reply(res, 403, '归还接口仅供受管业务服务调用');
+     if ((admin || external) && !actor.admin) return reply(res, 403, '没有充值管理权限');
++    if (req.method === 'DELETE') {
++      let decoded;
++      try { decoded = decodeURIComponent(path); }
++      catch { return reply(res, 404, '接口不存在'); }
++      if (/^\/api\/admin\/billing(?:\/|$)/i.test(decoded))
++        return reply(res, 403, '账单是历史付款依据，不能删除；可查询或导出核对');
++    }
+     if (sensitivePaths.test(path) && !actor.sensitive) return reply(res, 403, '没有敏感资料权限');
+     if (path === cardStopPath) {
+       if (actor.id !== 'order-reconciliation') return reply(res, 403, '仅供银行卡管理服务调用');
+diff --git a/server/apple-funding.mjs b/server/apple-funding.mjs
+index d5a557072fa4be1edb73133de365b5a50ebe0ced..391de22eef45644a520df47f5a0e9c3ef0e6419d 100644
+--- a/server/apple-funding.mjs
++++ b/server/apple-funding.mjs
+@@ -8,6 +8,24 @@ import { toV2DateTimeInput } from '../modules/time/dateTime.ts';
+ 
+ export const emptyAppleLedger = () => ({ wallets: [], allocations: [], movements: [], refunds: [] });
+ 
++// A paid handoff already owns a debit, even before staff finish its order.
++// The eventual order uses this same id; these references are never new sales.
++export function pendingRenewalPayments(items = [], orders = []) {
++  const existing = new Set(orders.map(order => order.id));
++  return (Array.isArray(items) ? items : []).filter(row => row.status === 'paid' && row.funding?.ledgerPosted === true &&
++    row.paidSource?.id === row.order?.id && !existing.has('order-' + row.id)).map(row => ({
++    id: 'order-' + row.id, source: '管理员手工', payment: '苹果内购', paidConfirmed: true,
++    paidAmount: row.funding.amount, paidCurrency: row.funding.currency, appleIdId: row.funding.appleIdId,
++    email: row.paidSource.email || '', customerId: row.paidSource.customerId, refunds: [],
++    renewalHandoffId: row.id
++  }));
++}
++
++export function renewalLedgerCommerce(commerce, items) {
++  const orders = commerce?.orders || [];
++  return { ...commerce, orders: [...orders, ...pendingRenewalPayments(items, orders)] };
++}
++
+ export function validApplePaidPrices(prices, plans) {
+   const object = value => value && typeof value === 'object' && !Array.isArray(value);
+   return object(prices) && Object.entries(prices).every(([product, rows]) =>
+@@ -64,6 +82,8 @@ const sameAppleTarget = (a, b) => appleTarget(a) === appleTarget(b) &&
+ export function stageConfirmedRenewalDebit(ledger, order, payer, at) {
+   if (!usesApple(order)) return null;
+   const data = structuredClone(ledger || emptyAppleLedger());
++  if (data.allocations.some(row => row.orderId === order.id) || data.movements.some(row => row.orderId === order.id))
++    throw Object.assign(new Error('本次续费付款已有记录，请刷新后核对'), { status: 409 });
+   const wallet = data.wallets.find(row => row.id === order.appleIdId);
+   const before = appleAmountUnits(wallet?.balance), paid = appleAmountUnits(order.paidAmount);
+   if (!wallet || wallet.currency !== 'USD' || before === null || paid === null || paid <= 0n || before < paid)
+@@ -91,7 +111,7 @@ function conflictsWithAppleBinding(order, other) {
+     ? !sameTarget || Boolean(other.customerId && other.customerId !== order.customerId) : sameTarget;
+ }
+ 
+-export function stageAppleOrderFunding(previous, next, ledger, inventory, settings, action, customers, completedCustomerOrders, paidRenewalId) {
++export function stageAppleOrderFunding(previous, next, ledger, inventory, settings, action, customers, completedCustomerOrders, paidRenewalId, postedRenewalId) {
+   const prior = new Map((previous || []).map(row => [row.id, row]));
+   const staged = new Map(prior);
+   const nextIds = new Set((next || []).map(row => row.id));
+@@ -142,6 +162,15 @@ export function stageAppleOrderFunding(previous, next, ledger, inventory, settin
+       continue;
+     }
+     if (!usesApple(order)) continue;
++    if (order.id === postedRenewalId && order.paidConfirmed) {
++      const allocation = ledger?.allocations?.find(row => row.orderId === order.id);
++      if (order.paidCurrency !== 'USD' || allocation?.appleIdId !== order.appleIdId ||
++          appleAmountUnits(allocation.amount) !== appleAmountUnits(order.paidAmount))
++        return '续费实付与已登记的 Apple 扣款不一致';
++      order.appleFunding = { region: order.appleStoreRegion, expected: order.paidAmount, bound: true };
++      staged.set(order.id, order);
++      continue;
++    }
+     if (isDraft(order)) {
+       if (wasReserved || order.paidConfirmed) return '已占用的苹果 ID 不能转回草稿';
+       continue;
+diff --git a/server/finance/apple-wallet-audit.mjs b/server/finance/apple-wallet-audit.mjs
+index 2e10d1c10a4881c229b60091c03b1435c9b6e5bf..e603c4d2cf748f8f068296ca828303d5f7d887d3 100644
+--- a/server/finance/apple-wallet-audit.mjs
++++ b/server/finance/apple-wallet-audit.mjs
+@@ -1,5 +1,6 @@
+ import { appleAmountUnits } from '../../frontend/apple-funding.mjs';
+ import { hasRecordedPaymentAmount } from '../../modules/finance/accounting.mjs';
++import { pendingRenewalPayments } from '../apple-funding.mjs';
+ 
+ const validId = value => typeof value === 'string' && /^[\w.-]{1,120}$/.test(value) &&
+   !/^\d{12,19}$/.test(value);
+@@ -43,7 +44,7 @@ function evidenceIds(rows) {
+   return [...new Set(rows.map(row => row.id).filter(validId))];
+ }
+ 
+-export function auditAppleWallets({ commerce, appleBalance, inventory } = {}) {
++export function auditAppleWallets({ commerce, appleBalance, inventory, renewalHandoffs } = {}) {
+   const coverage = {
+     orders: Array.isArray(commerce?.orders),
+     inventory: Array.isArray(inventory?.mailboxes),
+@@ -59,7 +60,9 @@ export function auditAppleWallets({ commerce, appleBalance, inventory } = {}) {
+   const movementRows = coverage.movements ? appleBalance.movements : [];
+   const allocationRows = coverage.allocations ? appleBalance.allocations : [];
+   const refundRows = coverage.refunds ? appleBalance.refunds : [];
+-  const orders = coverage.orders ? commerce.orders : [];
++  const bookedOrders = coverage.orders ? commerce.orders : [];
++  const pendingPayments = pendingRenewalPayments(renewalHandoffs?.items, bookedOrders);
++  const orders = [...bookedOrders, ...pendingPayments];
+   const assets = coverage.inventory ? inventory.mailboxes.filter(row => row?.type === 'apple') : [];
+   const indexes = [
+     ['wallet', walletRows, 'id'], ['movement', movementRows, 'id'], ['allocation', allocationRows, 'orderId'],
+@@ -236,6 +239,7 @@ export function auditAppleWallets({ commerce, appleBalance, inventory } = {}) {
+     });
+   }
+ 
+-  return { coverage, counts: { wallets: wallets.length, orders: orderRows.length, issueCount: issues.length },
++  return { coverage, counts: { wallets: wallets.length, orders: orderRows.length, issueCount: issues.length,
++    ...(pendingPayments.length && { pendingRenewals: pendingPayments.length }) },
+     issues, wallets, orders: orderRows };
+ }
+diff --git a/server/local-business-integrity.mjs b/server/local-business-integrity.mjs
+index 896d514484446038c971c967ffe9d6c86ae4e215..73019cdc24497c281ea265ea92d2204608d04202 100644
+--- a/server/local-business-integrity.mjs
++++ b/server/local-business-integrity.mjs
+@@ -454,7 +454,7 @@ export function checkStockDeliveries(previousCommerce, commerce, previousInvento
+   if (newSales.size) return '成品交付必须与库存使用记录一起保存';
+ }
+ 
+-function checkMovements(previous, ledger, appleIds, wallets, orders, allocations, refunds) {
++function checkMovements(previous, ledger, appleIds, wallets, orders, allocations, refunds, completedRenewalId) {
+   const balances = new Map();
+   const history = new Map();
+   const debits = new Map();
+@@ -527,6 +527,10 @@ function checkMovements(previous, ledger, appleIds, wallets, orders, allocations
+     if (!next) return '原有苹果 ID 余额流水必须保留';
+     const { undoneBy, ...values } = next;
+     const { undoneBy: previousUndo, ...previousValues } = movement;
++    // The paid handoff already fixed the order id. Only its newly assigned
++    // display number may be attached when the verified handoff completes.
++    if (completedRenewalId && movement.orderId === completedRenewalId && !Object.hasOwn(previousValues, 'orderNo') &&
++        values.orderNo === orders.get(completedRenewalId)?.orderNo) delete values.orderNo;
+     if (
+       !isDeepStrictEqual(values, previousValues) ||
+       (previousUndo && previousUndo !== undoneBy) ||
+@@ -560,7 +564,7 @@ function checkMovements(previous, ledger, appleIds, wallets, orders, allocations
+   }
+ }
+ 
+-export function checkAppleLedger(previous, ledger, inventory, commerce, previousCommerce) {
++export function checkAppleLedger(previous, ledger, inventory, commerce, previousCommerce, { completedRenewalId } = {}) {
+   const appleIds = new Set(
+     (inventory?.mailboxes || []).filter((row) => row?.type === 'apple').map((row) => row.id)
+   );
+@@ -576,7 +580,8 @@ export function checkAppleLedger(previous, ledger, inventory, commerce, previous
+     wallets,
+     orders,
+     allocations,
+-    refunds
++    refunds,
++    completedRenewalId
+   );
+   if (movementError) return movementError;
+ 
+diff --git a/server/local-business.mjs b/server/local-business.mjs
+index 44ce03cf49d34d3e4ef59f5e25b0fa3b4ad24f59..bbaacb4de044cf788967e3f660b775e5ac7e5af9 100644
+--- a/server/local-business.mjs
++++ b/server/local-business.mjs
+@@ -66,8 +66,9 @@ import { applyInventoryUsage, correctInventoryUsage, inspectInventoryUsage, usag
+ import { checkRegistrationChanges } from './inventory-registration.mjs';
+ import { attributeInventory, defaultInventoryRegistrationTimes } from './inventory-attribution.mjs';
+ import { checkAccountLocations } from './inventory-account-location.mjs';
+-import { emptyAppleLedger, stageAppleOpenings, stageAppleOrderFunding, stageConfirmedRenewalDebit } from './apple-funding.mjs';
+-import { directRenewalSource, renewalHandoffDomain, renewalRole } from './renewal-handoff.mjs';
++import { emptyAppleLedger, stageAppleOpenings, stageAppleOrderFunding, stageConfirmedRenewalDebit,
++  pendingRenewalPayments, renewalLedgerCommerce } from './apple-funding.mjs';
++import { capturePaidRenewalSource, directRenewalSource, renewalHandoffDomain, renewalRole } from './renewal-handoff.mjs';
+ import {
+   bankRenewalSource, cardFreezeDocument, cardTypeDocument, cardTypeSnapshot, frozenOrderCard, frozenRenewalCard,
+   orderCardArchiveDocument, blockedOrderCard, orderCardHealth, orderCardHealthReference
+@@ -645,9 +646,9 @@ export function verifyBusinessDocumentPayloads(databasePath, key, { countBusines
+ export function readBusinessAuditDocuments(databasePath, key) {
+   const db = new DatabaseSync(databasePath, { readOnly: true, timeout: 4000 });
+   const domains = { inventory: 'inventory', commerce: 'commerce', appleBalance: 'appleBalance',
+-    expenseReceipts: orderExpenseDomain };
++    expenseReceipts: orderExpenseDomain, renewalHandoffs: renewalHandoffDomain };
+   try {
+-    const rows = db.prepare('SELECT domain, version, payload FROM business_document WHERE domain IN (?, ?, ?, ?)')
++    const rows = db.prepare('SELECT domain, version, payload FROM business_document WHERE domain IN (?, ?, ?, ?, ?)')
+       .all(...Object.values(domains));
+     const byDomain = new Map(rows.map(row => [row.domain, row]));
+     return Object.fromEntries(Object.entries(domains).map(([name, domain]) => {
+@@ -1799,18 +1800,44 @@ export function createLocalBusinessStore(databasePath) {
+     saveRenewalQueue(version, commerceVersion, items, { action, actor, ids, operation }) {
+       return writeTransaction(() => {
+         if (replayWrite(operation)) return;
+-        if (readDocument(renewalHandoffDomain).version !== version || readDocument('commerce').version !== commerceVersion)
++        const renewals = readDocument(renewalHandoffDomain), commerce = readDocument('commerce');
++        if (renewals.version !== version || commerce.version !== commerceVersion)
+           throw new LocalDataError(409, '续费或订单资料已更新，请刷新后核对');
++        items = structuredClone(items);
++        const domains = [renewalHandoffDomain];
++        if (action === 'renewal_paid') {
++          const paid = items.find(row => row.id === ids[0]);
++          const previous = renewals.data?.items?.find(row => row.id === paid?.id);
++          const source = commerce.data?.orders?.find(row => row.id === paid?.order?.id);
++          if (ids.length !== 1 || !source || previous?.status !== 'processing' || paid.status !== 'paid' ||
++              paid.version !== previous.version + 1 || paid.funding?.actor.id !== actor.id)
++            throw new LocalDataError(409, '续费付款资料已变化，请刷新后核对');
++          paid.paidSource = capturePaidRenewalSource(source);
++          if (paid.funding.payment === '苹果内购' && paid.funding.appleIdId) {
++            paid.funding.ledgerPosted = true;
++            const ledger = readDocument('appleBalance');
++            const payment = pendingRenewalPayments([paid])[0];
++            const nextLedger = stageConfirmedRenewalDebit(ledger.data, payment, paid.funding.actor, paid.funding.at);
++            const issue = checkAppleLedger(ledger.data, nextLedger, readDocument('inventory').data,
++              renewalLedgerCommerce(commerce.data, items), renewalLedgerCommerce(commerce.data, renewals.data?.items));
++            if (issue) throw new LocalDataError(409, issue);
++            putDocument('appleBalance', ledger.version + 1, nextLedger);
++            log.run(paid.funding.at, 'appleBalance', 'apple_order_charge',
++              auditSummary('登记续费实付及余额扣款', actor, paid.id), ledger.version + 1);
++            domains.push('appleBalance');
++          }
++        }
+         const next = version + 1;
+         putDocument(renewalHandoffDomain, next, { items });
+         for (const id of ids) log.run(new Date().toISOString(), renewalHandoffDomain, action,
+           auditSummary(renewalAuditLabels[action], actor, id), next);
+-        putDocument(operation.domain, 1, { fingerprint: operation.fingerprint, domains: [renewalHandoffDomain] });
++        putDocument(operation.domain, 1, { fingerprint: operation.fingerprint, domains });
+       });
+     },
+     finishRenewal({ snapshot, commerce, item, order, actor, operation, owners }) {
+       const { version, data } = readDocument('appleBalance');
+-      const ledger = stageConfirmedRenewalDebit(data, order, item.funding.actor, item.funding.at);
++      const ledger = item.funding.ledgerPosted === true ? structuredClone(data)
++        : stageConfirmedRenewalDebit(data, order, item.funding.actor, item.funding.at);
+       const writes = [{ domain: 'commerce', version: commerce.version, action: '新增独立订单',
+         data: { ...commerce.data, orders: [order, ...commerce.data.orders] } }];
+       if (ledger) writes.push({ domain: 'appleBalance', version, action: 'apple_order_charge', data: ledger });
+@@ -2314,15 +2341,16 @@ export function createLocalBusinessStore(databasePath) {
+           if (incoming.has('commerce')) {
+             const error = stageAppleOrderFunding(priorCommerce?.orders, commerce.orders, previous,
+               inventory, current('settings'), writes.find(write => write.domain === 'commerce').action, commerce.customers,
+-              completedCustomerOrders, handoff?.id);
++              completedCustomerOrders, handoff?.id, handoff?.item.funding.ledgerPosted === true ? handoff.id : undefined);
+             if (error) throw new LocalDataError(409, error);
+           }
+           const error = checkAppleLedger(
+             previous,
+             ledger,
+             checksStock ? inventory : current('inventory'),
+-            checksStock ? commerce : current('commerce'),
+-            checksStock ? priorCommerce : current('commerce')
++            renewalLedgerCommerce(checksStock ? commerce : current('commerce'), current(renewalHandoffDomain)?.items),
++            renewalLedgerCommerce(checksStock ? priorCommerce : current('commerce'), current(renewalHandoffDomain)?.items),
++            { completedRenewalId: handoff?.item.funding.ledgerPosted === true ? handoff.id : undefined }
+           );
+           if (error) throw new LocalDataError(409, error);
+         }
+diff --git a/server/renewal-handoff.mjs b/server/renewal-handoff.mjs
+index d1e630049e86ff60cc616e0ce7d5defa7ffe6192..092ce6e58c7e6cc527df35c1f6e1acb3b58792c1 100644
+--- a/server/renewal-handoff.mjs
++++ b/server/renewal-handoff.mjs
+@@ -29,6 +29,10 @@ const manualSource = '管理员手工';
+ const credit = (value, currency) => validMoney(value) && validCurrencyCode(currency);
+ const capturedFields = ['product', 'plan', 'customerId', 'email', 'xHandle', 'loginMethod', 'accountId', 'tenantId',
+   'start', 'expiry', 'payment', 'paymentId', 'appleIdId', 'appleStoreRegion', 'platformAccountId', 'cardId', 'billingChannel'];
++export function capturePaidRenewalSource(order) {
++  return Object.fromEntries(['id', 'version', ...capturedFields, 'accountSource', 'xLinkState']
++    .filter(field => Object.hasOwn(order, field) && field !== 'paymentId').map(field => [field, order[field]]));
++}
+ const dateInput = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value) &&
+   Boolean(parseV2DateTimeInput(value));
+ const displayTime = time => new Date(time).toISOString();
+@@ -116,7 +120,7 @@ function canFinish(actor, order, context) {
+   return Boolean(order) && (managesBusiness(actor) || actor.role === 'employee' && context.owner(order).ownerId === actor.id);
+ }
+ 
+-function viewRow(row, actor, fromFinance, source, canFile) {
++function viewRow(row, actor, fromFinance, source, canFile, currentOrder, reviewStamp) {
+   const funding = row.funding;
+   const original = { ...row.order };
+   if (fromFinance) {
+@@ -135,6 +139,9 @@ function viewRow(row, actor, fromFinance, source, canFile) {
+       (row.processingBy?.id === actor.id || actor.role === 'super'),
+     ...(row.paymentReview && { paymentReview: true }),
+     canFinish: row.status === 'paid' && canFile,
++    ...(row.status === 'paid' && !source && row.paidSource && canFile && currentOrder && {
++      canReviewSource: true, currentOrder, reviewStamp
++    }),
+     sourceChanged: !source, paidAt: funding?.at, paidBy: funding?.actor.name, saleCurrency: original.previousSaleCurrency,
+     ...(funding && actor.role !== 'supervisor' && { amount: funding.amount, currency: funding.currency }),
+     ...(funding?.last4 && actor.role !== 'supervisor' && { last4: funding.last4 }),
+@@ -259,12 +266,12 @@ function newOrder(source, row, command, actor, context, now) {
+     : source.product === 'Grok' ? xHandle && !email ? 'x' : 'email' : undefined);
+   const order = { id: 'order-' + row.id, version: 1, product: source.product, plan: ({ 'Claude Pro': { pro: 'Pro' }, 'Claude Max': { max5: 'Max 5x', max20: 'Max 20x' } })[source.product]?.[source.plan] || source.plan,
+     source: manualSource, businessType: '续费', accountSource: source.accountSource || '客户自有',
+-    customerId: source.customerId, ownerId: context.owner(source).ownerId || actor.id,
++    customerId: source.customerId, ownerId: context.owner(context.byId.get(source.id) || source).ownerId || actor.id,
+     start, expiry, saleAmount, saleCurrency, paidAmount: funding.amount, paidCurrency: funding.currency,
+     payment: funding.payment, paidConfirmed: true, receiptConfirmed: true, entitlementStatus: 'active',
+     costBasis: 'standard', createdAt: displayTime(now), updatedAt: displayTime(now), email,
+     ...(xHandle && { xHandle }), ...(loginMethod && { loginMethod }),
+-    previousOrderId: source.id, renewalSourceVersion: source.version ?? 0 };
++    previousOrderId: source.id, renewalSourceVersion: (context.byId.get(source.id) || source).version ?? 0 };
+   for (const field of ['accountId', 'platformAccountId', 'xLinkState'])
+     if (source[field]) order[field] = source[field];
+   if (personalProduct(order.product)) {
+@@ -324,7 +331,7 @@ const actions = new Set(['submit', 'claim', 'paid', 'return', 'finish', 'transfe
+ const actionFields = {
+   submit: ['confirmed', 'orders'], claim: [],
+   paid: ['confirmed', 'amount', 'currency', 'reference', 'cardMode', 'cardId', 'cardNumber', 'cardSerial'],
+-  return: ['confirmed', 'reason'], finish: ['start', 'expiry', 'saleAmount', 'saleCurrency', 'email', 'xHandle'],
++  return: ['confirmed', 'reason'], finish: ['start', 'expiry', 'saleAmount', 'saleCurrency', 'email', 'xHandle', 'sourceReview', 'reviewReason'],
+   transfer: ['confirmed', 'review', 'reason']
+ };
+ 
+@@ -382,7 +389,9 @@ export function createRenewalHandoff({ store, client, publicOrigin, getAuth, clo
+         return send(response, 200, { version: snapshot.version, reminderHours, candidates,
+           items: visible.map(row => viewRow(row, actor, fromFinance, row.status === 'complete'
+             ? context.byId.get(row.order.id) : sourceFor(row, context),
+-            canFinish(actor, context.byId.get(row.order.id), context))) });
++            canFinish(actor, context.byId.get(row.order.id), context),
++            context.byId.has(row.order.id) ? publicOrder(context.byId.get(row.order.id), context) : null,
++            context.byId.has(row.order.id) ? context.stamp(context.byId.get(row.order.id)) : null)) });
+       }
+       if (request.method !== 'POST') fail(405, '此操作不可用');
+       if (request.headers.origin !== origin) fail(403, '请从当前页面提交');
+@@ -444,8 +453,15 @@ export function createRenewalHandoff({ store, client, publicOrigin, getAuth, clo
+         next.transfers = [...(row.transfers || []), { from: row.processingBy, by: { id: actor.id, name: actor.name },
+           reason, paymentReview: next.paymentReview, at: displayTime(now) }];
+       } else if (action === 'finish') {
+-        if (row.status !== 'paid' || !source) fail(409, '这笔续费尚未完成财务处理或原单已变化');
+-        const order = newOrder(source, row, command, actor, context, now);
++        if (row.status !== 'paid') fail(409, '这笔续费尚未完成财务处理');
++        if (!source) {
++          const reason = text(command.reviewReason, 160);
++          if (!row.paidSource || command.sourceReview !== context.stamp(original) || !reason || /(?:\d[ -]?){12}/.test(reason))
++            fail(409, '原单已变化，请刷新并核对财务登记时的原单资料，填写核对原因');
++          next.completionReview = { source: command.sourceReview, reason, at: displayTime(now),
++            actor: { id: actor.id, name: actor.name } };
++        }
++        const order = newOrder(row.paidSource || source, row, command, actor, context, now);
+         const orderNo = store.finishRenewal({ snapshot, commerce, item: next, order, actor, operation,
+           owners: () => scope.orderOwners() });
+         return send(response, 200, { saved: true, orderNo });
+diff --git a/test/business-reconcile-cli.test.mjs b/test/business-reconcile-cli.test.mjs
+index f78c32831f560a12d3020271344b9f7746227c6f..c38ce792625298dfa596afc123cabf7cf767061f 100644
+--- a/test/business-reconcile-cli.test.mjs
++++ b/test/business-reconcile-cli.test.mjs
+@@ -60,7 +60,7 @@ test('加密恢复副本只读对账可复跑，Apple 历史缺项不吞掉已
+   const run = audit(directory, '--strict');
+   assert.equal(run.status, 2, run.stderr);
+   const report = JSON.parse(run.stdout);
+-  assert.deepEqual(report.versions, { inventory: 1, commerce: 1, appleBalance: 1, expenseReceipts: 0 });
++  assert.deepEqual(report.versions, { inventory: 1, commerce: 1, appleBalance: 1, expenseReceipts: 0, renewalHandoffs: 0 });
+   assert.deepEqual(report.finance.operating.CNY, { ready: 1, pending: 0, excluded: 0, profit: '550' });
+   assert.equal(report.finance.operating.MYR.pending, 1);
+   assert.equal(report.finance.orders[0].calculations.CNY.status, 'pending');
+diff --git a/test/codexdaichong-gateway.test.mjs b/test/codexdaichong-gateway.test.mjs
+index 593582486590d60bd3d4868490c76de6d9594834..b83e7abe6202d9d401ddd2fac9a5be2a7ab43232 100644
+--- a/test/codexdaichong-gateway.test.mjs
++++ b/test/codexdaichong-gateway.test.mjs
+@@ -11,6 +11,37 @@ const prefix = '/integrations/codexdaichong';
+ const member = { id: 'u-1', email: 'member@example.test', admin: false, sensitive: false };
+ const admin = { ...member, id: 'u-2', admin: true, sensitive: true };
+ 
++test('billing history cannot be deleted through the host gateway; queries and exports remain available', async t => {
++  const forwarded = [], secret = randomBytes(48).toString('base64url');
++  const origin = 'https://billing.example.test';
++  const engine = await listen(t, (req, res) => {
++    forwarded.push([req.method, req.url]);
++    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ success: true }));
++  });
++  let actor = admin;
++  const gateway = createCodexdaichongGateway({ upstreamUrl: engine, publicOrigin: origin, secret,
++    getUnifiedPrincipal: () => actor });
++  const host = await listen(t, gateway.handle);
++  for (actor of [admin, { ...admin, sensitive: false }, member]) {
++    for (const path of ['/api/admin/billing/7', '/api/admin/billing/failed', '/api/admin/billing/7/',
++      '/api/admin/billing/7?audit=1', '/API/ADMIN/BILLING/7', '/api/admin/b%69lling/%37']) {
++      const response = await fetch(host + prefix + path, { method: 'DELETE', headers: { Origin: origin } });
++      assert.equal(response.status, 403); await response.arrayBuffer();
++    }
++  }
++  assert.deepEqual(forwarded, []);
++  actor = admin;
++  for (const path of ['/api/admin/billing', '/api/admin/billing/export', '/api/admin/billing/summary/1111']) {
++    const response = await fetch(host + prefix + path);
++    assert.equal(response.status, 200); await response.arrayBuffer();
++  }
++  assert.equal(forwarded.length, 3);
++  assert(forwarded.every(([method]) => method === 'GET'));
++  const assets = await loadCodexdaichongAssets();
++  for (const path of ['/admin', '/admin.js'])
++    assert.doesNotMatch(String(assets.get(path).body), /delete(?:Failed)?Billing|\/api\/admin\/billing[^\s]*['"`],?\s*\{\s*method:\s*['"]DELETE/i);
++});
++
+ test('only a committed card-plan write publishes its private version', async t => {
+   const origin = 'https://cards.example.test', versions = [];
+   let status = 409, marker = '8';
+diff --git a/test/codexdaichong-native-adapter.test.mjs b/test/codexdaichong-native-adapter.test.mjs
+index 3c033cbef0011cd56d5abfd6e9e5f62f5e396827..9f97b714a8a639765018a3d16642b04c25f0f781 100644
+--- a/test/codexdaichong-native-adapter.test.mjs
++++ b/test/codexdaichong-native-adapter.test.mjs
+@@ -25,6 +25,35 @@ async function listen(t, handler) {
+   return { server, url: 'http://127.0.0.1:' + server.address().port };
+ }
+ 
++test('direct signed requests cannot delete billing history at the native adapter', async t => {
++  const secret = randomBytes(48).toString('base64url'), forwarded = [];
++  const engine = await listen(t, (req, res) => {
++    forwarded.push([req.method, req.url]);
++    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ success: true }));
++  });
++  const adapter = createNativeRechargeAdapter({ nativeUrl: engine.url, secret,
++    getNativeAdminToken: async () => randomBytes(32).toString('hex') });
++  const { url } = await listen(t, adapter.handle);
++  for (const actor of [superUser, admin, customer]) {
++    for (const path of ['/api/admin/billing/7', '/api/admin/billing/failed', '/api/admin/billing/7/',
++      '/api/admin/billing/7?audit=1', '/API/ADMIN/BILLING/7', '/api/admin/b%69lling/%37']) {
++      const response = await fetch(url + path, { method: 'DELETE', headers: {
++        'x-id-recharge-assertion': signRechargeAssertion(secret, 'DELETE', path, actor)
++      } });
++      assert.equal(response.status, 403); await response.arrayBuffer();
++    }
++  }
++  assert.deepEqual(forwarded, []);
++  for (const path of ['/api/admin/billing', '/api/admin/billing/export', '/api/admin/billing/summary/1111']) {
++    const response = await fetch(url + path, { headers: {
++      'x-id-recharge-assertion': signRechargeAssertion(secret, 'GET', path, admin)
++    } });
++    assert.equal(response.status, 200); await response.arrayBuffer();
++  }
++  assert.equal(forwarded.length, 3);
++  assert(forwarded.every(([method]) => method === 'GET'));
++});
++
+ test('managed stop leaves active work locked, preserves both kinds of card records, and can retry', async t => {
+   const number = '4242424242424242', secret = randomBytes(32).toString('hex');
+   const cards = { card_assets: { id: 7, canUse: 1, inUse: 1 }, orbitcard_card_usage: { id: 8, canUse: 1, inUse: 0 } };
+diff --git a/test/renewal-handoff.browser.mjs b/test/renewal-handoff.browser.mjs
+index a4169ba83339cb4dff081a5deb77d42e585b6a32..30c3d57583485af54405efe819d2e487a3b5522a 100644
+--- a/test/renewal-handoff.browser.mjs
++++ b/test/renewal-handoff.browser.mjs
+@@ -12,6 +12,70 @@ const second = { ...source, id: 'fixture-second', number: 'OD-QA-141', account:
+ const orderFixture = { ...source, orderNo: source.number, email: source.account, source: '管理员手工',
+   status: '已记录', businessType: '续费', refunds: [] };
+ 
++test('reviewing a changed paid source preserves drafts, rejects a stale review and requires fresh confirmation', { timeout: 60_000 }, async t => {
++  const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
++  t.after(() => browser.close());
++  for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [320, 'dark']]) {
++    const context = await browser.newContext({ viewport: { width, height: 900 } });
++    const errors = [], posts = [];
++    const requests = await interceptDesign(context, { skipRechargeAssets: true, localAuthUi: true,
++      actor: { id: 'employee-fixture', name: '测试员工', role: 'employee' }, localFixtures: {} });
++    let stamp = 'review-first', complete = false;
++    await context.route('**/api/local/renewals**', route => {
++      if (route.request().method() === 'GET') return route.fulfill({ json: { version: 3, candidates: [], items: [{
++        id: 'changed-paid', version: 3, status: complete ? 'complete' : 'paid', order: source,
++        canFinish: true, canReviewSource: true, sourceChanged: true, amount: '21.25', currency: 'USD',
++        currentOrder: { ...source, expiry: '2026-11-15T10:00' }, reviewStamp: stamp,
++        ...(complete && { newOrderNo: 'OD-REVIEW-OK' })
++      }] } });
++      const command = route.request().postDataJSON(); posts.push(command);
++      if (posts.length === 1) {
++        stamp = 'review-current';
++        return route.fulfill({ status: 409, json: { error: '原单再次变化，请刷新后核对' } });
++      }
++      assert.equal(command.sourceReview, stamp);
++      assert.equal(command.reviewReason, '已核对到期时间更正');
++      assert.equal(command.saleAmount, '160.00');
++      assert.equal(command.amount, undefined);
++      complete = true;
++      return route.fulfill({ json: { saved: true, orderNo: 'OD-REVIEW-OK' } });
++    });
++    const page = await context.newPage(); page.setDefaultTimeout(6000);
++    page.on('pageerror', error => errors.push(error.message));
++    await page.goto(origin + '/#/workspace/renewals/ready');
++    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
++    await page.getByRole('link', { name: '核对原单并补资料' }).click();
++    const form = page.locator('#renewal-finish-form');
++    await form.getByLabel('核对原因').fill('已核对到期时间更正');
++    await form.getByLabel('核对原因').focus();
++    await page.evaluate(() => window.IDDesignModules.find(module => module.matches?.('workspace/renewal-submit/changed-paid'))
++      .onDataChanges(['commerce']));
++    assert.equal(await form.getByLabel('核对原因').evaluate(node => node === document.activeElement), true);
++    await form.getByLabel('客户实收金额').fill('160.00');
++    await form.getByLabel('新到期时间（北京）').fill('2026-12-15T10:00');
++    const confirm = form.getByRole('checkbox', { name: '已核对原单变化，按财务登记时的资料完成本次续费' });
++    const submit = form.getByRole('button', { name: '提交订单' });
++    await submit.click();
++    assert.equal(posts.length, 0);
++    await confirm.check(); await submit.click();
++    await form.getByText('原单再次变化，请刷新后核对', { exact: true }).waitFor();
++    assert.equal(await form.getByLabel('客户实收金额').inputValue(), '160.00');
++    await page.getByRole('button', { name: '刷新', exact: true }).click();
++    await page.waitForFunction(() => document.querySelector('[name="renewal-sourceReview"]')?.value === 'review-current');
++    assert.equal(await confirm.isChecked(), false);
++    assert.equal(await form.getByLabel('核对原因').inputValue(), '已核对到期时间更正');
++    assert.equal(await form.getByLabel('客户实收金额').inputValue(), '160.00');
++    await settle(page);
++    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
++    assert.deepEqual((await separatorSnapshot(page)).findings, []);
++    await confirm.check(); await submit.click();
++    await page.getByText('OD-REVIEW-OK', { exact: true }).first().waitFor();
++    assert.equal(posts.length, 2);
++    assert.deepEqual(errors, []); assert.deepEqual(requests.external, []);
++    await context.close();
++  }
++});
++
+ test('staff confirms a batch and finance returns a verified replacement for a new order', { timeout: 60_000 }, async t => {
+   const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
+   t.after(() => browser.close());
+diff --git a/test/renewal-handoff.test.mjs b/test/renewal-handoff.test.mjs
+index d75ea59ec640637a86d20d0c4094bbd884ed74c7..cc92f8d11713df9c425541106b8561f0bd2249fe 100644
+--- a/test/renewal-handoff.test.mjs
++++ b/test/renewal-handoff.test.mjs
+@@ -2,6 +2,11 @@ import test from 'node:test';
+ import assert from 'node:assert/strict';
+ import { randomUUID } from 'node:crypto';
+ import { Readable } from 'node:stream';
++import { DatabaseSync } from 'node:sqlite';
++import { mkdir, mkdtemp, rm } from 'node:fs/promises';
++import { fileURLToPath } from 'node:url';
++import { join } from 'node:path';
++import { auditAppleWallets } from '../server/finance/apple-wallet-audit.mjs';
+ import { createLocalBusinessStore, handleLocalBusiness } from '../server/local-business.mjs';
+ import { stageConfirmedRenewalDebit } from '../server/apple-funding.mjs';
+ import { subscriptionDomain, subscriptionAccountId } from '../server/subscription-management.mjs';
+@@ -29,16 +34,22 @@ const emptyCommerce = { customers: [{ id: 'customer', name: '测试客户', acti
+   tenants: [], operating: [], rentBatches: [], logs: [] };
+ const finishFields = { start: '2026-11-13T12:00', expiry: '2026-12-13T11:00', saleAmount: '160.00', saleCurrency: 'CNY' };
+ 
+-function fixture(t, orders = [initialOrder], setup) {
+-  const store = createLocalBusinessStore(':memory:');
+-  t.after(() => store.close());
++function fixture(t, orders = [initialOrder], setup, database = ':memory:') {
++  const store = createLocalBusinessStore(database);
++  let closed = false;
++  const close = () => { if (!closed) { closed = true; store.close(); } };
++  t.after(close);
+   const data = { ...structuredClone(emptyCommerce), orders: structuredClone(orders) };
+   if (setup) setup(store, data);
+   else store.saveBatch([{ domain: 'commerce', version: 0, data }]);
++  return { store, close, send: sender(store), submit: { action: 'submit', confirmed: true, orders: [{ id: orders[0].id, version: 1 }] } };
++}
++
++function sender(store) {
+   const handler = createRenewalHandoff({ store, publicOrigin: origin, clock: () => Date.UTC(2026, 10, 13, 5),
+     getAuth: () => ({ recentlyVerified: request => request.readVerified, orderOwners: () => Object.values(actors),
+       teamFor: () => [actors.employee] }), client: { get: async () => ({ cards: [] }) } });
+-  async function send(actor, value, { view = 'staff', itemId, operationId = randomUUID(), verified = false, source = origin } = {}) {
++  return async function send(actor, value, { view = 'staff', itemId, operationId = randomUUID(), verified = false, source = origin } = {}) {
+     const request = Readable.from(value ? [Buffer.from(JSON.stringify(value))] : []);
+     request.method = value ? 'POST' : 'GET';
+     request.url = renewalHandoffPath + (value ? '' : '?' + new URLSearchParams({ view, ...(itemId && { id: itemId }) }));
+@@ -48,7 +59,6 @@ function fixture(t, orders = [initialOrder], setup) {
+     await handler(request, { writeHead(code) { status = code; }, end(value) { data = JSON.parse(value); } }, actors[actor]);
+     return { status, data };
+   }
+-  return { store, send, submit: { action: 'submit', confirmed: true, orders: [{ id: orders[0].id, version: 1 }] } };
+ }
+ 
+ test('confirmed staff handoff, exclusive finance claim, verified card replacement and one new order', async t => {
+@@ -143,13 +153,13 @@ test('finance may return unpaid work to selection and a former version cannot su
+ });
+ 
+ 
+-test('finance checks the original Apple wallet and completion writes one debit against the new order', async t => {
++function appleFixture(t, database = ':memory:') {
+   const appleId = 'renewal-wallet';
+   const source = { ...initialOrder, product: 'Gemini', plan: 'Google AI Pro', subscriptionSeries: 'google_ai',
+     loginMethod: 'google', businessType: '首次开通', payment: '苹果内购', appleIdId: appleId, appleStoreRegion: 'US', appleGoogleVerified: true,
+     billingChannel: 'app_store',
+     proCardNumber: undefined, proMaterialMode: undefined, proCardSerial: undefined, paymentId: undefined };
+-  const { store, send, submit } = fixture(t, [source], (store, data) => {
++  const result = fixture(t, [source], (store, data) => {
+     const inventory = { accounts: [], batches: [], returnRecords: [], importRecords: [], registrationRecords: [],
+       tableSettings: [], undo: [], mailboxes: [{ id: appleId, type: 'apple', email: 'wallet@example.test',
+         status: '正常', health: 'normal', appStoreRegion: 'US', appleOpeningBalance: '45' }] };
+@@ -159,7 +169,155 @@ test('finance checks the original Apple wallet and completion writes one debit a
+     const ledger = store.load('appleBalance');
+     store.saveBatch([{ domain: 'commerce', version: 0, data }, { domain: 'appleBalance', version: ledger.version,
+       action: 'apple_order_charge', data: stageConfirmedRenewalDebit(ledger.data, source, actors.finance, '2026-10-12T03:00:00Z') }]);
+-  });
++  }, database);
++  return { ...result, appleId, source };
++}
++
++async function claimedApple(t, database) {
++  const result = appleFixture(t, database);
++  assert.equal((await result.send('employee', result.submit)).status, 200);
++  const [{ id }] = (await result.send('finance', null, { view: 'finance' })).data.items;
++  assert.equal((await result.send('finance', { action: 'claim', id, version: 1 })).status, 200);
++  return { ...result, id, payment: { action: 'paid', id, version: 2, confirmed: true, amount: '21.25', currency: 'USD' } };
++}
++
++async function databaseFixture(t) {
++  const root = fileURLToPath(new URL('../.runtime/', import.meta.url));
++  await mkdir(root, { recursive: true });
++  const directory = await mkdtemp(join(root, 'renewal-atomic-'));
++  t.after(() => rm(directory, { recursive: true, force: true }));
++  return join(directory, 'business.sqlite');
++}
++
++test('paid Apple handoff can finish after an explicit current-source review without another debit', async t => {
++  const { store, send, id, payment } = await claimedApple(t);
++  assert.equal((await send('finance', payment, { verified: true })).status, 200);
++  const paidLedger = store.load('appleBalance').data;
++  const correction = expiry => {
++    const current = store.load('commerce');
++    current.data.orders[0].expiry = expiry; current.data.orders[0].version++;
++    store.saveBatch([{ domain: 'commerce', ...current, action: '更正订单' }]);
++  };
++  correction('2026-11-13T11:00');
++  const finish = { action: 'finish', id, version: 3, ...finishFields };
++  assert.equal((await send('employee', finish)).status, 409);
++  assert.deepEqual(store.load('appleBalance').data, paidLedger);
++  let row = (await send('employee', null)).data.items[0];
++  assert.equal(row.canReviewSource, true); assert.equal(row.sourceChanged, true);
++  const reviewed = { ...finish, sourceReview: row.reviewStamp, reviewReason: '已核对原到期时间更正，保留本次实付依据' };
++  assert.equal((await send('other', reviewed)).status, 403);
++  correction('2026-11-14T11:00');
++  assert.equal((await send('employee', reviewed)).status, 409);
++  row = (await send('employee', null)).data.items[0];
++  reviewed.sourceReview = row.reviewStamp;
++  const operationId = randomUUID();
++  const saved = await send('employee', reviewed, { operationId });
++  assert.equal(saved.status, 200, saved.data.error);
++  assert.equal((await send('employee', reviewed, { operationId })).status, 200);
++  const ledger = store.load('appleBalance').data, handoff = store.featureDocument(renewalHandoffDomain).data.items[0];
++  assert.equal(ledger.wallets[0].balance, '3.7500');
++  assert.equal(ledger.movements.length, paidLedger.movements.length);
++  assert.equal(ledger.allocations.filter(item => item.orderId === 'order-' + id).length, 1);
++  assert.equal(handoff.completionReview.actor.id, actors.employee.id);
++  assert.equal(handoff.paidSource.expiry, '2026-11-12T11:00');
++  assert.equal(store.load('commerce').data.orders[0].paidAmount, '21.25');
++});
++
++test('a lost paid response remains idempotent after reopening the SQLite store', async t => {
++  const database = await databaseFixture(t);
++  const { store, send, close, id, payment } = await claimedApple(t, database);
++  const operationId = randomUUID();
++  assert.equal((await send('finance', payment, { verified: true, operationId })).status, 200);
++  const ledger = store.load('appleBalance');
++  close();
++  const recovered = createLocalBusinessStore(database); t.after(() => recovered.close());
++  const again = sender(recovered);
++  assert.equal((await again('finance', payment, { verified: true, operationId })).status, 200);
++  assert.deepEqual(recovered.load('appleBalance'), ledger);
++  assert.equal((await again('finance', payment, { verified: true })).status, 409);
++  const result = await again('employee', { action: 'finish', id, version: 3, ...finishFields });
++  assert.equal(result.status, 200, result.data.error);
++  assert.equal(recovered.load('appleBalance').data.wallets[0].balance, '3.7500');
++  assert.equal(recovered.load('appleBalance').data.movements.length, ledger.data.movements.length);
++});
++
++test('failure after the debit write rolls the ledger and paid receipt back together', async t => {
++  const database = await databaseFixture(t);
++  const { store, send, payment } = await claimedApple(t, database);
++  const ledger = store.load('appleBalance'), queue = store.featureDocument(renewalHandoffDomain), audit = store.audit();
++  const fault = new DatabaseSync(database); t.after(() => fault.close());
++  fault.exec("CREATE TRIGGER synthetic_renewal_failure BEFORE UPDATE ON business_document WHEN NEW.domain='renewal-handoffs' BEGIN SELECT RAISE(ABORT, 'synthetic renewal persistence failure'); END");
++  const operationId = randomUUID();
++  assert.equal((await send('finance', payment, { verified: true, operationId })).status, 503);
++  assert.deepEqual(store.load('appleBalance'), ledger);
++  assert.deepEqual(store.featureDocument(renewalHandoffDomain), queue);
++  assert.deepEqual(store.audit(), audit);
++  fault.exec('DROP TRIGGER synthetic_renewal_failure');
++  assert.equal((await send('finance', payment, { verified: true, operationId })).status, 200);
++  assert.equal(store.load('appleBalance').data.wallets[0].balance, '3.7500');
++});
++
++test('competing payment registrations produce only one debit and one paid receipt', async t => {
++  const { store, send, payment } = await claimedApple(t);
++  const responses = await Promise.all([send('finance', payment, { verified: true }), send('finance', payment, { verified: true })]);
++  assert.deepEqual(responses.map(item => item.status).sort(), [200, 409]);
++  assert.equal(store.load('appleBalance').data.wallets[0].balance, '3.7500');
++  assert.equal(store.load('appleBalance').data.movements.filter(row => row.orderId === 'order-' + payment.id).length, 1);
++});
++
++test('paid registration uses a concurrent wallet topup and retains its immutable history', async t => {
++  const database = await databaseFixture(t);
++  const { store, send, payment, appleId } = await claimedApple(t, database);
++  const other = createLocalBusinessStore(database); t.after(() => other.close());
++  const originalSave = store.saveRenewalQueue.bind(store);
++  store.saveRenewalQueue = (...args) => {
++    const ledger = other.load('appleBalance'), wallet = ledger.data.wallets[0];
++    const before = wallet.balance;
++    wallet.balance = '35'; wallet.version++;
++    ledger.data.movements.push({ id: 'concurrent-topup', appleIdId: appleId, kind: 'topup', amount: '10',
++      before, after: wallet.balance, versionAfter: wallet.version, reason: '合成到账凭据' });
++    other.saveBatch([{ domain: 'appleBalance', ...ledger, action: 'apple_topup' }], { actor: actors.finance });
++    return originalSave(...args);
++  };
++  const paid = await send('finance', payment, { verified: true });
++  assert.equal(paid.status, 200, paid.data.error);
++  const ledger = store.load('appleBalance');
++  assert.equal(ledger.data.wallets[0].balance, '13.7500');
++  assert.equal(ledger.data.movements.at(-2).id, 'concurrent-topup');
++  const changed = structuredClone(ledger);
++  const wallet = changed.data.wallets[0];
++  wallet.balance = '23.7500'; wallet.version++;
++  changed.data.movements.push({ id: 'after-paid-topup', appleIdId: appleId, kind: 'topup', amount: '10',
++    before: '13.7500', after: wallet.balance, versionAfter: wallet.version, reason: '合成后续到账' });
++  changed.data.movements.at(-2).actorId = actors.financeOther.id;
++  assert.throws(() => store.saveBatch([{ domain: 'appleBalance', ...changed, action: 'apple_topup' }]), /流水/);
++  assert.deepEqual(store.load('appleBalance'), ledger);
++  changed.data.movements.at(-2).actorId = actors.finance.id;
++  store.saveBatch([{ domain: 'appleBalance', ...changed, action: 'apple_topup' }], { actor: actors.finance });
++  const result = await send('employee', { action: 'finish', id: payment.id, version: 3, ...finishFields });
++  assert.equal(result.status, 200, result.data.error);
++  assert.equal(store.load('appleBalance').data.wallets[0].balance, '23.7500');
++});
++
++test('an older unposted paid handoff completes with exactly one debit', async t => {
++  const { store, send, id, appleId } = await claimedApple(t);
++  const queue = store.featureDocument(renewalHandoffDomain);
++  Object.assign(queue.data.items[0], { status: 'paid', version: 3, funding: {
++    payment: '苹果内购', amount: '21.25', currency: 'USD', appleIdId: appleId, appleStoreRegion: 'US',
++    actor: { id: actors.finance.id, name: actors.finance.name }, at: '2026-11-13T05:00:00.000Z'
++  } });
++  store.saveFeatureDocument(renewalHandoffDomain, queue.version, queue.data);
++  assert.equal(store.load('appleBalance').data.wallets[0].balance, '25.0000');
++  const operationId = randomUUID(), command = { action: 'finish', id, version: 3, ...finishFields };
++  const result = await send('employee', command, { operationId });
++  assert.equal(result.status, 200, result.data.error);
++  assert.equal((await send('employee', command, { operationId })).status, 200);
++  assert.equal(store.load('appleBalance').data.wallets[0].balance, '3.7500');
++  assert.equal(store.load('appleBalance').data.movements.filter(row => row.orderId === 'order-' + id).length, 1);
++});
++
++test('finance posts the Apple debit when paid and completing the order does not debit again', async t => {
++  const { store, send, submit, appleId, source } = appleFixture(t);
+   assert.equal((await send('employee', submit)).status, 200);
+   const [{ id }] = (await send('finance', null, { view: 'finance' })).data.items;
+   assert.equal((await send('finance', { action: 'claim', id, version: 1 })).status, 200);
+@@ -169,7 +327,14 @@ test('finance checks the original Apple wallet and completion writes one debit a
+   assert.match(shortage.data.error, /余额不足/);
+   const paid = await send('finance', { ...payment, amount: '21.25' }, { verified: true });
+   assert.equal(paid.status, 200, paid.data.error);
+-  assert.equal(store.load('appleBalance').data.wallets[0].balance, '25.0000');
++  assert.equal(store.load('appleBalance').data.wallets[0].balance, '3.7500');
++  const pending = store.featureDocument(renewalHandoffDomain).data;
++  assert.equal(pending.items[0].funding.ledgerPosted, true);
++  assert.equal(store.load('commerce').data.orders.length, 1);
++  assert.equal(auditAppleWallets({ commerce: store.load('commerce').data, inventory: store.load('inventory').data,
++    appleBalance: store.load('appleBalance').data, renewalHandoffs: pending }).counts.issueCount, 0);
++  assert(auditAppleWallets({ commerce: store.load('commerce').data, inventory: store.load('inventory').data,
++    appleBalance: store.load('appleBalance').data }).counts.issueCount > 0);
+   const finish = { action: 'finish', id, version: 3, ...finishFields };
+   const operationId = randomUUID();
+   const completed = await send('employee', finish, { operationId });
+diff --git a/test/data-integrity-boundaries.test.mjs b/test/data-integrity-boundaries.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..27f5a23d93a9793f6dcff2b53b82196969c43d63
+--- /dev/null
++++ b/test/data-integrity-boundaries.test.mjs
+@@ -0,0 +1,224 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { Readable } from 'node:stream';
++import { createLocalBusinessStore, handleLocalBusiness } from '../server/local-business.mjs';
++
++const actor = { id: 'audit-admin', name: 'Synthetic auditor', role: 'super', active: true };
++const seedOrder = () => ({ id: 'audit-order', orderNo: 'AUDIT-1', product: 'GPT', plan: 'Plus',
++  source: '管理员手工', businessType: '新开', customerId: 'audit-customer', email: 'audit@example.test',
++  payment: '银行卡', cardId: '', paymentId: '', paidAmount: '20.0000', paidCurrency: 'USD', paidConfirmed: true,
++  saleAmount: '100.0000', saleCurrency: 'CNY', receiptConfirmed: true,
++  start: '2026-11-01T10:30', expiry: '2026-12-01T10:30', ownerId: actor.id, owner: actor.name,
++  refunds: [], bankReturns: [], corrections: [], version: 1 });
++function setup(extra = {}, dataOverrides = {}) {
++  const store = createLocalBusinessStore(':memory:');
++  store.saveBatch([{ domain: 'commerce', version: 0, action: '新增独立订单', data: {
++    customers: [{ id: 'audit-customer', name: 'Synthetic customer', active: true }], tenants: [],
++    orders: [{ ...seedOrder(), ...extra }], operating: [], rentBatches: [], logs: [], ...dataOverrides
++  } }]);
++  return store;
++}
++async function submit(store, mutate, action = '修改资料', options = {}) {
++  const snapshot = store.load('commerce'); mutate(snapshot.data);
++  const body = { ...snapshot, action, ...options.body };
++  const request = Readable.from([Buffer.from(JSON.stringify(body))]);
++  request.headers = { host: 'audit.invalid', origin: 'http://audit.invalid', 'content-type': 'application/json',
++    'x-id-operation': options.operation || 'audit-operation-0001' };
++  request.method = 'PUT'; request.url = '/api/local/commerce';
++  let status, value;
++  const response = { setHeader() {}, writeHead(code) { status = code; }, end(text) { value = JSON.parse(text); } };
++  await handleLocalBusiness(request, response, request.url, store, actor,
++    { readOrderCards: async () => [], readOrderOwners: () => [actor], requireRenewalHandoff: true });
++  return { status, body: value };
++}
++
++test('control: stale document version rejects and does not change the order', async () => {
++  const store = setup();
++  const result = await submit(store, data => { data.orders[0].saleAmount = '999.0000'; }, '更正订单', { body: { version: 0 } });
++  assert.equal(result.status, 409); assert.equal(store.load('commerce').data.orders[0].saleAmount, '100.0000'); store.close();
++});
++test('control: negative receipt through the correction action is rejected', async () => {
++  const store = setup(); const result = await submit(store, data => { data.orders[0].saleAmount = '-1'; }, '更正订单');
++  assert.equal(result.status, 400, JSON.stringify(result)); store.close();
++});
++test('control: direct cancellation of an order with recorded money is rejected', async () => {
++  const store = setup(); const result = await submit(store, data => { data.orders[0].cancelled = true; }, '业务撤单');
++  assert.equal(result.status, 409, JSON.stringify(result)); store.close();
++});
++test('DA-F01: unknown action cannot change recorded receipt without correction history or row revision', async () => {
++  const store = setup(); const result = await submit(store, data => { data.orders[0].saleAmount = '999.0000'; }, 'audit-unknown-action');
++  assert.equal(result.status, 409, JSON.stringify(result));
++  const saved = store.load('commerce').data.orders[0];
++  assert.equal(saved.saleAmount, '100.0000'); assert.equal(saved.version, 1); assert.deepEqual(saved.corrections, []);
++  assert.notEqual(store.audit()[0].action, 'local_save'); store.close();
++});
++test('DA-F01: contact action also rejects a negative recorded receipt', async () => {
++  const store = setup(); const result = await submit(store, data => { data.orders[0].saleAmount = '-1'; }, '修改资料');
++  assert.equal(result.status, 400, JSON.stringify(result)); assert.equal(store.load('commerce').data.orders[0].saleAmount, '100.0000'); store.close();
++});
++test('DA-F02: removing a referenced customer is rejected', async () => {
++  const store = setup(); const result = await submit(store, data => { data.customers = []; }, '修改资料');
++  assert.equal(result.status, 409, JSON.stringify(result));
++  const saved = store.load('commerce').data;
++  assert.equal(saved.customers.length, 1); assert.equal(saved.orders[0].customerId, 'audit-customer'); store.close();
++});
++test('control: bank order ordinary correction history cannot be deleted', async () => {
++  const store = setup({ version: 2, corrections: [{ id: 'audit-correction', reason: 'Synthetic correction',
++    versionAfter: 2, previous: { ...seedOrder(), saleAmount: '90.0000' } }],
++    financialEvidence: [{ kind: 'receipt', amount: '90.0000', currency: 'CNY', at: '2026-11-01T00:00:00Z' }] });
++  const result = await submit(store, data => { data.orders[0].corrections = []; data.orders[0].financialEvidence = []; });
++  assert.equal(result.status, 409, JSON.stringify(result)); store.close();
++});
++test('DA-F01: correction requires a reason, original snapshot and row revision', async () => {
++  const store = setup(); const result = await submit(store, data => { data.orders[0].saleAmount = '999.0000'; }, '更正订单');
++  assert.equal(result.status, 409, JSON.stringify(result));
++  const saved = store.load('commerce').data.orders[0];
++  assert.equal(saved.saleAmount, '100.0000'); assert.equal(saved.version, 1); assert.deepEqual(saved.corrections, []); store.close();
++});
++test('DA-F03: external Apple history cannot be removed', async () => {
++  const original = { ...seedOrder(), payment: '苹果内购', externalApplePayment: true, saleAmount: '90.0000' };
++  const store = setup({ payment: '苹果内购', externalApplePayment: true, version: 2,
++    corrections: [{ id: 'audit-correction', reason: 'Synthetic correction', versionAfter: 2, previous: original }],
++    financialEvidence: [{ kind: 'receipt', amount: '90.0000', currency: 'CNY', at: '2026-11-01T00:00:00Z' }] });
++  const result = await submit(store, data => { data.orders[0].corrections = []; data.orders[0].financialEvidence = []; });
++  assert.equal(result.status, 409, JSON.stringify(result));
++  const saved = store.load('commerce').data.orders[0];
++  assert.equal(saved.corrections.length, 1); assert.equal(saved.financialEvidence.some(row => row.kind === 'receipt'), true); store.close();
++});
++test('control: previously stored customer refund cannot be deleted', async () => {
++  const store = setup({ refunds: [{ id: 'audit-refund', amount: '10', currency: 'CNY', payment: '银行卡' }] });
++  const result = await submit(store, data => { data.orders[0].refunds = []; });
++  assert.equal(result.status, 409, JSON.stringify(result)); store.close();
++});
++const paidRentBatch = () => ({ id: 'RENT-LOCAL-001', at: '2026-11-01 10:00', notes: '', items: [{
++  id: 'synthetic-rent-item', orderId: 'audit-order', email: 'rental@example.test', tenantId: 'synthetic-tenant',
++  start: '2026-11-01', end: '2026-11-30', period: '2026-11-01 至 2026-11-30', status: '已发放',
++  version: 2, paidAt: '2026-11-02 10:00', notes: 'Synthetic payment confirmed',
++  payments: [{ status: '已发放', at: '2026-11-02 10:00', actorId: actor.id, actor: actor.name, notes: 'Synthetic receipt' }]
++}] });
++
++function correct(row, changes) {
++  const previous = structuredClone(row);
++  for (const field of ['corrections', 'refunds', 'bankReturns']) delete previous[field];
++  Object.assign(row, changes, { version: row.version + 1 });
++  row.corrections.push({ id: 'audit-correction-new', reason: '核对原始凭据', previous, versionAfter: row.version });
++}
++
++test('valid monetary correction and compensating undo preserve the complete history', async () => {
++  const store = setup();
++  const result = await submit(store, data => correct(data.orders[0], { saleAmount: '150.0000' }), '更正订单');
++  assert.equal(result.status, 200, JSON.stringify(result));
++  const corrected = store.load('commerce');
++  assert.equal(corrected.data.orders[0].saleAmount, '150.0000');
++  const undo = await submit(store, data => {
++    const row = data.orders[0], change = row.corrections.at(-1);
++    row.saleAmount = change.previous.saleAmount;
++    row.version++;
++    row.compensations = [{ id: 'audit-compensation', correctionId: change.id, reason: '恢复核对前金额',
++      fromVersion: 2, toVersion: 3 }];
++  }, '补偿撤回更正', { operation: 'audit-operation-0002' });
++  assert.equal(undo.status, 200, JSON.stringify(undo));
++  const saved = store.load('commerce').data.orders[0];
++  assert.equal(saved.saleAmount, '100.0000'); assert.equal(saved.version, 3);
++  assert.equal(saved.corrections.length, 1); assert.equal(saved.compensations.length, 1);
++  store.close();
++});
++
++test('forged original amount and an undo without a compensation receipt are rejected atomically', async () => {
++  const store = setup(), before = store.load('commerce');
++  const forged = await submit(store, data => {
++    correct(data.orders[0], { saleAmount: '150.0000' });
++    data.orders[0].corrections[0].previous.saleAmount = '1';
++  }, '更正订单');
++  assert.equal(forged.status, 409); assert.deepEqual(store.load('commerce'), before);
++  assert.equal((await submit(store, data => correct(data.orders[0], { saleAmount: '150.0000' }), '更正订单')).status, 200);
++  const corrected = store.load('commerce');
++  const undo = await submit(store, data => { data.orders[0].saleAmount = '100.0000'; data.orders[0].version++; },
++    '补偿撤回更正', { operation: 'audit-operation-0002' });
++  assert.equal(undo.status, 409); assert.deepEqual(store.load('commerce'), corrected); store.close();
++});
++
++test('valid correction records cannot smuggle negative actual costs or invalid cost currencies', async () => {
++  for (const changes of [{ costBasis: 'actual', actualCostAmount: '-1', actualCostCurrency: 'CNY' },
++    { costBasis: 'actual', actualCostAmount: '100', actualCostCurrency: 'INVALID' },
++    { emailCostAmount: '-1', emailCostCurrency: 'CNY' },
++    { costBasis: 'actual', actualCostAmount: '100', actualCostCurrency: 'USD', appleRecoverableCostAmount: '101' }]) {
++    const store = setup(), before = store.load('commerce');
++    const result = await submit(store, data => correct(data.orders[0], changes), '更正订单');
++    assert.equal(result.status, 409, JSON.stringify(result)); assert.deepEqual(store.load('commerce'), before); store.close();
++  }
++});
++
++test('compensation can restore an original actual cost without discarding its audit trail', async () => {
++  const store = setup({ costBasis: 'actual', actualCostAmount: '70', actualCostCurrency: 'CNY' });
++  const result = await submit(store, data => correct(data.orders[0], { costBasis: 'standard' }), '更正订单');
++  assert.equal(result.status, 200, JSON.stringify(result));
++  const undo = await submit(store, data => {
++    const row = data.orders[0]; row.costBasis = 'actual'; row.version++;
++    row.compensations = [{ id: 'restore-actual-cost', correctionId: row.corrections.at(-1).id,
++      reason: '恢复原有实际成本凭据', fromVersion: 2, toVersion: 3 }];
++  }, '补偿撤回更正', { operation: 'audit-operation-0002' });
++  assert.equal(undo.status, 200, JSON.stringify(undo));
++  assert.equal(store.load('commerce').data.orders[0].actualCostAmount, '70'); store.close();
++});
++
++test('reducing actual cost cannot leave an unchanged recoverable portion above the total', async () => {
++  const store = setup({ payment: '苹果内购', externalApplePayment: true, costBasis: 'actual',
++    actualCostAmount: '100', actualCostCurrency: 'CNY', appleRecoverableCostAmount: '80' });
++  const before = store.load('commerce');
++  const result = await submit(store, data => correct(data.orders[0], { actualCostAmount: '50' }), '更正订单');
++  assert.equal(result.status, 409, JSON.stringify(result));
++  assert.deepEqual(store.load('commerce'), before); store.close();
++});
++
++test('customer deactivation and unrelated edits to a legacy orphan remain available', async () => {
++  const store = setup();
++  assert.equal((await submit(store, data => { data.customers[0].active = false; })).status, 200);
++  store.close();
++  const legacy = setup({ customerId: 'historic-unlinked-customer' });
++  const result = await submit(legacy, data => { data.orders[0].notes = '仅补充备注'; });
++  assert.equal(result.status, 200, JSON.stringify(result)); legacy.close();
++});
++
++test('receipt-only tampering on an external Apple order is rejected even with preserved corrections', async () => {
++  const store = setup({ payment: '苹果内购', externalApplePayment: true,
++    financialEvidence: [{ kind: 'receipt', amount: '100.0000', currency: 'CNY', at: '2026-11-01T00:00:00Z' }] });
++  const before = store.load('commerce');
++  const result = await submit(store, data => { data.orders[0].financialEvidence[0].amount = '1'; });
++  assert.equal(result.status, 409); assert.deepEqual(store.load('commerce'), before); store.close();
++});
++
++test('an existing pending rent item may append one payment; settled evidence cannot be erased', async () => {
++  const batch = paidRentBatch(), item = batch.items[0];
++  Object.assign(item, { status: '待发放', version: 1, payments: [], notes: '', paidAt: '' });
++  const store = setup({}, { rentBatches: [batch] });
++  const result = await submit(store, data => {
++    const row = data.rentBatches[0].items[0];
++    Object.assign(row, { status: '已发放', version: 2, notes: '核对发放凭据', paidAt: '2026-11-03 10:00' });
++    row.payments.push({ status: row.status, at: row.paidAt, notes: row.notes, actorId: actor.id, actor: actor.name });
++  }, '租金发放登记');
++  assert.equal(result.status, 200, JSON.stringify(result));
++  const paid = store.load('commerce');
++  for (const mutation of [data => { data.rentBatches[0].items = []; },
++    data => { data.rentBatches[0].items[0].payments = []; },
++    data => { data.rentBatches[0].items[0].status = '待发放'; }]) {
++    const invalid = await submit(store, mutation, '修改资料', { operation: 'audit-operation-0002' });
++    assert.equal(invalid.status, 409); assert.deepEqual(store.load('commerce'), paid);
++  }
++  store.close();
++});
++test('DA-F04: generic save cannot erase an already-paid rent batch', async () => {
++  const store = setup({}, { rentBatches: [paidRentBatch()] });
++  const result = await submit(store, data => { data.rentBatches = []; });
++  assert.equal(result.status, 409, JSON.stringify(result)); assert.deepEqual(store.load('commerce').data.rentBatches, [paidRentBatch()]); store.close();
++});
++test('control: retired rent action and generic creation both reject new rent batches', async () => {
++  const batch = paidRentBatch(), duplicate = structuredClone(batch);
++  duplicate.id = 'RENT-LOCAL-002'; duplicate.items[0].id = 'synthetic-rent-item-2';
++  duplicate.items[0].status = '待发放'; duplicate.items[0].paidAt = ''; duplicate.items[0].payments = [];
++  const store = setup({}, { rentBatches: [batch] });
++  const result = await submit(store, data => { data.rentBatches.push(duplicate); }, '建立租金发放批次');
++  assert.equal(result.status, 403, JSON.stringify(result));
++  const generic = await submit(store, data => { data.rentBatches.push(duplicate); }, '修改资料');
++  assert.equal(generic.status, 403, JSON.stringify(generic)); assert.equal(store.load('commerce').data.rentBatches.length, 1); store.close();
++});
+diff --git a/test/expense-concurrency.test.mjs b/test/expense-concurrency.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..cf5567fac1518dc0b0fdaf47b1f542514eefb7fc
+--- /dev/null
++++ b/test/expense-concurrency.test.mjs
+@@ -0,0 +1,76 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { Readable } from 'node:stream';
++import { mkdir, mkdtemp, rm } from 'node:fs/promises';
++import { fileURLToPath } from 'node:url';
++import { join } from 'node:path';
++import { createLocalBusinessStore } from '../server/local-business.mjs';
++import { createOrderExpenseHandler, orderExpenseDomain } from '../server/finance/expense-receipts.mjs';
++
++test('a competing order correction invalidates an expense calculated from the old cost', async t => {
++  const runtime = fileURLToPath(new URL('../.runtime/', import.meta.url));
++  await mkdir(runtime, { recursive: true, mode: 0o700 });
++  const directory = await mkdtemp(join(runtime, 'expense-concurrency-'));
++  const database = join(directory, 'fixture.sqlite');
++  const first = createLocalBusinessStore(database), second = createLocalBusinessStore(database);
++  t.after(async () => { first.close(); second.close(); await rm(directory, { recursive: true, force: true }); });
++  const original = { id: 'synthetic-order', orderNo: 'SYN-EXPENSE', version: 1, product: 'GPT', plan: 'Plus',
++    source: '历史入库', customerId: 'synthetic-customer', payment: '银行卡', paidConfirmed: true,
++    paidAmount: '20', paidCurrency: 'USD', saleAmount: '150', saleCurrency: 'CNY', receiptConfirmed: true,
++    costBasis: 'actual', actualCostAmount: '100', actualCostCurrency: 'CNY', refunds: [], bankReturns: [], corrections: [] };
++  first.saveBatch([{ domain: 'commerce', version: 0, data: { orders: [original],
++    customers: [{ id: 'synthetic-customer' }], tenants: [], rentBatches: [], operating: [], logs: [] } }]);
++  let armed = true;
++  const raced = new Proxy(first, { get(target, key) {
++    if (key !== 'load') return typeof target[key] === 'function' ? target[key].bind(target) : target[key];
++    return domain => {
++      const snapshot = target.load(domain);
++      if (armed && domain === 'commerce') {
++        armed = false;
++        const current = second.load('commerce'), row = current.data.orders[0], previous = structuredClone(row);
++        for (const field of ['corrections', 'refunds', 'bankReturns']) delete previous[field];
++        row.actualCostAmount = '50'; row.version++;
++        row.corrections.push({ id: 'synthetic-cost-correction', reason: '核对实际成本', previous, versionAfter: row.version });
++        second.saveBatch([{ domain: 'commerce', ...current, action: '更正订单' }]);
++      }
++      return snapshot;
++    };
++  } });
++  const handler = createOrderExpenseHandler({ store: raced, publicOrigin: 'http://audit.invalid',
++    clock: () => Date.parse('2026-11-05T00:00:00Z') });
++  const command = { action: 'record', version: 0, entry: { category: 'fx-fee', chargedOn: '2026-11-01',
++    source: 'Synthetic bank', reference: 'SYN-RECEIPT', amount: '80', currency: 'CNY',
++    orderNo: 'SYN-EXPENSE', accountingMode: 'included' } };
++  const request = Readable.from([Buffer.from(JSON.stringify(command))]);
++  request.method = 'POST'; request.headers = { host: 'audit.invalid', origin: 'http://audit.invalid', 'content-type': 'application/json' };
++  let status, response;
++  await handler(request, { writeHead(code) { status = code; }, end(value) { response = JSON.parse(value); } },
++    { id: 'synthetic-admin', role: 'super', name: 'Synthetic administrator' });
++  assert.equal(status, 409, JSON.stringify(response));
++  assert.deepEqual(first.featureDocument(orderExpenseDomain), { version: 0, data: null });
++  assert.equal(first.load('commerce').data.orders[0].actualCostAmount, '50');
++});
++
++test('an expense already included in cost also blocks a conflicting later order correction', t => {
++  const store = createLocalBusinessStore(':memory:'); t.after(() => store.close());
++  const order = { id: 'synthetic-order', version: 1, product: 'GPT', payment: '银行卡',
++    paidAmount: '20', paidCurrency: 'USD', paidConfirmed: true, saleAmount: '150', saleCurrency: 'CNY',
++    costBasis: 'actual', actualCostAmount: '100', actualCostCurrency: 'CNY', refunds: [], corrections: [] };
++  store.saveBatch([{ domain: 'commerce', version: 0, data: { orders: [order], customers: [], tenants: [],
++    operating: [], rentBatches: [], logs: [] } }]);
++  store.saveFeatureDocument(orderExpenseDomain, 0, { items: [{ id: 'synthetic-expense', orderId: order.id,
++    category: 'fx-fee', accountingMode: 'included', amount: '80', currency: 'CNY', chargedOn: '2026-11-01' }] });
++  const snapshot = store.load('commerce');
++  const correction = amount => {
++    const next = structuredClone(snapshot), row = next.data.orders[0], previous = structuredClone(row);
++    delete previous.corrections; delete previous.refunds;
++    row.actualCostAmount = amount; row.version++;
++    row.corrections.push({ id: 'synthetic-correction', previous, reason: '核对成本凭据', versionAfter: row.version });
++    return { domain: 'commerce', ...next, action: '更正订单' };
++  };
++  assert.throws(() => store.saveBatch([correction('50')]), { status: 409 });
++  assert.deepEqual(store.load('commerce'), snapshot);
++  store.saveBatch([correction('200')]);
++  assert.equal(store.load('commerce').data.orders[0].actualCostAmount, '200');
++  assert.equal(store.featureDocument(orderExpenseDomain).data.items[0].amount, '80');
++});
+diff --git a/test/finance-role-projection.test.mjs b/test/finance-role-projection.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a2ed0bdfad164ffa17fed1a8e0bd59fed7ab8e0
+--- /dev/null
++++ b/test/finance-role-projection.test.mjs
+@@ -0,0 +1,74 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { financeCommerce } from '../server/access-roles.mjs';
++import { calculateOrder, createOrderSnapshot } from '../modules/finance/accounting.mjs';
++
++const clock = Date.parse('2026-11-05T05:00:00Z');
++function sample(overrides = {}) {
++  const order = { id: 'synthetic-projection-order', version: 1, product: 'Claude Pro', plan: 'Pro',
++    source: '管理员手工', businessType: '新开', payment: '银行卡', paidConfirmed: true, receiptConfirmed: true,
++    paidAmount: '1000', paidCurrency: 'PHP', saleAmount: '500', saleCurrency: 'CNY',
++    start: '2026-11-04T10:30', expiry: '2026-12-04T10:30', entitlementStatus: 'active',
++    costBasis: 'standard', cardTypeId: 'card-type-real', cardTypeName: '真实卡', kyc: true,
++    costSettings: { version: 1, appleDiscount: '0.8', claudeBankFeeMyr: '100', claudeAccountCostMyr: '50',
++      cardPercent: '0.008', cardPerPaymentUsd: '0.3', cardIssueUsd: '0.5' },
++    refunds: [], bankReturns: [], ...overrides };
++  order.fxSnapshot = createOrderSnapshot({ source: 'Synthetic quote', at: '2026-11-04T09:00',
++    expiresAt: '2026-11-04T12:00', rates: { MYR: '1.6', USD: '7.2', PHP: '0.125' } }, order, clock);
++  return order;
++}
++const projected = order => financeCommerce({ version: 1, data: { orders: [order] } }).data.orders[0];
++const calculate = order => calculateOrder(order, { clock });
++
++test('DA-F05: finance projection preserves KYC cost and profit for the same order', () => {
++  const order = sample(), before = structuredClone(order), view = projected(order);
++  const full = calculate(order), finance = calculate(view);
++  assert.equal(full.status, 'ready'); assert.equal(finance.status, 'ready');
++  // Independent arithmetic: 1000 PHP x .125 + 100 MYR x 1.6 + 50 MYR x 1.6 = 365 CNY.
++  assert.equal(full.netCost, '365.0000'); assert.equal(full.profit, '135.0000');
++  assert.equal(finance.netCost, '365.0000'); assert.equal(finance.profit, '135.0000');
++  assert.equal(view.kyc, true); assert.deepEqual(order, before);
++});
++
++test('DA-F05: preserves real card classification without a display name', () => {
++  const order = sample({ cardTypeName: undefined, kyc: false });
++  assert.equal(calculate(order).status, 'ready'); assert.equal(calculate(order).netCost, '285.0000');
++  const finance = calculate(projected(order));
++  assert.equal(finance.status, 'ready'); assert.equal(finance.netCost, '285.0000');
++});
++
++test('control: actual total cost remains equal after finance projection', () => {
++  const order = sample({ costBasis: 'actual', actualCostAmount: '123.45', actualCostCurrency: 'CNY' });
++  const full = calculate(order), finance = calculate(projected(order));
++  assert.equal(full.netCost, '123.4500'); assert.equal(finance.netCost, full.netCost);
++  assert.equal(finance.profit, full.profit);
++});
++
++test('a masked manual card retains an unknown classification instead of becoming a cardless one-time card', () => {
++  const order = sample({ cardTypeId: undefined, cardTypeName: undefined, proMaterialMode: 'manual_card',
++    proCardNumber: '4242424242424242', paymentId: undefined });
++  assert.equal(calculate(order).status, 'pending');
++  const view = projected(order);
++  assert.deepEqual(calculate(view), calculate(order));
++  assert.doesNotMatch(JSON.stringify(view), /4242424242424242/);
++  const withoutCard = sample({ cardTypeId: undefined, cardTypeName: undefined });
++  assert.equal(calculate(withoutCard).status, 'ready');
++  assert.deepEqual(calculate(projected(withoutCard)), calculate(withoutCard));
++});
++
++test('finance retains original card classification and renewal exclusions without exposing card secrets', () => {
++  for (const changes of [
++    { cardTypeId: undefined, cardTypeName: undefined, proMaterialMode: 'tenant_card' },
++    { proRenewalSourceId: 'prior-order' },
++    { claudeRenewalId: 'legacy-prior-order' },
++    { cardId: 'new-card', cardTypeId: 'virtual', cardTypeName: '虚拟卡', corrections: [{
++      kind: 'materials', previous: { cardId: 'old-card', payment: '银行卡', paidConfirmed: true,
++        paidAmount: '1000', paidCurrency: 'PHP', cardTypeId: 'card-type-real', proMaterialMode: 'tenant_card',
++        proCardNumber: '4242424242424242', proCardSerial: 'private-test-serial' } }] }
++  ]) {
++    const order = sample({ ...changes, proCardNumber: '4242424242424242', proCardSerial: 'private-test-serial' });
++    const view = projected(order);
++    assert.deepEqual(calculate(view), calculate(order));
++    assert.doesNotMatch(JSON.stringify(view), /4242424242424242|private-test-serial/);
++  }
++});

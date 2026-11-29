@@ -1,0 +1,1030 @@
+diff --git a/deploy/website/security-ui-20261114.json b/deploy/website/security-ui-20261114.json
+index 8da1284573bec9150b758711e5255d00342b70ed..f161b49f4ca913c936dc2969eb8bf289283baf5c 100644
+--- a/deploy/website/security-ui-20261114.json
++++ b/deploy/website/security-ui-20261114.json
+@@ -1,14 +1,14 @@
+ {
+-  "beforeAssetsSha256": "62914810d63fe94d1c3ef9fe76eb17d1f26673a6917c556c00c47ab93fe694a4",
+-  "assetsSha256": "5c6cc7d8207fb71f7e641c35b6b52e71809c6eba1812185b6199ba30753acc4e",
++  "beforeAssetsSha256": "ebbe7f312a6ca3cf496a9abfa0054cedcb80f6564fedfb94b3b0fb5db828f74d",
++  "assetsSha256": "5a4f9cfe0d3c0f3e78f728e8f8b692d311c23fc56841c46ec62770506c249e18",
+   "files": {
+     "modules/recharge/codexdaichong/assets.mjs": {
+-      "before": "0e47a6b796cf2d3862e9f95eaab105b8671d599d7c23bc963bc74faba38aea51",
+-      "after": "0dd5daf5417fcda9b58f31e37bbbe642a1e7ac38aba9f6419e7b88803177252c"
++      "before": "d5f51afb9ca4ca95ca51dcb034e40f56ca93fc0f8072b4a69634ffe6f29d5dee",
++      "after": "afd3ca7fc767d6c4f8dfc99c8cd4f79310b626fc78ce2ffa40403215401aab2c"
+     },
+     "modules/recharge/codexdaichong/gateway.mjs": {
+-      "before": "0e9ac50227e7aad4d963d9312c12c9ab7170a6c0f33d1a8bdd236d58e429c00f",
+-      "after": "5f1e051b72b8387627600fce59e553179fbbe8abd21bcb05f62648df5e95381a"
++      "before": "2c2c6a6a3c483fcc86273a64951aa86c22449f57475e29ec8b7b20b7aadc3098",
++      "after": "dea778dee182c64f68e1cb8cc77844e29e22a9b274d9c0e5b53da58d2a13c4fa"
+     }
+   }
+ }
+diff --git a/docs/AUTH_REMEMBER_DEVICE_20261108.md b/docs/AUTH_REMEMBER_DEVICE_20261108.md
+index d5913ab474a47cbf904fc95b89f149b156424b7c..33ee5bcdc3e1ea8d7bb9accae980cca8db5d4caa 100644
+--- a/docs/AUTH_REMEMBER_DEVICE_20261108.md
++++ b/docs/AUTH_REMEMBER_DEVICE_20261108.md
+@@ -1,5 +1,11 @@
+ # 登录保持与设备管理
+ 
++## 2026-11-16 现行规则
++
++登录页默认勾选「在此设备保持登录」。勾选后，新登录从认证成功起固定有效 10 天，闲置不会提前到期，操作也不延长到期时间。取消勾选仍按 8 小时处理。已经签发的会话沿用原有效期规则，正式站未绑定两步验证的特权账号继续使用 8 小时会话。
++
++## 2026-11-08 原实现
++
+ 本次修复独立新版的固定八小时到期问题，不修改业务数据库、密码算法或自动充值核心。
+ 
+ - 登录页的“在此设备保持登录”由用户主动勾选；未勾选仍为八小时固定有效期。
+diff --git a/frontend/index.html b/frontend/index.html
+index 74cc87ff4772bd4ff7074cd18e885fb7627744d8..970d990fd1376505fc5f68b3ab95a0d04a0880aa 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -48,7 +48,7 @@
+     <script src="./employee-statistics.js?v=20261112-employee-dashboard" defer></script>
+     <script src="./order-completion.js?v=20261116-loading-layout" defer></script>
+     <script src="./order-operations.js?v=20261112-order-workflow-release" defer></script>
+-    <script src="./operations-prototype.js?v=20261114-business-recovery" defer></script>
++    <script src="./operations-prototype.js?v=20261116-storefront-review" defer></script>
+     <script src="./sheets-status.js" defer></script>
+     <script src="./data-center.js?v=1" defer></script>
+     <script src="./site-management.js?v=2" defer></script>
+diff --git a/frontend/local-auth.js b/frontend/local-auth.js
+index a316b020fb31c94b6dd2a7e10821f8ac5eafc057..000f56ace22e8fc2bbf442959696ae9993245208 100644
+--- a/frontend/local-auth.js
++++ b/frontend/local-auth.js
+@@ -199,7 +199,7 @@
+               <svg class="icon icon-eye" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+             </button>
+           </div></div>` : ''}
+-          <div class="local-auth-remember-row"><label class="local-auth-remember" for="local-auth-remember"><input id="local-auth-remember" name="remember" type="checkbox" />在此设备保持登录</label></div>
++          <div class="local-auth-remember-row"><label class="local-auth-remember" for="local-auth-remember"><input id="local-auth-remember" name="remember" type="checkbox" checked />在此设备保持登录</label></div>
+           ${challengeSiteKey ? '<div id="local-auth-challenge" aria-label="真人验证"><p role="status">正在载入真人验证…</p></div>' : ''}
+           </fieldset>
+           <fieldset class="local-auth-stage" id="local-auth-second-factor" hidden>
+@@ -237,7 +237,7 @@
+     window.IDTitleHelp?.attach($('#local-auth-title', gate), $('.local-auth-intro', gate));
+     bindLoginTotp(gate);
+     const help = document.createElement('span');
+-    help.textContent = '保持登录后，实际操作时自动续期；闲置30天或首次登录满90天需重新登录。未勾选时登录有效期为8小时。更新网站不会主动退出。';
++    help.textContent = '勾选后从登录起保持10天，闲置或关闭浏览器不会提前到期。取消勾选时登录有效期为8小时。';
+     window.IDTitleHelp?.attach($('.local-auth-remember', gate), help, 'field-help');
+     const reasons = { expired: '登录已到期，请重新登录。', revoked: '账号密码、权限或启用状态已变化，请重新登录。',
+       invalid: '登录已失效或已在其他设备退出，请重新登录。', logout: '已安全退出登录。',
+@@ -533,7 +533,7 @@
+     const nickname = actor.nicknameSet ? '' : `<form id="local-auth-nickname" class="form-section">${api.field('设置昵称', 'self-nickname', api.input('self-nickname', '', 'required maxlength="80" autocomplete="off"'), true, '首次保存后由管理员修改。')}<div class="form-footer"><button type="submit" class="button primary">保存昵称</button></div></form>`;
+     api.openDrawer(
+       '我的账号',
+-      '登录设备只显示本账号的会话。保持登录会在实际操作时续期，闲置30天或登录满90天需重新登录；退出某个设备会立即撤销该设备的访问权限。',
++      '登录设备只显示本账号的会话。新签发的保持登录会话有效10天，普通登录有效8小时。退出某个设备会立即撤销该设备的访问权限。',
+       `<div class="property-list"><div class="property-row"><span>昵称</span><strong>${api.esc(actor.name)}</strong></div><div class="property-row"><span>登录邮箱</span><strong>${api.esc(actor.email)}</strong></div><div class="property-row"><span>角色</span><strong>${roles[actor.role]}</strong></div></div>${nickname}<section class="local-auth-devices"><div class="section-title-row"><h3>账号安全</h3>${api.titleInfo('账号安全', '两步验证用于登录和重要操作。启用设备限制后，每台新电脑和浏览器都需要批准。', 'local-profile-security-help')}</div><div id="local-auth-personal-security" aria-live="polite"></div></section><section class="local-auth-devices" aria-labelledby="local-auth-devices-title"><div class="section-heading"><h3 id="local-auth-devices-title">登录设备</h3><button type="button" class="button" id="local-auth-devices-refresh">刷新</button></div><div id="local-auth-device-list" aria-live="polite"></div></section>`,
+       `${api.button('关闭', 'drawer-close')}<button type="button" id="local-auth-sign-out" class="button danger">退出登录</button>`
+     );
+diff --git a/frontend/operations-prototype.js b/frontend/operations-prototype.js
+index 2e7e8dccf4b96d47921fa476bfd54d2cf9672a1e..1c9cd420bb68ed1337c34cc9c2c0e03f1d8be5ed 100644
+--- a/frontend/operations-prototype.js
++++ b/frontend/operations-prototype.js
+@@ -755,6 +755,100 @@
+     }
+     drawer.addEventListener('close', releaseLog);
+   }
++  function mountStorefrontReview(frame) {
++    if (frame.dataset.viewGroup !== 'admin' ||
++        !document.querySelector('meta[name="id-recharge-partner-api"][content="enabled"]')) return;
++    const toolbar = frame.contentDocument?.querySelector('[data-switch-panel="holds"] .log-page-toolbar');
++    if (!toolbar || toolbar.querySelector('[data-storefront-review]')) return;
++    const trigger = frame.contentDocument.createElement('button');
++    trigger.type = 'button';
++    trigger.className = 'btn btn-secondary';
++    trigger.dataset.storefrontReview = '';
++    trigger.textContent = '查商城回执';
++    trigger.addEventListener('click', () => {
++      if (frame.isConnected && !frame.hidden && state.route === onlineRechargeRoute && activeOnlineView === 'logs' && isAdmin())
++        openStorefrontReview(trigger);
++    });
++    toolbar.append(trigger);
++  }
++  function openStorefrontReview(trigger) {
++    openDrawer('商城充值回执', '当执行器的待人工确认列表为空，但商城仍显示待核对时，用原兑换码查询。',
++      `<form class="drawer-form" id="storefront-recharge-review" autocomplete="off">
++        ${field('商城兑换码', 'storefront-review-code',
++          input('storefront-review-code', '', 'required maxlength="64" spellcheck="false" data-no-draft'), true)}
++        <div class="form-footer"><button type="submit" class="button primary">查询商城回执</button>
++        <button type="button" class="button" data-release-review hidden>解除商城锁定</button></div>
++        <p class="footnote" role="status"></p>
++      </form>`);
++    const form = $('#storefront-recharge-review');
++    const drawer = form.closest('dialog');
++    const inputNode = form.elements['storefront-review-code'];
++    const query = form.querySelector('[type="submit"]');
++    const release = form.querySelector('[data-release-review]');
++    const status = form.querySelector('[role="status"]');
++    const lifecycle = new AbortController();
++    let receipt;
++    drawer.addEventListener('id-view-deactivate', () => lifecycle.abort(), { once: true, signal: lifecycle.signal });
++    drawer.addEventListener('close', () => {
++      lifecycle.abort();
++      inputNode.value = '';
++      status.textContent = '';
++      if (!drawer.open && trigger.isConnected) trigger.focus({ preventScroll: true });
++    }, { once: true });
++    inputNode.addEventListener('input', () => {
++      receipt = null;
++      release.hidden = true;
++      status.textContent = '';
++    });
++    async function run(action, code, details = {}) {
++      if (query.disabled || lifecycle.signal.aborted || !drawer.open || !form.isConnected || inputNode.value.trim() !== code) return;
++      inputNode.disabled = query.disabled = release.disabled = true;
++      status.textContent = action === 'lookup' ? '正在查询商城回执…' : '正在解除商城锁定…';
++      try {
++        const send = () => fetch(onlineRechargeMount + 'api/admin/storefront-recharge-review', {
++          method: 'POST', headers: { 'Content-Type': 'application/json' },
++          body: JSON.stringify({ action, code, ...details }),
++          signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(15000)])
++        });
++        let response = await send();
++        let result = await response.json().catch(() => ({}));
++        if (response.status === 403 && result.code === 'SECURITY_CONFIRMATION_REQUIRED' &&
++            await window.IDAccountSecurity?.verify() && !lifecycle.signal.aborted) {
++          response = await send();
++          result = await response.json().catch(() => ({}));
++        }
++        if (!response.ok) throw new Error(result.error || '商城回执处理失败，请重试。');
++        if (lifecycle.signal.aborted) return;
++        receipt = result.receipt;
++        release.hidden = !receipt?.canRelease;
++        if (!receipt) {
++          status.textContent = '未找到该码的商城回执。若仍待核对，请查看执行器的人工确认记录。';
++          return;
++        }
++        const label = receipt.released ? '已解除商城锁定。请让客户用原兑换码重新查询。'
++          : receipt.canRelease ? '原任务已失败。请先核对扣款、订阅和执行器人工锁。'
++          : ({ queued: '商城任务正在等待执行。', running: '商城任务执行中。', succeeded: '商城任务已开通。',
++              failed: '商城任务已失败。', awaiting_review: '商城回执待核对。' }[receipt.status] || '商城回执暂不可处理。');
++        status.textContent = label + (receipt.originalTaskId ? ' 原任务 ' + receipt.originalTaskId : '');
++      } catch (error) {
++        if (!lifecycle.signal.aborted) status.textContent = error.message || '未能确认操作结果，请重新查询。';
++      } finally {
++        inputNode.disabled = query.disabled = release.disabled = false;
++      }
++    }
++    form.addEventListener('submit', event => {
++      event.preventDefault();
++      release.hidden = true;
++      void run('lookup', inputNode.value.trim());
++    });
++    release.addEventListener('click', () => {
++      if (!receipt?.canRelease) return;
++      const code = inputNode.value.trim();
++      const { id, updatedAt } = receipt;
++      confirmAction('解除商城锁定', '确认已核对这笔原任务未扣款、未开通。解除后客户可用原码重新提交，原记录会保留。',
++        () => run('release', code, { id, updatedAt, verifiedNoChargeOrActivation: true }), '确认解除');
++    });
++  }
+   function setFrameVisible(frame, visible) {
+     frame.contentWindow?.postMessage(
+       { source: 'id-recharge-shell', type: 'visibility', visible }, window.location.origin
+@@ -915,6 +1009,7 @@
+     }
+     frame.dataset.description = description || '';
+     frame.hidden = false;
++    mountStorefrontReview(frame);
+     setFrameVisible(frame, true);
+     api.restorePendingPageScroll();
+     updateRechargeDescription(description);
+diff --git a/modules/recharge/codexdaichong/assets.mjs b/modules/recharge/codexdaichong/assets.mjs
+index 2c539cc048183dd98af02a9f78dc9193356c4eac..7860a379429bc6fdd3577ff027b6cca51e0bd1fe 100644
+--- a/modules/recharge/codexdaichong/assets.mjs
++++ b/modules/recharge/codexdaichong/assets.mjs
+@@ -442,7 +442,105 @@ function adaptAdminRuntimeLogs(source) {
+   return source;
+ }
+ 
++function adaptAdminTaskRecords(source) {
++  source = replaceSection(source, '        const statusMap = {', 'const CANONICAL_PLAN_TYPES', `
++        const statusMap = {
++            success: { class: 'status-success', label: '成功' },
++            failed: { class: 'status-failed', label: '失败' },
++            running: { class: 'status-running', label: '处理中' },
++            manual: { class: 'status-warning', label: '曾转人工' },
++            card_invalid: { class: 'status-warning', label: '银行卡无效' },
++            maintenance: { class: 'status-warning', label: '维护中断' }
++        };
++  `);
++  source = replaceSection(source, '        function renderStatus(status) {', 'document.addEventListener', `
++        function renderStatus(status) {
++            const key = String(status ?? '').trim().toLowerCase();
++            const cfg = Object.hasOwn(statusMap, key) ? statusMap[key] : { class: '', label: '未知状态' };
++            return '<span class="status-badge ' + cfg.class + '">' + cfg.label + '</span>';
++        }
++  `);
++  source = replaceOne(source, `
++                window.__adminLogs = data.logs || [];
++                renderLogTable(window.__adminLogs);
++                activationManualHolds = Array.isArray(data.manual_holds) ? data.manual_holds : [];
++                renderActivationManualHolds();
++                updateActivationManualHoldCount();
++`, '');
++  source = replaceOne(source,
++    "            if (group === 'task-records' && target === 'holds') {\n                loadActivationManualHolds(false).catch(() => { });\n            }",
++    "            if (group === 'task-records') void loadActiveTaskRecords();");
++  source = replaceSection(source, "            if (pId === 'logs') {", 'async function switchPage(pId, el)', `
++            if (pId === 'logs') void loadActiveTaskRecords();
++        }
++  `);
++  source = replaceSection(source, 'async function loadTaskLogs(showToast = false)', 'function renderCDKTable()', `
++        function taskRecordReader(path, field, bodyId, paint, successMessage) {
++            let pending;
++            let loaded = false;
++            function showTableStatus(message) {
++                document.getElementById(bodyId).innerHTML =
++                    '<tr><td colspan="7" style="text-align:center;padding:28px 0">' + escapeHtml(message) + '</td></tr>';
++            }
++            return {
++                invalidate() { pending = undefined; },
++                async load(showToast = false) {
++                    if (!pending) {
++                        const read = pending = {};
++                        if (!document.getElementById(bodyId).childElementCount) showTableStatus('正在加载记录…');
++                        read.result = (async () => {
++                            try {
++                                const response = await authFetch(path);
++                                const data = await response.json();
++                                if (!response.ok || data.success === false || !Array.isArray(data[field]))
++                                    throw new Error('加载记录失败，请刷新重试');
++                                if (pending !== read) return;
++                                paint(data[field]);
++                                loaded = true;
++                                return { ok: true };
++                            } catch {
++                                if (pending !== read) return;
++                                const message = loaded ? '刷新失败，已保留上次记录' : '加载记录失败，请刷新重试';
++                                if (!loaded) showTableStatus(message);
++                                return { ok: false, message };
++                            } finally {
++                                if (pending === read) pending = undefined;
++                            }
++                        })();
++                    }
++                    const result = await pending.result;
++                    if (showToast && result)
++                        showMessage(result.ok ? successMessage : result.message, result.ok ? 'success' : 'error');
++                }
++            };
++        }
++        const taskLogReader = taskRecordReader('/api/admin/task-logs', 'tasks', 'log_body', rows => {
++            window.__adminLogs = rows;
++            renderLogTable(rows);
++        }, '任务列表已刷新');
++        const manualHoldReader = taskRecordReader('/api/admin/activation-manual-holds?limit=200', 'holds',
++            'activation_manual_hold_body', rows => {
++                activationManualHolds = rows;
++                renderActivationManualHolds();
++                updateActivationManualHoldCount();
++            }, '人工确认列表已刷新');
++        const loadTaskLogs = (showToast = false) => taskLogReader.load(showToast);
++        const loadActivationManualHolds = (showToast = false) => manualHoldReader.load(showToast);
++
++        function loadActiveTaskRecords() {
++            const panel = document.querySelector('#logs.active [data-switch-panel]:not([hidden])');
++            if (panel?.dataset.switchPanel === 'holds') return loadActivationManualHolds();
++            if (panel?.dataset.switchPanel === 'tasks') return loadTaskLogs();
++        }
++  `);
++  source = replaceSection(source, 'async function loadActivationManualHolds(showToast = false)',
++    'async function resolveActivationManualHold(id)', '');
++  return replaceOne(source, "                showMessage(data.message || '人工审核已解除', 'success');\n                await loadActivationManualHolds(false);",
++    "                showMessage(data.message || '人工审核已解除', 'success');\n                manualHoldReader.invalidate();\n                await loadActivationManualHolds(false);");
++}
++
+ function adaptAdminScript(source, routingScript) {
++  source = adaptAdminTaskRecords(source);
+   source = adaptAdminPagination(source);
+   source = replaceSection(source, '        // ─── 第三方代充 API 配置', 'const US_TAX_FREE_STATE_NAMES', `
+         async function loadOrbitcardConfig() {
+@@ -721,7 +819,7 @@ function adaptAdminScript(source, routingScript) {
+                 if (adminDataRefreshTimer) clearInterval(adminDataRefreshTimer);
+                 adminDataRefreshTimer = setInterval(() => {
+                     if (!document.hidden && window.idRechargeVisible !== false && !adminDataRefreshPaused)
+-                        loadData(false).catch(() => { });
++                        void (loadActiveTaskRecords() ?? loadData(false));
+                 }, 3000);
+                 updateAdminDataRefreshButton();
+                 lucide.createIcons();
+diff --git a/modules/recharge/codexdaichong/gateway.mjs b/modules/recharge/codexdaichong/gateway.mjs
+index 3a8c16fa0e5e0ff3dd516fe6f268084018a71f44..4cc6dda486df8ba4c96d2b1254b26d2b4937a5b7 100644
+--- a/modules/recharge/codexdaichong/gateway.mjs
++++ b/modules/recharge/codexdaichong/gateway.mjs
+@@ -6,7 +6,10 @@ import { loadCodexdaichongAssets } from './assets.mjs';
+ import { probeCodexdaichongRuntime } from './runtime-health.mjs';
+ import { normalizeRechargeProxyInput } from './proxy-input.mjs';
+ import { isProxyType } from '../bitbrowser/proxy-types.mjs';
+-import { isPlanCardRejection, readsRechargePresentation, rechargeBrowserPresentation, rechargeTaskStepHistory } from './progress-presentation.mjs';
++import {
++  isPlanCardRejection, originalRechargeNeedsReview, originalRechargeStage, readsRechargePresentation,
++  rechargeBrowserPresentation, rechargeTaskStepHistory, RECHARGE_STAGE_LABELS
++} from './progress-presentation.mjs';
+ 
+ export const CODEXDAICHONG_PREFIX = '/integrations/codexdaichong';
+ const allowedMethods = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+@@ -83,6 +86,44 @@ function browserTaskRow(value) {
+     cardLast4: /^\d{4}$/.test(row.cardLast4) ? row.cardLast4 : '' };
+ }
+ 
++const taskFailureSummaries = [
++  [/未找到.*升级按钮|没有.*升级按钮/i, '定价页未找到套餐升级按钮'],
++  [/等待 Checkout 页面超时|未跳转到 Checkout/i, '等待结账页超时'],
++  [/无法(?:创建|打开)(?:官方)?\s*Checkout|API 创建 Checkout 失败|无法获取支付链接/i, '未能打开官方结账页'],
++  [/金额校验失败/, '付款金额校验失败'],
++  [/Session.*(?:无效|过期|未生效|登录失败|响应异常)|缺少 AccessToken/i, 'Session 未通过验证'],
++  [/代理.*(?:失败|超时|异常)|浏览器连接被代理.*关闭/i, '代理连接异常'],
++  [/未满足资格|不具备.*资格|无法升级/, '账号未满足套餐升级条件'],
++  [/0 元购|半价优惠|0 元试用/, '账号触发优惠套餐限制']
++];
++
++function browserTaskMessage(task) {
++  const message = typeof task?.message === 'string' ? task.message : '';
++  if (task?.status === 'running') return RECHARGE_STAGE_LABELS[originalRechargeStage(message)] ?? '正在处理';
++  if (task?.status === 'success') return message.startsWith('开通成功，但自动续订取消状态未确认')
++    ? '开通成功，自动续订状态待核对' : '开通成功';
++  if (task?.status === 'manual' || (task?.status === 'failed' && originalRechargeNeedsReview(message))) {
++    if (/(?:支付|付款|扣款)结果(?:待核实|未确认|无法确认|未知)/.test(message)) return '当时的付款结果未确认';
++    return taskFailureSummaries.find(([pattern]) => pattern.test(message))?.[1] ?? '任务曾转人工核对';
++  }
++  if (task?.status === 'failed')
++    return taskFailureSummaries.find(([pattern]) => pattern.test(message))?.[1] ?? '本次开通未完成';
++  return task?.status === 'maintenance' ? '任务因维护结束' : undefined;
++}
++
++function browserTaskListRow(value) {
++  const row = value || {};
++  const code = typeof row.cdk === 'string' ? row.cdk.trim() : '';
++  const cdk = code === '[checkout-debug]' ? '支付链接调试'
++    : /^[A-Za-z0-9_-]{8,32}$/.test(code) ? '尾号 ' + code.slice(-4)
++    : code ? '已记录' : undefined;
++  return {
++    ...browserTaskRow(row), cdk,
++    token: typeof row.token === 'string' && row.token.trim() ? '已记录（隐藏）' : undefined,
++    message: browserTaskMessage(row)
++  };
++}
++
+ function browserAdminData(route, body, actor) {
+   if (route === '/api/admin/cards') {
+     return { ...body, cards: Array.isArray(body.cards) ? body.cards.map(({ card_cvc, card_number, ...card }) => ({
+@@ -101,8 +142,9 @@ function browserAdminData(route, body, actor) {
+     };
+   }
+   if (route === '/api/admin/task-logs')
+-    return { success: body.success, tasks: Array.isArray(body.tasks) ? body.tasks.map(browserTaskRow) : [] };
+-  return { success: body.success, task: browserTaskRow(body.task), runtimeEntries: [] };
++    return { success: body.success, tasks: Array.isArray(body.tasks) ? body.tasks.map(browserTaskListRow) : [] };
++  return { success: body.success,
++    task: { ...browserTaskRow(body.task), message: browserTaskMessage(body.task) }, runtimeEntries: [] };
+ }
+ 
+ function browserAdminProjection(method, path) {
+diff --git a/modules/recharge/vendure/loopback-bridge.mjs b/modules/recharge/vendure/loopback-bridge.mjs
+index 3dd281eeb0cdb8842b9718c53c231ade284ec544..963f7f4713e46373ff0f94d1fa82357abaeacbb1 100644
+--- a/modules/recharge/vendure/loopback-bridge.mjs
++++ b/modules/recharge/vendure/loopback-bridge.mjs
+@@ -208,6 +208,55 @@ export function createLoopbackVendureRechargeBridge({
+     return { ...task, status, updatedAt: Math.max(at, task.updatedAt + 1) };
+   }
+ 
++  function rejectedBeforeExecution(task) {
++    return task?.status === 'failed' && task.result?.status === 'failed' &&
++      !task.upstreamJobId && !task.result.upstreamJobId &&
++      ['route', 'cards'].some(kind => secureEqual(
++        fingerprint('evidence', 'codexdaichong:' + kind + ':' + task.id), task.result.evidenceRef
++      ));
++  }
++
++  function reviewableFailure(task) {
++    return rejectedBeforeExecution(task) || Boolean(
++      ['failed', 'awaiting_review'].includes(task.status) && upstreamJobPattern.test(task.upstreamJobId ?? '')
++    );
++  }
++
++  async function handleStorefrontReview(action, body, res) {
++    const code = storefrontRechargeCode(body.code);
++    if (!code) return send(res, 400, {});
++    const codeRef = fingerprint('code', code);
++    const latest = () => [...tasks.values()].findLast(task => task.codeRef === codeRef);
++    const task = latest();
++    if (!task || task.partnerId || legacy.byCode.has(codeRef)) return send(res, 404, {});
++    const view = row => ({
++      ...taskView(row),
++      upstreamJobId: row.upstreamJobId,
++      reviewable: reviewableFailure(row),
++      released: Boolean(row.retryReview)
++    });
++    if (action === 'review-lookup') return send(res, 200, view(task));
++
++    if (task.id !== body.id || !reviewableFailure(task) ||
++        typeof body.actorId !== 'string' || !body.actorId || body.actorId.length > 128 ||
++        !isIP(body.clientIp ?? '')) return send(res, 409, {});
++    if (task.retryReview?.previousVersion === body.updatedAt) return send(res, 200, view(task));
++    if (task.retryReview || taskView(task).updatedAt !== body.updatedAt) return send(res, 409, {});
++
++    const admitted = await lookupAdmission(code, body.clientIp);
++    if (closed || needsRecovery) return send(res, 503, {});
++    if (latest() !== task || issuing.has(codeRef) ||
++        admitted?.status !== 'available' || admitted.plan !== task.plan) return send(res, 409, {});
++
++    const at = now();
++    const reviewed = {
++      ...transition(task, 'failed', at),
++      retryReview: { at, by: body.actorId, previousStatus: task.status, previousVersion: body.updatedAt }
++    };
++    commit(new Map(tasks).set(task.id, reviewed));
++    return send(res, 200, view(reviewed));
++  }
++
+   function commit(nextTasks, nextNonces = nonces) {
+     if (store) {
+       try {
+@@ -286,12 +335,10 @@ export function createLoopbackVendureRechargeBridge({
+     const differentOwner = () => send(res, 400, { reason: 'storefront_code_not_admitted' });
+     const recover = task => task && (useAdmission || task.status !== 'failed' || legacy.byCode.has(codeRef));
+     // A reviewed failure is tied to this exact receipt, not every failure of the code.
+-    const approvedFailure = task => useAdmission && isReviewed(task?.id) &&
+-      task.status === 'failed' && task.result?.status === 'failed' &&
+-      !task.upstreamJobId && !task.result.upstreamJobId &&
+-      ['route', 'cards'].some(type => secureEqual(
+-        fingerprint('evidence', 'codexdaichong:' + type + ':' + task.id), task.result.evidenceRef
+-      ));
++    const approvedFailure = task => useAdmission && (
++      (task?.status === 'failed' && Boolean(task.retryReview)) ||
++      (isReviewed(task?.id) && rejectedBeforeExecution(task))
++    );
+     let prior = lastTask();
+     if (!sameOwner(prior)) return differentOwner();
+     const checkedTaskId = prior?.id;
+@@ -541,7 +588,7 @@ export function createLoopbackVendureRechargeBridge({
+       });
+     },
+     async handlePartner(req, res) {
+-      const action = /^\/(config|query|submit|task|issue)$/.exec(req.url)?.[1];
++      const action = /^\/(config|query|submit|task|issue|review-lookup|review-release)$/.exec(req.url)?.[1];
+       if (!lookupAdmission || !action || req.method !== 'POST' || req.headers.origin || req.headers.cookie)
+         return send(res, 404, {});
+       if (closed || needsRecovery) return send(res, 503, {});
+@@ -549,6 +596,8 @@ export function createLoopbackVendureRechargeBridge({
+         const raw = await readBody(req, action === 'submit' ? 1_600_000 : action === 'issue' ? 131_072 : 1024);
+         if (!raw) return send(res, 413, {});
+         const body = JSON.parse(raw);
++        if (action === 'review-lookup' || action === 'review-release')
++          return await handleStorefrontReview(action, body, res);
+         const { partnerId, clientIp, requestId, code, session } = body;
+         if (typeof partnerId !== 'string' || !rechargePartnerIdPattern.test(partnerId) || !isIP(clientIp ?? '') ||
+             (['submit', 'query'].includes(action) && !storefrontRechargeCode(code)) ||
+diff --git a/server/local-auth.mjs b/server/local-auth.mjs
+index be6033da5427cdcd574106797180e0678ec0f721..80e0e2023ccd6b3b90cc196e49c73bbd8c505e3b 100644
+--- a/server/local-auth.mjs
++++ b/server/local-auth.mjs
+@@ -25,8 +25,8 @@ export const localAdminEmail = 'ppfzj1314@gmail.com';
+ const localCookieName = 'id_local_session';
+ const sessionLifetime = 8 * 60 * 60 * 1000;
+ const day = 24 * 60 * 60 * 1000;
+-const rememberedIdleLifetime = 30 * day;
+-const rememberedMaximumLifetime = 90 * day;
++const rememberedLifetime = 10 * day;
++const legacyRememberedIdleLifetime = 30 * day;
+ const employeeRoles = staffRoles;
+ const tokenPattern = /^[0-9a-f]{64}$/;
+ const idPattern = /^[0-9a-f-]{36}$/;
+@@ -717,12 +717,12 @@ export function createLocalAuth(accountPath, { onEvent, onMonitoring, now = Date
+     if (publicUrl && !employee.mfa && ['super', 'admin', 'finance'].includes(employee.role)) remember = false;
+     const token = randomBytes(32).toString('hex');
+     const createdAt = now();
+-    const lifetime = remember ? rememberedIdleLifetime : sessionLifetime;
++    const lifetime = remember ? rememberedLifetime : sessionLifetime;
+     const deviceDigest = requestToken(request, browserCookie);
+     sessions.set(createHash('sha256').update(token).digest('hex'), {
+       id: randomUUID(), remembered: remember,
+       createdAt, lastUsedAt: createdAt,
+-      absoluteExpiresAt: createdAt + (remember ? rememberedMaximumLifetime : sessionLifetime),
++      absoluteExpiresAt: createdAt + lifetime,
+       device: browserName(request),
+       employeeId: employee.id,
+       version: employee.sessionVersion,
+@@ -731,9 +731,8 @@ export function createLocalAuth(accountPath, { onEvent, onMonitoring, now = Date
+       ...(verifiedMethod === 'recovery' ? { recoveredAt: createdAt } : {}),
+       ...(deviceDigest ? { deviceDigest } : {})
+     });
+-    // The server enforces rolling idle expiry; the browser cookie lasts only
+-    // until the absolute cap. Activity responses cannot overwrite a later login.
+-    setCookie(response, token, remember ? rememberedMaximumLifetime : lifetime, cookieName, Boolean(publicUrl));
++    // New sessions use the same fixed deadline in the browser and on the server.
++    setCookie(response, token, lifetime, cookieName, Boolean(publicUrl));
+     if (!recoveryCodes) report('auth_login', employee);
+     sendJson(response, 200, { actor: publicEmployee(employee), ...(recoveryCodes ? { recoveryCodes } : {}) });
+   }
+@@ -1090,8 +1089,11 @@ export function createLocalAuth(accountPath, { onEvent, onMonitoring, now = Date
+         const session = updateSession(digest, current => {
+           const row = sessionMetadata(current);
+           if (row.expiresAt <= at) return undefined;
+-          return { ...row, lastUsedAt: at,
+-            expiresAt: row.remembered ? Math.min(at + rememberedIdleLifetime, row.absoluteExpiresAt) : row.expiresAt };
++          // Only previously issued remembered sessions have a separate idle deadline.
++          const expiresAt = row.remembered && row.expiresAt < row.absoluteExpiresAt
++            ? Math.min(at + legacyRememberedIdleLifetime, row.absoluteExpiresAt)
++            : row.expiresAt;
++          return { ...row, lastUsedAt: at, expiresAt };
+         });
+         if (!session) throw new AuthError(401, '登录已过期，请重新登录');
+         // Previously issued cookies retain rolling renewal under their old name.
+diff --git a/server/preview.mjs b/server/preview.mjs
+index fe4ee81d65a90530275507c419192109add8b3bd..ec787cf7e4e7ca87659912271cb54b6deddc9069 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -39,7 +39,8 @@ import { createSubscriptionHandler, subscriptionRoutes } from './subscription-ma
+ import { createCustomerQueryHandler, customerQueryRoutes } from './customer-query.mjs';
+ import { createRechargeCodeHandler, rechargeCodesRoute } from './recharge-code-requests.mjs';
+ import {
+-  createRechargePartnerHandlers, partnerAdminRoute, partnerApiPrefix, partnerAuthorizationPage, partnerAuthorizationRoute
++  createRechargePartnerHandlers, partnerAdminRoute, partnerApiPrefix, partnerAuthorizationPage, partnerAuthorizationRoute,
++  storefrontReviewRoute
+ } from './recharge-partner-api.mjs';
+ import { rechargePartnerGateway } from './recharge-partner-gateway.mjs';
+ import { createRechargeOrderSync, orderSyncRoute } from './recharge-order-sync.mjs';
+@@ -519,7 +520,7 @@ export async function startPreview(
+         '    <link rel="stylesheet" href="/local-auth.css?v=20261114-login-refresh" />\n' +
+           '    <script src="/local-data.js" defer></script>\n' +
+           '    <script src="/toolbox-local.js" defer></script>\n' +
+-          '    <script src="/local-auth.js?v=20261114-login-refresh" defer></script>\n    <script src="./prototype.js'
++          '    <script src="/local-auth.js?v=20261116-remember-10-days" defer></script>\n    <script src="./prototype.js'
+       )
+       .replace('20261105-bit-login" />', '20261106-local-inventory-settings" />')
+       .replace(
+@@ -758,6 +759,8 @@ export async function startPreview(
+     }
+     if (route === partnerAdminRoute)
+       return rechargePartnerEnabled ? void partnerRecharge.admin(request, response, actor) : response.writeHead(404).end();
++    if (route === storefrontReviewRoute)
++      return rechargePartnerEnabled ? void partnerRecharge.storefrontReview(request, response, actor) : response.writeHead(404).end();
+     if (rechargeActivity && (route === rechargeActivityRoute || route.startsWith(rechargeActivityRoute + '/'))) {
+       if (!actor) return forbidden();
+       return void rechargeActivity.handle(request, response, actor);
+diff --git a/server/recharge-partner-api.mjs b/server/recharge-partner-api.mjs
+index af28fac061ea6c1829ea278a2691123d0794be40..b7f6ce3b869059b18913654c92c03093132c4eb5 100644
+--- a/server/recharge-partner-api.mjs
++++ b/server/recharge-partner-api.mjs
+@@ -7,6 +7,7 @@ import {
+ } from '../modules/recharge/vendure/admission.mjs';
+ 
+ export const partnerAdminRoute = '/api/local/recharge-partners';
++export const storefrontReviewRoute = '/integrations/codexdaichong/api/admin/storefront-recharge-review';
+ export const partnerApiPrefix = '/api/recharge/v1';
+ export const partnerAuthorizationPage = '/recharge/authorize';
+ export const partnerAuthorizationRoute = partnerAuthorizationPage + '/request';
+@@ -162,6 +163,58 @@ export function createRechargePartnerHandlers({
+     return { ...taskView(row, task, clock()), ...(includeAuthorization && { authorizationUrl:
+       origin + partnerAuthorizationPage + '#' + row.id + '.' + store.rechargePartnerTicket(row.id) }) };
+   }
++
++  const storefrontReview = handleErrors(async (req, res, actor) => {
++    if (!actor?.id || actor.active !== true || !['super', 'admin'].includes(actor.role))
++      throw new RequestError(actor ? 403 : 401, 'forbidden', '请使用充值管理员账号');
++    if (req.method !== 'POST' || req.headers.origin !== origin ||
++        (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin'))
++      throw new RequestError(403, 'forbidden', '请在 ID 后台操作');
++    const body = await readBody(req, ['action', 'code', 'id', 'updatedAt', 'verifiedNoChargeOrActivation']);
++    const code = storefrontRechargeCode(body.code);
++    if (!code || !['lookup', 'release'].includes(body.action)) throw invalid();
++    const release = body.action === 'release';
++    if (release) {
++      if (actor.role !== 'super') throw new RequestError(403, 'forbidden', '请使用超级管理员账号');
++      if (!authorizeAdmin(req))
++        throw new RequestError(403, 'SECURITY_CONFIRMATION_REQUIRED', '请先完成安全确认，再继续这项操作');
++      if (!rechargeRequestIdPattern.test(body.id ?? '') || typeof body.updatedAt !== 'string' ||
++          body.verifiedNoChargeOrActivation !== true) throw invalid();
++    }
++
++    const row = await queue('review-lookup', { code });
++    if (!row) {
++      if (release) throw conflict('商城回执已变化，请重新查询');
++      return json(res, 200, { receipt: null });
++    }
++    const projection = (task, canRelease = false) => ({
++      id: task.id, updatedAt: task.updatedAt, plan: task.plan, status: task.status,
++      originalTaskId: task.upstreamJobId, released: task.released, canRelease
++    });
++    if (release && (row.id !== body.id || (!row.released && row.updatedAt !== body.updatedAt)))
++      throw conflict('商城回执已变化，请重新查询');
++
++    let confirmedFailure = row.reviewable && !row.released;
++    if (confirmedFailure && row.upstreamJobId) {
++      if (!/^[A-Za-z0-9_-]{1,128}$/.test(row.upstreamJobId)) throw unavailable();
++      const original = await transport.get('/api/admin/task-logs/' + row.upstreamJobId)
++        .catch(error => { if (error?.upstreamStatus !== 404) throw error; });
++      confirmedFailure = original?.task?.jobKey === row.upstreamJobId &&
++        original.task.cdk === code && original.task.status === 'failed';
++    }
++    if (!release)
++      return json(res, 200, { receipt: projection(row, confirmedFailure && actor.role === 'super') });
++    if (!row.released && !confirmedFailure)
++      throw conflict('原任务的失败结果无法确认，暂不能解除');
++    const clientIp = readSource(req);
++    if (!clientIp) throw invalid();
++    const reviewed = await queue('review-release', { code, id: row.id, updatedAt: body.updatedAt,
++      actorId: actor.id, clientIp });
++    if (!reviewed?.released)
++      throw conflict('回执已变化或兑换码仍不可用。请核对原任务和执行器的人工锁，再重新查询');
++    return json(res, 200, { receipt: projection(reviewed) });
++  });
++
+   const admin = handleErrors(async (req, res, actor) => {
+     if (!actor?.id || actor.active !== true || actor.role !== 'super')
+       throw new RequestError(actor ? 403 : 401, 'forbidden', '请使用超级管理员账号');
+@@ -425,5 +478,5 @@ export function createRechargePartnerHandlers({
+     }
+   }
+ 
+-  return { admin, api, authorization, lookupAdmission, issueBatch };
++  return { admin, api, authorization, lookupAdmission, issueBatch, storefrontReview };
+ }
+diff --git a/server/recharge-partner-gateway.mjs b/server/recharge-partner-gateway.mjs
+index 5899a77e1484d44d0692195ff55f489d83c2f9b4..adcbec48385e786796815c0ae70acf91cc1664e1 100644
+--- a/server/recharge-partner-gateway.mjs
++++ b/server/recharge-partner-gateway.mjs
+@@ -18,9 +18,9 @@ export function rechargePartnerGateway(directory) {
+           if (bytes > 4096) throw new Error('Invalid gateway response');
+           chunks.push(chunk);
+         }
+-        if (response.statusCode === 404 && action === 'task') return resolve(null);
++        if (response.statusCode === 404 && ['task', 'review-lookup', 'review-release'].includes(action)) return resolve(null);
+         if (response.statusCode === 400 && action === 'query') return resolve(null);
+-        if (response.statusCode === 409 && action === 'issue') return resolve(false);
++        if (response.statusCode === 409 && ['issue', 'review-release'].includes(action)) return resolve(false);
+         if (response.statusCode !== 200) throw new Error('Partner gateway unavailable');
+         resolve(JSON.parse(Buffer.concat(chunks)));
+       } catch (error) {
+diff --git a/test/auth-remember-device.browser.mjs b/test/auth-remember-device.browser.mjs
+index 38e141a5f9b736078abef4b30d8b7a176ac0b3c7..d9413b8c8463fc1fea6cd9a5dfeda206607b690e 100644
+--- a/test/auth-remember-device.browser.mjs
++++ b/test/auth-remember-device.browser.mjs
+@@ -11,7 +11,7 @@ test('remember login, own-device controls and reconnect states work without loca
+   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+   await interceptDesign(context, { localFixtures: {}, actor });
+   let signedIn = false, fail = false, expired = false, activityCount = 0, submitted;
+-  let devices = [{ id: '11111111-1111-1111-1111-111111111111', current: true, remembered: true, device: 'Chrome · macOS', createdAt: Date.now(), lastUsedAt: Date.now(), expiresAt: Date.now() + 2592000000 },
++  let devices = [{ id: '11111111-1111-1111-1111-111111111111', current: true, remembered: true, device: 'Chrome · macOS', createdAt: Date.now(), lastUsedAt: Date.now(), expiresAt: Date.now() + 864000000 },
+     { id: '22222222-2222-2222-2222-222222222222', current: false, remembered: false, device: 'Safari · iOS', createdAt: Date.now(), lastUsedAt: Date.now(), expiresAt: Date.now() + 28800000 }];
+   await context.route('**/api/local/auth/**', async route => {
+     const req = route.request(), path = new URL(req.url()).pathname;
+@@ -36,17 +36,17 @@ test('remember login, own-device controls and reconnect states work without loca
+     await page.setViewportSize({ width, height: 900 });
+     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+     assert(await page.locator('#local-auth-remember').isVisible());
++    assert(await page.locator('#local-auth-remember').isChecked());
+     const before = await page.locator('#local-auth-password').boundingBox();
+     const help = page.getByLabel('查看在此设备保持登录说明');
+     await help.click();
+-    await page.getByText('保持登录后，实际操作时自动续期；', { exact: false }).waitFor({ state: 'visible' });
++    await page.getByText('勾选后从登录起保持10天', { exact: false }).waitFor({ state: 'visible' });
+     await page.keyboard.press('Escape');
+     assert.deepEqual(await page.locator('#local-auth-password').boundingBox(), before);
+     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+   }
+   await page.locator('#local-auth-email').fill(actor.email);
+   await page.locator('#local-auth-password').fill('fixture-only-password');
+-  await page.locator('#local-auth-remember').check();
+   await page.locator('.local-auth-form button[type=submit]').click();
+   await page.waitForFunction(() => window.IDDesignAPI && window.IDLocalAuth?.getState().status === 'signed-in');
+   await page.locator('#profile-button').waitFor({ state: 'visible' });
+diff --git a/test/auth-remember-device.test.mjs b/test/auth-remember-device.test.mjs
+index 7b05c3bdf8c066b663fd43c4ad049c77005274a6..b4e8132c9aa75c0fbc46c9e3fa01f8a6c204d31c 100644
+--- a/test/auth-remember-device.test.mjs
++++ b/test/auth-remember-device.test.mjs
+@@ -52,10 +52,37 @@ async function fixture(t) {
+     }
+   };
+ }
+-test('remembered activity renews 30-day idle expiry, survives restart and stops at 90 days', async t => {
++function usePreviousExpiry(f, cookie) {
++  const digest = createHash('sha256').update(cookie.split('=')[1]).digest('hex');
++  const store = openLocalSessionStore(f.path + '.sessions');
++  store.update(digest, row => ({
++    ...row, expiresAt: row.createdAt + 30 * day, absoluteExpiresAt: row.createdAt + 90 * day
++  }));
++}
++
++test('new remembered login survives ten days without activity and expires on the fixed deadline', async t => {
+   const f = await fixture(t), login = await f.login(true), cookie = login.cookie;
+   assert.equal(login.status, 200);
+-  assert.match(login.headers['Set-Cookie'], /__Host-id_session_v2=.*HttpOnly; SameSite=Strict; Max-Age=7776000; Secure$/);
++  assert.match(login.headers['Set-Cookie'], /__Host-id_session_v2=.*HttpOnly; SameSite=Strict; Max-Age=864000; Secure$/);
++  const expiresAt = f.at() + 10 * day;
++  f.advance(10 * day - 1);
++  f.restart();
++  assert((await f.call('/session', { cookie })).data.actor);
++  const { items: [device] } = (await f.call('/devices', { cookie })).data;
++  assert.equal(device.expiresAt, expiresAt);
++  assert.equal(device.lastUsedAt, device.createdAt);
++  const activity = await f.call('/activity', { cookie, body: {} });
++  assert.equal(activity.status, 200);
++  assert.equal(activity.data.expiresAt, expiresAt);
++  assert.equal(activity.headers['Set-Cookie'], undefined);
++  f.advance(1);
++  assert.equal((await f.call('/session', { cookie })).data.reason, 'expired');
++  assert.equal((await f.call('/activity', { cookie, body: {} })).status, 401);
++});
++
++test('previously issued remembered sessions keep their 30-day idle and 90-day maximum limits', async t => {
++  const f = await fixture(t), cookie = (await f.login(true)).cookie;
++  usePreviousExpiry(f, cookie);
+   const created = f.at();
+   for (const days of [29, 29, 29]) {
+     f.advance(days * day); f.restart();
+@@ -70,12 +97,13 @@ test('remembered activity renews 30-day idle expiry, survives restart and stops
+ });
+ test('reads and background polling never renew idle expiry, normal login stays eight hours', async t => {
+   const f = await fixture(t), remembered = (await f.login(true)).cookie;
++  usePreviousExpiry(f, remembered);
+   f.advance(29 * day);
+   for (let n = 0; n < 3; n++) assert((await f.call('/session', { cookie: remembered })).data.actor);
+   assert.equal((await f.call('/devices', { cookie: remembered })).data.items[0].expiresAt, f.at() + day);
+   f.advance(day);
+   assert.equal((await f.call('/session', { cookie: remembered })).data.actor, null);
+-  const normal = await f.login();
++  const normal = await f.login(false);
+   assert.match(normal.headers['Set-Cookie'], /Max-Age=28800/);
+   f.advance(7 * 3600000);
+   const activity = await f.call('/activity', { cookie: normal.cookie, body: {} });
+@@ -171,6 +199,7 @@ test('temporary account or session-directory outage is an error and never clears
+ test('legacy cookies keep renewal; new cookies win and logout cannot resurrect a legacy identity', async t => {
+   const f = await fixture(t);
+   const old = (await f.login(true)).cookie.replace('__Host-id_session_v2=', '__Host-id_session=');
++  usePreviousExpiry(f, old);
+   f.advance(29 * day);
+   const renewal = await f.call('/activity', { cookie: old, body: {} });
+   assert.equal(renewal.status, 200);
+diff --git a/test/codexdaichong-gateway.test.mjs b/test/codexdaichong-gateway.test.mjs
+index 2b42c4a59a2578d7c1786a1390a327f16549072b..80817035f9f57238b59158f7a2cea2c980e4c33b 100644
+--- a/test/codexdaichong-gateway.test.mjs
++++ b/test/codexdaichong-gateway.test.mjs
+@@ -11,6 +11,45 @@ const prefix = '/integrations/codexdaichong';
+ const member = { id: 'u-1', email: 'member@example.test', admin: false, sensitive: false };
+ const admin = { ...member, id: 'u-2', admin: true, sensitive: true };
+ 
++test('task records show safe summaries without exposing recharge codes, authorization or raw errors', async t => {
++  const code = 'KC-SYNTHETIC-HOLD1234';
++  const privateData = 'https://checkout.example.test/SECRET-FIXTURE';
++  const rows = [
++    { jobKey: 'manual-job', status: 'manual', progress: 90, cdk: code, token: 'private-fixture-token',
++      message: '付款结果待核实，已转人工确认 ' + privateData, rawOutput: privateData },
++    { jobKey: 'failed-job', status: 'failed', progress: 20, message: '未找到套餐升级按钮 ' + privateData },
++    { jobKey: 'running-job', status: 'running', progress: 40, cdk: '[checkout-debug]', message: '正在填写账单资料' }
++  ];
++  const engine = await listen(t, (req, res) => {
++    const body = req.url === '/api/admin/data' ? { success: true, logs: rows, manual_holds: [{ cdkCode: code }] }
++      : req.url === '/api/admin/task-logs' ? { success: true, tasks: rows }
++      : { success: true, task: rows[0], runtimeEntries: [{ text: privateData }] };
++    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
++  });
++  const gateway = createCodexdaichongGateway({ upstreamUrl: engine, publicOrigin: 'https://fixture.example.test',
++    secret: randomBytes(48).toString('base64url'), getUnifiedPrincipal: () => admin });
++  const host = await listen(t, gateway.handle);
++  const get = async path => {
++    const data = await (await fetch(host + prefix + '/api/admin/' + path)).json();
++    for (const value of [code, privateData, 'private-fixture-token']) assert(!JSON.stringify(data).includes(value));
++    return data;
++  };
++  const overview = await get('data');
++  assert(!Object.hasOwn(overview.logs[0], 'cdk'));
++  assert(!Object.hasOwn(overview.manual_holds[0], 'cdkCode'));
++  const { tasks } = await get('task-logs');
++  assert.equal(tasks[0].cdk, '尾号 1234');
++  assert.equal(tasks[0].token, '已记录（隐藏）');
++  assert.equal(tasks[0].message, '当时的付款结果未确认');
++  assert.equal(tasks[1].message, '定价页未找到套餐升级按钮');
++  assert(!Object.hasOwn(tasks[1], 'cdk') && !Object.hasOwn(tasks[1], 'token'));
++  assert.equal(tasks[2].cdk, '支付链接调试');
++  assert.equal(tasks[2].message, '正在填写支付资料');
++  const detail = await get('task-logs/manual-job');
++  assert.equal(detail.task.message, tasks[0].message);
++  assert.deepEqual(detail.runtimeEntries, []);
++});
++
+ test('billing history cannot be deleted through the host gateway; queries and exports remain available', async t => {
+   const forwarded = [], secret = randomBytes(48).toString('base64url');
+   const origin = 'https://billing.example.test';
+diff --git a/test/codexdaichong-pagination.browser.mjs b/test/codexdaichong-pagination.browser.mjs
+index f8ee38e095b5a0ea49336c69fc8709296c658c1b..c731557a8f528ddbc762b56c5b3526024b5c1622 100644
+--- a/test/codexdaichong-pagination.browser.mjs
++++ b/test/codexdaichong-pagination.browser.mjs
+@@ -26,10 +26,10 @@ const holds = fixtureRows(23, (id) => ({
+   reason: `合成原因 ${id}`
+ }));
+ 
+-async function openFixture(browser, t, view, { embedded = false, ...options } = {}) {
++async function openFixture(browser, t, view, { embedded = false, rechargePartnerApi = false, ...options } = {}) {
+   const context = await browser.newContext(options);
+   t.after(() => context.close());
+-  const offline = await interceptDesign(context);
++  const offline = await interceptDesign(context, { rechargePartnerApi, ...(rechargePartnerApi && { localFixtures: {} }) });
+   const page = await context.newPage();
+   page.setDefaultTimeout(6000);
+   const errors = [];
+@@ -112,7 +112,7 @@ async function openFixture(browser, t, view, { embedded = false, ...options } =
+     await page.goto(origin + '/#/online-recharge/chatgpt');
+     await page
+       .getByRole('navigation', { name: 'ChatGPT 充值功能' })
+-      .getByRole('button', { name: 'CDK 管理' })
++      .getByRole('button', { name: view === 'logs' ? '任务管理' : 'CDK 管理' })
+       .tap();
+   } else {
+     await page.goto(base + '/admin?view=' + view);
+@@ -346,6 +346,55 @@ test(
+       }
+     );
+ 
++    await t.test(
++      'storefront review finds a failed receipt even with no native hold and requires confirmation',
++      async t => {
++        const { page } = await openFixture(browser, t, 'logs', {
++          embedded: true, rechargePartnerApi: true, hasTouch: true, viewport: { width: 390, height: 844 }
++        });
++        const code = 'KC-' + 'A'.repeat(15);
++        const receipt = { id: '21111111-1111-4111-8111-111111111111', updatedAt: '2026-11-16T08:00:00.000Z',
++          plan: 'plus', status: 'awaiting_review', originalTaskId: 'fixture-original-job', canRelease: true };
++        const requests = [];
++        await page.route(base + '/api/admin/storefront-recharge-review', route => {
++          const data = route.request().postDataJSON();
++          requests.push(data);
++          return route.fulfill({ json: { receipt: data.action === 'lookup' ? receipt
++            : { ...receipt, status: 'failed', canRelease: false, released: true } } });
++        });
++        await page.route(base + '/api/admin/activation-manual-holds?*', route =>
++          route.fulfill({ json: { success: true, holds: [] } }));
++        const frame = page.frameLocator('iframe[data-view="logs"]:not([hidden])');
++        await frame.getByRole('tab', { name: '待人工确认' }).click();
++        await frame.getByText('暂无待人工确认记录', { exact: true }).waitFor();
++        const findReceipt = frame.getByRole('button', { name: '查商城回执' });
++        const gap = await findReceipt.evaluate(button => {
++          const table = button.closest('[data-switch-panel="holds"]').querySelector('.table-container');
++          return table.getBoundingClientRect().top - button.getBoundingClientRect().bottom;
++        });
++        assert(gap >= 8, '商城回执入口与人工确认表格分隔线需保留至少 8px');
++        await findReceipt.click();
++        const form = page.locator('#storefront-recharge-review');
++        const release = form.getByRole('button', { name: '解除商城锁定' });
++        assert.equal(await release.isVisible(), false);
++        await form.getByLabel('商城兑换码').fill(code);
++        await form.getByLabel('商城兑换码').press('Enter');
++        await form.getByText(/原任务 fixture-original-job/).waitFor();
++        const fits = await form.evaluate(element => element.scrollWidth <= element.clientWidth + 1);
++        assert(fits, '手机上商城回执查询及操作应留在表单可视范围内');
++        await release.click();
++        await page.getByText(/确认已核对这笔原任务未扣款、未开通/).waitFor();
++        await page.locator('#confirm-dialog').getByRole('button', { name: '取消' }).click();
++        assert.deepEqual(requests, [{ action: 'lookup', code }]);
++        await release.click();
++        await page.locator('#confirm-dialog').getByRole('button', { name: '确认解除' }).click();
++        await form.getByText(/已解除商城锁定/).waitFor();
++        assert.deepEqual(requests[1], { action: 'release', code, id: receipt.id, updatedAt: receipt.updatedAt,
++          verifiedNoChargeOrActivation: true });
++        assert.equal(await release.isVisible(), false);
++      }
++    );
++
+     await t.test(
+       'task and manual hold snapshots use local paging while runtime log keeps its cursor stream',
+       async (t) => {
+diff --git a/test/recharge-partner-api.test.mjs b/test/recharge-partner-api.test.mjs
+index 430b7742e93f8d1c700a8a11342665d1d843d461..edd82c59596e65014e1701038351b622f1c92d5a 100644
+--- a/test/recharge-partner-api.test.mjs
++++ b/test/recharge-partner-api.test.mjs
+@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
+ import { join } from 'node:path';
+ import test from 'node:test';
+ import { fileURLToPath } from 'node:url';
+-import { createRechargePartnerHandlers, partnerApiPrefix } from '../server/recharge-partner-api.mjs';
++import { createRechargePartnerHandlers, partnerApiPrefix, storefrontReviewRoute } from '../server/recharge-partner-api.mjs';
+ import { rechargePartnerGateway } from '../server/recharge-partner-gateway.mjs';
+ import {
+   commitPartnerIssue, createStorefrontAdmissionClient, listenPrivateRechargeSocket, listenStorefrontAdmission,
+@@ -57,12 +57,19 @@ async function fixture(t) {
+   };
+   let now = Date.now();
+   const stock = nativeCodes.map(code => ({ code, plan: 'plus' }));
++  const originalTasks = new Map();
++  const nativeHolds = new Set();
+   let beforeNativeLookup;
+   const transport = {
+     listCodeStock: async () => stock,
++    get: async path => ({ task: originalTasks.get(path.split('/').at(-1)) }),
+     async verifyStorefrontCode(code) {
+       await beforeNativeLookup?.(code);
+-      return stock.some(row => row.code === code) ? { plan: 'plus', status: 'available' } : null;
++      return stock.some(row => row.code === code) ? { plan: 'plus',
++        ...(nativeHolds.has(code)
++          ? { status: 'reserved', reason: 'manual_review_required' }
++          : { status: 'available' })
++      } : null;
+     }
+   };
+   let partnerHandlers;
+@@ -74,6 +81,8 @@ async function fixture(t) {
+   const partnerServer = createServer(bridge.handlePartner);
+   const server = createServer((req, res) => {
+     const url = req.url;
++    if (url === storefrontReviewRoute) return void partnerHandlers.storefrontReview(req, res, req.headers['x-test-role']
++      ? { ...admin, role: req.headers['x-test-role'] } : admin);
+     if (url === '/admin') return void partnerHandlers.admin(req, res, req.headers['x-test-role']
+       ? { ...admin, role: req.headers['x-test-role'] } : admin);
+     if (url === '/authorize') return void partnerHandlers.authorization(req, res);
+@@ -97,8 +106,9 @@ async function fixture(t) {
+     const res = await fetch(address(partnerServer) + '/' + action, {
+       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+     });
+-    if (action === 'issue' && res.status === 409) return false;
+-    if ((action === 'query' && res.status === 400) || (action === 'task' && res.status === 404)) return null;
++    if (['issue', 'review-release'].includes(action) && res.status === 409) return false;
++    if ((action === 'query' && res.status === 400) ||
++        (['task', 'review-lookup', 'review-release'].includes(action) && res.status === 404)) return null;
+     const value = await res.json();
+     if (action === 'submit' && loseResponse) throw new Error('synthetic lost response');
+     assert.equal(res.status, 200);
+@@ -118,6 +128,8 @@ async function fixture(t) {
+     return { status: res.status, body: await res.json() };
+   };
+   return {
++    originalTasks, nativeHolds,
++    storefrontReview: (body, headers) => call(storefrontReviewRoute, body, { origin: publicOrigin, ...headers }),
+     documents, advance: ms => { now += ms; }, setMaintenance: flag => { maintenance = flag; },
+     rejectSubmit: flag => { rejectSubmit = flag; },
+     onNativeLookup: fn => { beforeNativeLookup = fn; },
+@@ -138,6 +150,66 @@ async function fixture(t) {
+   };
+ }
+ 
++test('an already unlocked original failure can be reviewed in ID and retried once with the same storefront code', async t => {
++  const f = await fixture(t);
++  const [code, uncertainCode] = nativeCodes;
++  const upstreamJobId = 'original-upgrade-failure';
++  const first = (await f.legacy('submit', { code, session })).body;
++  const { task } = (await f.worker('claim')).body;
++  const lease = { id: task.id, leaseToken: task.leaseToken };
++  await f.worker('progress', { ...lease, upstreamJobId, stage: 'started' });
++  assert.equal((await f.worker('result', { ...lease, upstreamJobId, outcome: 'unknown' })).body.status, 'awaiting_review');
++  f.originalTasks.set(upstreamJobId, { jobKey: upstreamJobId, cdk: code, status: 'failed',
++    rawOutput: 'private-original-output' });
++  assert.equal((await f.legacy('query', { code })).body.reason, 'manual_review_required');
++  assert.equal((await f.legacy('submit', { code, session })).body.id, first.id);
++
++  const lookup = { action: 'lookup', code };
++  const { receipt } = (await f.storefrontReview(lookup)).body;
++  assert.equal(receipt.canRelease, true);
++  assert.equal(receipt.originalTaskId, upstreamJobId);
++  assert(!JSON.stringify(receipt).includes('private-original-output'));
++  const release = { action: 'release', code, id: receipt.id, updatedAt: receipt.updatedAt,
++    verifiedNoChargeOrActivation: true };
++  assert.equal((await f.storefrontReview(release, { origin: 'https://other.example.test' })).status, 403);
++  assert.equal((await f.storefrontReview(release, { 'x-test-role': 'admin' })).status, 403);
++  assert.equal((await f.storefrontReview(release, { 'x-test-unverified': '1' })).body.code, 'SECURITY_CONFIRMATION_REQUIRED');
++  assert.equal((await f.storefrontReview({ ...release, verifiedNoChargeOrActivation: false })).status, 400);
++  assert.equal((await f.legacy('review-release', release)).status, 404);
++
++  f.nativeHolds.add(code);
++  assert.equal((await f.storefrontReview(release)).status, 409);
++  f.nativeHolds.delete(code);
++  f.originalTasks.get(upstreamJobId).status = 'success';
++  assert.equal((await f.storefrontReview(release)).status, 409);
++  f.originalTasks.get(upstreamJobId).status = 'failed';
++  assert.equal((await f.storefrontReview({ ...release, updatedAt: first.updatedAt })).status, 409);
++
++  const cleared = await f.storefrontReview(release);
++  assert.equal(cleared.status, 200);
++  assert.equal(cleared.body.receipt.released, true);
++  assert.deepEqual(await f.storefrontReview(release), cleared);
++  const current = (await f.legacy('query', { code })).body;
++  assert.equal(current.status, 'available');
++  assert.equal(current.reason, 'verified_retry_available');
++  assert.equal(current.task.id, first.id);
++  assert.equal(current.task.status, 'failed');
++  assert.equal((await f.worker('claim')).body.task, null);
++
++  const submissions = await Promise.all(Array.from({ length: 2 },
++    () => f.legacy('submit', { code, session, afterFailedTask: first.id })));
++  assert.notEqual(submissions[0].body.id, first.id);
++  assert.equal(submissions[0].body.id, submissions[1].body.id);
++  assert.equal((await f.legacy('task', { id: first.id, taskToken: first.taskToken })).body.status, 'failed');
++  assert.equal((await f.storefrontReview(release)).status, 409);
++
++  await f.worker('claim');
++  await f.legacy('submit', { code: uncertainCode, session });
++  const uncertain = (await f.worker('claim')).body.task;
++  await f.worker('result', { id: uncertain.id, leaseToken: uncertain.leaseToken, outcome: 'unknown' });
++  assert.equal((await f.storefrontReview({ ...lookup, code: uncertainCode })).body.receipt.canRelease, false);
++});
++
+ async function enrollment(f, name, count = 1) {
+   const result = await f.admin({ action: 'create', name, operationId: 'create-' + name });
+   assert.equal(result.status, 201);

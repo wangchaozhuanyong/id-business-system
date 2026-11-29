@@ -1,0 +1,2529 @@
+diff --git a/README.md b/README.md
+index e43b62eb28ee1f2002c64a2f973bf0b3c3707917..a262560205cfa56665349fa9020e5fe1da2f8928 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,6 @@
+-# ID 业务管理系统 · 独立新版
++# AI订阅管理系统 · 独立新版
++
++网站品牌已更名为「AI订阅管理系统」，Logo 与使用规则见 [品牌说明](docs/design/ai-subscription-brand-20261113/README.md)。项目目录、内部模块标识及业务数据保持原有名称。
+ 
+ 从本目录开发。这里拥有独立的 Git 根目录、npm 清单、前端资产、启动入口和业务规则；没有关联旧仓库的 Git 历史或远端，也没有旧后台入口、旧版 API 或数据库连接。
+ 
+diff --git a/docs/DESIGN_SPEC.md b/docs/DESIGN_SPEC.md
+index 1f8739b643cd91e488e9a07095a774a475dbe109..0a58f5f9b14365b7ae1dff0d9dd7280c6e72939e 100644
+--- a/docs/DESIGN_SPEC.md
++++ b/docs/DESIGN_SPEC.md
+@@ -1,5 +1,7 @@
+ # ID 业务管理系统 · 新页面设计规范
+ 
++2026-11-13 支付链接调试布局修订。嵌入区宽度达到 1024px 时，运行日志独占左列并在阅读区内滚动，生成参数与任务状态在右列上下排列；两列顶部与标题文字对齐。更窄时按参数、任务状态、运行日志顺序上下排列。保留自动滚动、刷新及完整日志入口，仅修改外围展示。
++
+ 2026-11-13 查询与录入页面修订。客户查询使用整页单客户档案：姓名或微信唯一匹配时直接显示资料，多位匹配使用候选卡片选择；支持粘贴后查询、空结果、剪贴板失败后手动粘贴和读取重试。账号与订阅直接展示，订单历史和关联记录按需展开，各自独立分页。保留资源异常、Claude 资料复制、仅采用客户资料及采用历史订单录单，继续使用现有接口与权限。客户录入、租户录入在快速操作下使用同级独立子导航，不再使用页内切换页签；沿用 `customers/new`、`customers/new/tenant` 路径及各自草稿。Claude 补充资料的认证状态与订阅电话在表单内容足够宽时同排，窄屏顺序排列。
+ 
+ 2026-11-13 续费历史修订。续费详情操作区下方显示历史订阅时间线，默认当前账号，可切换本客户全部。只合并明确关联到该客户的已核实订阅，按开始时间倒序，标记当前选中，保留状态、周期、原订单入口及独立分页。切换所选订阅时恢复当前账号范围；客户归属待核对时提示核对，不合并其他记录。
+diff --git a/frontend/apple-relay-public.css b/frontend/apple-relay-public.css
+index 7c17debe1f7e594662a17216978fcaac32114d34..eba7b0774170166572e0c9b9d46e55ffe9dd9032 100644
+--- a/frontend/apple-relay-public.css
++++ b/frontend/apple-relay-public.css
+@@ -10,15 +10,13 @@
+   gap: 10px;
+   align-items: center;
+ }
+-.public-mailbox-brand span {
+-  display: grid;
+-  place-items: center;
++.public-mailbox-brand img {
++  display: block;
++  flex: none;
+   width: 32px;
+   height: 32px;
+   border-radius: 8px;
+-  background: var(--primary-soft);
+-  color: var(--primary);
+-  font-weight: 750;
++  object-fit: contain;
+ }
+ .public-mailbox-main {
+   max-width: 760px;
+diff --git a/frontend/apple-relay-public.html b/frontend/apple-relay-public.html
+index 5ad67e0d6e9aec816d38acb213da8ef9b8ede96d..9e5b8333182dd312cbd3f2e09b2cef96a1894eb6 100644
+--- a/frontend/apple-relay-public.html
++++ b/frontend/apple-relay-public.html
+@@ -6,11 +6,14 @@
+     <meta name="referrer" content="no-referrer" />
+     <meta
+       http-equiv="Content-Security-Policy"
+-      content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
++      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'"
+     />
+-    <title>苹果隐藏邮箱查询</title>
+-    <link rel="stylesheet" href="/prototype.css" />
+-    <link rel="stylesheet" href="/apple-relay-public.css" />
++    <meta name="application-name" content="AI订阅管理系统" />
++    <title>苹果隐藏邮箱查询 · AI订阅管理系统</title>
++    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
++    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
++    <link rel="stylesheet" href="/prototype.css?v=20261113-ai-brand" />
++    <link rel="stylesheet" href="/apple-relay-public.css?v=20261113-ai-brand" />
+     <link rel="stylesheet" href="/title-help.css" />
+     <script src="/title-help.js" defer></script>
+     <script src="/apple-relay-public.js" defer></script>
+@@ -18,8 +21,8 @@
+   <body class="public-mailbox">
+     <header class="public-mailbox-header">
+       <div class="public-mailbox-brand">
+-        <span aria-hidden="true">ID</span>
+-        <strong>业务管理系统</strong>
++        <img src="/brand/ai-subscription-mark.png" width="32" height="32" alt="" />
++        <strong>AI订阅管理系统</strong>
+       </div>
+     </header>
+     <main class="public-mailbox-main">
+diff --git a/frontend/bitbrowser-local.html b/frontend/bitbrowser-local.html
+index c5d6a1ada451405843f6e9757dacf633319a6992..fcadc62036233f5fb518a4e901ae79806349f5d5 100644
+--- a/frontend/bitbrowser-local.html
++++ b/frontend/bitbrowser-local.html
+@@ -3,7 +3,9 @@
+ <head>
+   <meta charset="UTF-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1" />
+-  <title>比特登录</title>
++  <title>比特登录 · AI订阅管理系统</title>
++  <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
++  <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
+   <link rel="stylesheet" href="/prototype.css?v=20261112-table-action-width" />
+   <link rel="stylesheet" href="/title-help.css" />
+   <link rel="stylesheet" href="/recharge-integration.css?v=20261112-table-action-width" />
+diff --git a/frontend/commerce-prototype.js b/frontend/commerce-prototype.js
+index 87c9a8bae6214d515f2f2e11e6fd913893e52cd2..863fc654a617b7d39e205759b76d01a230a91aa7 100644
+--- a/frontend/commerce-prototype.js
++++ b/frontend/commerce-prototype.js
+@@ -1036,8 +1036,11 @@
+     });
+     return `<div class="tabs" role="tablist"${attributes ? ` ${attributes}` : ''}>${items.join('')}</div>`;
+   }
++  function searchField(placeholder) {
++    return `<div class="search-field">${A.icon('search')}<input data-auto-search id="commerce-search" aria-label="搜索当前列表" placeholder="${E(placeholder)}" value="${E(S.query || '')}" /></div>`;
++  }
+   function toolbar(placeholder, actions = '', actionAttributes = '') {
+-    return `<div class="toolbar"><div class="toolbar-left"><div class="search-field">${A.icon('search')}<input data-auto-search id="commerce-search" aria-label="搜索当前列表" placeholder="${E(placeholder)}" value="${E(S.query || '')}" /></div></div><div class="toolbar-right"${actionAttributes ? ` ${actionAttributes}` : ''}>${actions}</div></div>`;
++    return `<div class="toolbar"><div class="toolbar-left">${searchField(placeholder)}</div><div class="toolbar-right"${actionAttributes ? ` ${actionAttributes}` : ''}>${actions}</div></div>`;
+   }
+   function property(label, content, raw = false, action = '') {
+     return `<div class="property-row"><span>${E(label)}</span><strong>${raw ? content : E(content || '—')}</strong>${action}</div>`;
+@@ -6960,11 +6963,8 @@
+   }
+   function renderLocalFxSources(orders) {
+     const rows = orders.filter((order) => order.fxSnapshot);
+-    const description = panelTitle('订单汇率来源', finance?.requestAutomaticSnapshot
+-      ? '自动与手工报价分别记录。每笔订单保留自己的报价与有效期。'
+-      : '当前使用手工报价。每笔订单保留自己的报价与有效期。');
+-    if (!rows.length) return description + A.empty('暂无订单汇率快照', '可从订单详情的「成本与汇率」登记。');
+-    return description + tableList([
++    if (!rows.length) return A.empty('暂无订单汇率快照', '可从订单详情的「成本与汇率」登记。');
++    return tableList([
+       { id: 'orderNo', label: '订单编号' },
+       { id: 'source', label: '报价来源', render: (row) => E(row.fxSnapshot.source) },
+       { id: 'basis', label: '汇率依据', render: (row) => E(quoteBasisLabel(row.fxSnapshot)) },
+@@ -7333,6 +7333,18 @@
+     return A.textAction(label, 'commerce-stat-source', `data-stat-source="${key}" data-value="${E(value)}" ${attributes}`);
+   }
+ 
++  function statisticsHeading(title, description) {
++    return `<div class="section-title-row"><h2>${E(title)}</h2>${A.titleInfo(title, description, 'commerce-stat-heading')}</div>`;
++  }
++
++  function statisticsToolbar(controls) {
++    return `<div class="content-toolbar commerce-stat-toolbar">${tabs([
++      ['overview', '统计概览'], ['fees', '费用拆分'], ['details', '来源订单'], ['pending', '待核算'],
++      ['rates', localData ? '汇率来源' : '演示汇率记录']
++    ], moduleState.statsTab, 'commerce-stats-tab', 'aria-label="订单统计视图"')}
++    <div class="toolbar-right" data-page-actions>${controls}</div></div>`;
++  }
++
+   function renderStatisticsPlans(definitions, facts, currency) {
+     const rows = [];
+     for (const [key, definition] of definitions) {
+@@ -7349,7 +7361,7 @@
+       for (const [channel, matching] of channels)
+         rows.push({ id: `${key}:${channel}`, group: key, name: channel, channel, facts: matching });
+     }
+-    return panelTitle('套餐成本', '同一套餐的已知金额全部汇总。点击「查看订单」可逐笔核对。') + A.table([
++    return A.table([
+       { id: 'name', label: '套餐 / 渠道', render: row =>
+         row.channel ? `<span class="commerce-stat-channel">${E(row.name)}</span>` : E(row.name) },
+       { id: 'count', label: '订单数', render: row => row.facts.length },
+@@ -7407,7 +7419,7 @@
+         `data-basis="${basis}" aria-label="查看${statisticsBasis[basis]}${row.name}订单"`
+       )}<small>${new Set(lines.map(line => line.orderId)).size} 笔订单${detail ? ` · ${E(detail)}` : ''}</small></div>`;
+     };
+-    return panelTitle('费用构成', '费用按原币列小计，并逐单折算后加总。实际账单未拆分的金额计入实际总成本未拆分。' + statisticsQuoteHelp) + A.table([
++    return A.table([
+       { id: 'name', label: '费用项目', render: row => `<div class="title-with-help"><span>${row.name}</span>${A.titleInfo(row.name, row.help, 'stat-fee-' + row.id)}</div>` },
+       { id: 'actual', label: '实账', mobileSummary: true, render: row => feeCell(row, 'actual') },
+       { id: 'reference', label: '参考', mobileSummary: true, render: row => feeCell(row, 'reference') },
+@@ -7628,10 +7640,15 @@
+     const query = S.query?.trim().toLowerCase();
+     if (query) selected = selected.filter(({ order }) =>
+       `${order.orderNo} ${orderIdentity(order)} ${customerLabel(order.customerId)}`.toLowerCase().includes(query));
+-    const source = sourceLabel ? `<div class="panel-heading"><span>${E(sourceLabel)} · ${selected.length} 笔</span>${A.textAction('清除定位', 'commerce-stat-clear-source')}</div>` : '';
++    const sourceText = sourceLabel ? `${sourceLabel} · ${selected.length} 笔` : '';
++    const source = sourceText ? `<div class="commerce-stat-source">
++      <span class="toolbar-meta" id="commerce-stat-source-context" title="${E(sourceText)}">${E(sourceText)}</span>
++      ${A.button('清除定位', 'commerce-stat-clear-source', 'commerce-stat-clear-source', 'close',
++        `aria-describedby="commerce-stat-source-context" title="清除定位（${E(sourceText)}）"`)}
++    </div>` : '';
+     const records = selected.map(row => ({ ...row, id: row.order.id, orderNo: row.order.orderNo,
+       email: orderIdentity(row.order), product: statisticsPlanLabel(row.order.product, row.plan) }));
+-    return toolbar('搜索订单、客户或邮箱') + source + tableList([
++    return { source, body: tableList([
+       { id: 'orderNo', label: '来源订单' },
+       { id: 'email', label: '账号' },
+       { id: 'product', label: '套餐' },
+@@ -7651,7 +7668,7 @@
+         E(statisticsAmount(row.gain) + (row.basis === 'partial' && row.gain !== null ? ' · 参考' : '')) },
+       { id: 'actions', label: '操作', action: true, render: row =>
+         A.textAction('查看原单', 'commerce-order-detail', `data-id="${E(row.id)}" data-tab="costs"`) }
+-    ], records, 'commerce-stat-detail', '', row => orderListTime(row.order));
++    ], records, 'commerce-stat-detail', '', row => orderListTime(row.order)) };
+   }
+ 
+   function renderStatistics() {
+@@ -7686,37 +7703,43 @@
+     });
+     const facts = selected.map(order => statisticsFact(order, currency, clock, expenses));
+     const partialCount = facts.filter(row => row.basis === 'partial').length;
+-    let body;
++    let body, controls;
+     if (moduleState.statsTab === 'overview') {
+       const shownPlans = f.plan ? new Map([...definitions].filter(([key]) => key === f.plan)) : definitions;
+       const chartRows = [...new Set(selected.map(order => statisticsProduct(order.product)))].map(product => {
+         const group = facts.filter(row => statisticsProduct(row.order.product) === product);
+         return { label: product, count: group.filter(row => !row.pending).length, pending: group.filter(row => row.pending).length };
+       });
++      controls = statisticsHeading('套餐成本', '同一套餐的已知金额全部汇总。点击「查看订单」可逐笔核对。');
+       body = renderStatisticsPlans(shownPlans, facts, currency);
+       if (chartRows.length) body += `<div class="statistics-visual">${window.IDCharts.bars({ title: '各产品订单核算进度', unit: '笔',
+         rows: chartRows, series: [{ key: 'count', label: '已核算', tone: 'teal' }, { key: 'pending', label: '待核算', tone: 'amber' }] })}</div>`;
+     } else if (moduleState.statsTab === 'fees') {
++      controls = statisticsHeading('费用构成', '费用按原币列小计，并逐单折算后加总。实际账单未拆分的金额计入实际总成本未拆分。' + statisticsQuoteHelp);
+       body = renderStatisticsFees(facts, currency);
+     } else if (moduleState.statsTab === 'rates') {
+-      body = localData ? renderLocalFxSources(selected) : panelTitle('本次演示汇率', '固定示例用于演示。') + A.table(
++      controls = localData ? statisticsHeading('订单汇率来源', finance?.requestAutomaticSnapshot
++        ? '自动与手工报价分别记录。每笔订单保留自己的报价与有效期。'
++        : '当前使用手工报价。每笔订单保留自己的报价与有效期。')
++        : statisticsHeading('本次演示汇率', '固定示例用于演示。');
++      body = localData ? renderLocalFxSources(selected) : A.table(
+         [{ id: 'id', label: '币种' }, { id: 'rate', label: '兑人民币' }],
+         Object.entries(fxRates).map(([id, rate]) => ({ id, rate })), '', 'commerce-stat-rates');
+     } else {
+-      body = renderStatisticsOrders(facts, currency);
+-    }
+-    const retry = expenseState?.phase === 'error' ? A.button('重读费用凭据', 'commerce-expense-refresh') : '';
+-    const expenseStatus = expenseState && expenseState.phase !== 'ready' ? `<p class="footnote panel-body" role="status">${expenseState.phase === 'error'
+-      ? '费用凭据读取失败，金额暂按原单核算。' : '正在读取费用凭据，金额暂按原单核算。'}</p>` : '';
++      const list = renderStatisticsOrders(facts, currency);
++      controls = list.source + searchField('搜索订单、客户或邮箱');
++      body = list.body;
++    }
++    const expenseFailed = expenseState?.phase === 'error';
++    const retry = expenseFailed ? A.button('重读费用凭据', 'commerce-expense-refresh') : '';
++    const expenseStatus = expenseState && expenseState.phase !== 'ready' ? `<div class="panel-body commerce-stat-expense-status">
++      <p class="footnote" role="status">${expenseFailed ? '费用凭据读取失败，金额暂按原单核算。' : '正在读取费用凭据，金额暂按原单核算。'}</p>${retry}</div>` : '';
+     return A.header('订单统计', '按订单开通日期（北京时间）筛选。已核对计入的费用凭据用于套餐成本，确认净收款独立统计。' + statisticsQuoteHelp,
+-      retry + routeButton('费用设置', 'settings/costs', '', 'settings')) +
++      routeButton('费用设置', 'settings/costs', 'commerce-stat-settings', 'settings')) +
+       expenseStatus +
+       statisticsSummary(facts, currency) + statisticsFilterBar(definitions, invalidDates) +
+       (partialCount ? `<p class="footnote panel-body">${partialCount} 笔订单开卡费未分摊，已知费用单列。</p>` : '') +
+-      `<section class="panel">${tabs([
+-        ['overview', '统计概览'], ['fees', '费用拆分'], ['details', '来源订单'], ['pending', '待核算'],
+-        ['rates', localData ? '汇率来源' : '演示汇率记录']
+-      ], moduleState.statsTab, 'commerce-stats-tab', 'data-page-actions="tabs"')}${body}</section>` +
++      `<section class="panel">${statisticsToolbar(controls)}${body}</section>` +
+       (showingExpenseReceipts() ? renderExpenseReceipts(currency, expenseState) : '');
+   }
+ 
+diff --git a/frontend/index.html b/frontend/index.html
+index 4ccb480f450b3d630ca4ec5a50fbdfe3b9a2f8a7..b4350a617f9076b31e1b1ff0be9f0ea56a807598 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -8,8 +8,12 @@
+       http-equiv="Content-Security-Policy"
+       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+     />
+-    <title>ID 业务管理 · 新版交互设计</title>
+-    <link rel="stylesheet" href="./prototype.css?v=20261113-neutral-surfaces" />
++    <meta name="application-name" content="AI订阅管理系统" />
++    <meta name="apple-mobile-web-app-title" content="AI订阅管理系统" />
++    <title>AI订阅管理系统 · 设计预览</title>
++    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
++    <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
++    <link rel="stylesheet" href="./prototype.css?v=20261113-ai-brand" />
+     <link rel="stylesheet" href="./pagination.css?v=20261110-entry-card-mail" />
+     <link rel="stylesheet" href="./recharge-integration.css?v=20261112-table-action-width" />
+     <link rel="stylesheet" href="./recharge-activity.css" />
+@@ -26,7 +30,7 @@
+     <script src="./design-charts.js?v=20261112-trend-tooltip" defer></script>
+     <script src="./interaction-preferences.js?v=20261112-result-sound" defer></script>
+     <script src="./search-input.js" defer></script>
+-    <script src="./prototype.js?v=20261113-mailbox-customer" defer></script>
++    <script src="./prototype.js?v=20261113-ai-brand" defer></script>
+     <script src="./mailbox-delivery.js" defer></script>
+     <script src="./inventory-prototype.js?v=20261113-mailbox-customer" defer></script>
+     <script src="./apple-relay-prototype.js?v=20261113-mailbox-customer" defer></script>
+@@ -105,7 +109,7 @@
+         </header>
+         <main id="main" tabindex="-1" aria-labelledby="page-title-heading"></main>
+         <footer class="workspace-footer">
+-          <span>ID 业务管理系统</span
++          <span>AI订阅管理系统</span
+           ><span>北京时间（UTC+8） · 页面设计预览 · 所有资料均为虚构示例</span>
+         </footer>
+       </div>
+diff --git a/frontend/local-auth.css b/frontend/local-auth.css
+index fbb71dbeb14a00d9c3d2ed60cde052aab884e7d6..50251a854343848f7ce46ed6ffd8a1506dc34743 100644
+--- a/frontend/local-auth.css
++++ b/frontend/local-auth.css
+@@ -1,104 +1,175 @@
+ #local-auth-gate {
++  --bg: #f5f3ec;
++  --surface: #f5f3ec;
++  --surface-soft: #e9ecdf;
++  --text: #25392f;
++  --secondary: #556457;
++  --muted: #687260;
++  --line: #d6d9cb;
++  --control-border: #82907c;
++  --primary: #314d3d;
++  --primary-hover: #243d2e;
++  --primary-active: #1d3226;
++  --primary-soft: #e5e9db;
++  --on-primary: #fff;
++  --shadow: 0 14px 30px rgb(57 70 43 / 10%);
++  color-scheme: light;
+   min-height: 100dvh;
+   display: grid;
+-  place-items: center;
+-  padding: 24px;
+-  box-sizing: border-box;
+-  background:
+-    radial-gradient(ellipse 680px 420px at 50% 20%, rgba(15, 118, 110, 0.08) 0%, rgba(15, 118, 110, 0.02) 48%, transparent 72%),
+-    radial-gradient(circle, rgba(148, 163, 184, 0.16) 1px, transparent 1px) 0 0 / 24px 24px,
+-    var(--bg);
+-  position: relative;
+-  overflow-x: hidden;
+-}
+-html[data-theme='dark'] #local-auth-gate {
+-  background:
+-    radial-gradient(ellipse 680px 420px at 50% 20%, rgba(88, 201, 184, 0.09) 0%, rgba(88, 201, 184, 0.02) 48%, transparent 72%),
+-    radial-gradient(circle, rgba(255, 255, 255, 0.05) 1px, transparent 1px) 0 0 / 24px 24px,
+-    var(--bg);
+-}
+-.local-auth-card {
+-  width: min(100%, 416px);
+-  padding: 38px 34px 30px;
++  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  padding: 0 max(70px, calc((100vw - 1160px) / 2));
+   color: var(--text);
+-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+-  border: 1px solid var(--line);
+-  border-radius: 14px;
+-  box-shadow:
+-    0 4px 6px -1px rgba(0, 0, 0, 0.03),
+-    0 20px 40px -4px rgba(15, 23, 42, 0.08);
+-  backdrop-filter: blur(14px);
+-  -webkit-backdrop-filter: blur(14px);
+-  box-sizing: border-box;
++  background: var(--bg);
+   position: relative;
++  box-sizing: border-box;
+ }
+-html[data-theme='dark'] .local-auth-card {
+-  background: color-mix(in srgb, var(--surface) 84%, transparent);
+-  border: 1px solid rgba(255, 255, 255, 0.08);
+-  box-shadow:
+-    0 4px 6px -1px rgba(0, 0, 0, 0.4),
+-    0 24px 44px -4px rgba(0, 0, 0, 0.6);
++html[data-theme='dark'] #local-auth-gate {
++  --bg: #1b211b;
++  --surface: #1b211b;
++  --surface-soft: #293326;
++  --text: #eef1e4;
++  --secondary: #bbc7b5;
++  --muted: #a3af9e;
++  --line: #414d3f;
++  --control-border: #7f8c76;
++  --primary: #b9d5ae;
++  --primary-hover: #cde3c3;
++  --primary-active: #dfefd8;
++  --primary-soft: #35452f;
++  --on-primary: #21331f;
++  --shadow: 0 14px 30px rgb(0 0 0 / 24%);
++  color-scheme: dark;
++}
++.local-auth-header {
++  position: absolute;
++  top: 40px;
++  left: 70px;
++  right: 70px;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 18px;
++  padding-bottom: 26px;
++  border-bottom: 1px solid var(--line);
+ }
+ .local-auth-brand {
+   display: flex;
+   align-items: center;
+   gap: 12px;
++  min-width: 0;
+ }
+ .local-auth-mark {
+-  display: grid;
+-  place-items: center;
+-  width: 34px;
+-  height: 34px;
+-  border-radius: 9px;
+-  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
+-  color: #fff;
+-  font-weight: 800;
+-  font-size: 15px;
+-  letter-spacing: -0.5px;
+-  box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+-}
+-.local-auth-brand-text {
+-  display: flex;
+-  align-items: center;
+-  gap: 8px;
+-  flex-wrap: wrap;
++  display: block;
++  flex: none;
++  width: 36px;
++  height: 36px;
++  object-fit: contain;
++  border-radius: 8px;
+ }
+ .local-auth-brand-name {
+   font-weight: 650;
+-  font-size: 14px;
++  font-size: 17px;
+   letter-spacing: 0.2px;
+-  color: var(--text);
++  white-space: nowrap;
+ }
+ .local-auth-badge {
+   display: inline-flex;
+   align-items: center;
+-  gap: 4.5px;
+-  padding: 2px 7px;
+-  border-radius: 999px;
+-  font-size: 11px;
++  gap: 7px;
++  padding: 8px 0;
++  font-size: 12px;
+   font-weight: 500;
+-  line-height: 1.2;
+-  letter-spacing: 0.3px;
+-  color: var(--primary);
+-  background: var(--primary-soft);
+-  border: 1px solid color-mix(in srgb, var(--primary) 22%, transparent);
++  line-height: 1;
++  color: var(--secondary);
++  white-space: nowrap;
++}
++.local-auth-badge .icon {
++  width: 14px;
++  height: 14px;
+ }
+-.local-auth-badge-dot {
+-  width: 5px;
+-  height: 5px;
+-  border-radius: 50%;
+-  background: var(--primary);
+-  box-shadow: 0 0 5px var(--primary);
++.local-auth-story {
++  align-self: center;
++  padding: 60px 42px 60px 4px;
++  min-width: 0;
++}
++.local-auth-story-copy {
++  margin: 0;
++  font-family: 'Songti SC', 'Noto Serif CJK SC', serif;
++  font-size: 49px;
++  line-height: 1.5;
++  font-weight: 500;
++  letter-spacing: 1px;
++}
++.local-auth-story-copy span {
++  display: block;
++}
++.local-auth-story-copy span:last-child {
++  color: #6b7b63;
++}
++html[data-theme='dark'] .local-auth-story-copy span:last-child {
++  color: #b5c7a7;
++}
++.local-auth-story-caption {
++  margin: 45px 0 0;
++  padding-top: 23px;
++  position: relative;
++  color: var(--secondary);
++  font-size: 11px;
++  letter-spacing: 2.5px;
++}
++.local-auth-story-caption::before {
++  content: '';
++  position: absolute;
++  top: 0;
++  height: 2px;
++  width: 34px;
++  background: var(--secondary);
++}
++.local-auth-panel {
++  position: relative;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  padding: 160px 0 125px 80px;
++  min-width: 0;
++}
++.local-auth-panel::before {
++  content: '';
++  position: absolute;
++  left: 0;
++  top: 26%;
++  bottom: 25%;
++  width: 1px;
++  background: var(--line);
++}
++.local-auth-card {
++  width: min(100%, 365px);
++  min-width: 0;
++}
++.local-auth-kicker {
++  margin: 0 0 19px;
++  color: var(--secondary);
++  font-size: 10px;
++  line-height: 1.4;
++  font-weight: 600;
++  letter-spacing: 2.3px;
+ }
+ .local-auth-card > .title-with-help {
+-  margin: 22px 0 16px;
++  margin-bottom: 32px;
++}
++.local-auth-card .title-help > summary {
++  width: 32px;
++  height: 36px;
++  font-size: 14px;
+ }
+ .local-auth-card h1 {
+-  font-size: 21px;
+-  font-weight: 700;
+-  letter-spacing: -0.3px;
+-  color: var(--text);
+   margin: 0;
++  font-family: 'Songti SC', 'Noto Serif CJK SC', serif;
++  font-size: 35px;
++  font-weight: 600;
++  line-height: 1.35;
++  letter-spacing: 0.3px;
++  min-width: 0;
+ }
+ .local-auth-intro {
+   margin: 0;
+@@ -109,32 +180,45 @@ html[data-theme='dark'] .local-auth-card {
+ .local-auth-form {
+   display: flex;
+   flex-direction: column;
+-  gap: 14px;
++  gap: 28px;
++}
++.local-auth-field {
++  display: flex;
++  flex-direction: column;
++  gap: 5px;
++  min-width: 0;
+ }
+ .local-auth-form label:not(.local-auth-remember) {
+-  font-weight: 600;
+-  font-size: 12px;
++  margin: 0;
++  font-weight: 550;
++  font-size: 13px;
+   color: var(--text);
+-  margin-bottom: -6px;
+   line-height: 1.5;
+ }
+ .local-auth-form input:not([type='checkbox']) {
+   width: 100%;
+-  height: 40px;
+-  padding: 0 12px;
+-  font-size: 13px;
+-  border-radius: var(--radius-control);
+-  border: 1px solid var(--line);
+-  background: var(--surface-soft);
++  min-width: 0;
++  height: 48px;
++  padding: 0;
++  border: 0;
++  border-bottom: 1px solid var(--control-border);
++  border-radius: 0;
++  background: var(--surface);
+   color: var(--text);
++  font-size: 14px;
+   box-sizing: border-box;
+-  transition: border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
++  transition: border-color var(--motion-fast) var(--motion-ease);
++}
++.local-auth-form input::placeholder {
++  color: var(--muted);
++  opacity: 1;
+ }
+ .local-auth-form input:not([type='checkbox']):focus {
+-  background: var(--surface);
+-  border-color: var(--primary);
+-  outline: none;
+-  box-shadow: 0 0 0 3px var(--primary-soft);
++  border-bottom: 2px solid var(--primary);
++}
++.local-auth-form input:not([type='checkbox']):focus-visible {
++  outline: 2px solid var(--primary);
++  outline-offset: 4px;
+ }
+ .local-auth-password-wrapper {
+   position: relative;
+@@ -142,26 +226,25 @@ html[data-theme='dark'] .local-auth-card {
+   align-items: center;
+   width: 100%;
+ }
+-.local-auth-password-wrapper input {
+-  padding-right: 38px;
++.local-auth-form .local-auth-password-wrapper input {
++  padding-right: 52px;
+ }
+ .local-auth-password-toggle {
+   position: absolute;
+-  right: 6px;
++  right: 0;
+   top: 50%;
+   transform: translateY(-50%);
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+-  width: 28px;
+-  height: 28px;
++  width: 44px;
++  height: 44px;
+   padding: 0;
+   background: transparent;
+   border: none;
+   border-radius: 6px;
+   color: var(--secondary);
+   cursor: pointer;
+-  transition: color var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+ }
+ .local-auth-password-toggle:hover {
+   color: var(--text);
+@@ -170,34 +253,71 @@ html[data-theme='dark'] .local-auth-card {
+ .local-auth-password-toggle.active {
+   color: var(--primary);
+ }
++.local-auth-remember-row {
++  display: flex;
++  align-items: center;
++  margin-top: -8px;
++}
++.local-auth-remember-row > .title-with-help {
++  gap: 3px;
++}
++.local-auth-remember-row .field-help > summary {
++  width: 32px;
++  height: 36px;
++  min-height: 0;
++  padding: 0;
++  border: 0;
++  background: transparent;
++  color: var(--muted);
++  font-size: 13px;
++}
++.local-auth-remember-row .field-help > summary:hover,
++.local-auth-remember-row .field-help[open] > summary {
++  color: var(--primary);
++  background: var(--primary-soft);
++}
+ .local-auth-form .local-auth-remember {
+   display: flex;
+   align-items: center;
+-  gap: 8px;
+-  min-height: 32px;
+-  line-height: 1.5;
++  gap: 9px;
++  min-height: 36px;
++  margin: 0;
+   font-weight: 400;
+-  font-size: 13px;
++  font-size: 12px;
++  line-height: 1.5;
+   color: var(--secondary);
+   cursor: pointer;
+-  margin-top: -2px;
+-  margin-bottom: 0;
+ }
+ .local-auth-remember input {
+   width: 16px;
+   height: 16px;
+-  flex: 0 0 auto;
++  margin: 0;
++  flex: none;
+   accent-color: var(--primary);
+ }
+ .local-auth-reason {
+   margin: 0;
+   padding: 10px 14px;
+-  border-radius: 8px;
+-  background: var(--blue-soft);
+-  color: var(--blue);
+-  border: 1px solid color-mix(in srgb, var(--blue) 25%, transparent);
++  border-radius: 6px;
++  background: var(--primary-soft);
++  color: var(--text);
++  border: 1px solid var(--line);
+   font-size: 12px;
+-  line-height: 1.5;
++  line-height: 1.6;
++}
++.local-auth-footer {
++  position: absolute;
++  bottom: 28px;
++  left: 70px;
++  right: 70px;
++  display: flex;
++  justify-content: space-between;
++  gap: 12px;
++  padding-top: 22px;
++  border-top: 1px solid var(--line);
++  color: var(--muted);
++  font-size: 11px;
++  letter-spacing: 0.5px;
+ }
+ .local-auth-devices {
+   margin-top: 24px;
+@@ -247,27 +367,43 @@ dialog > #local-auth-connection {
+   margin: 12px 16px;
+ }
+ #local-auth-password-hint {
+-  margin: -6px 0 0;
++  margin: 5px 0 0;
+   color: var(--secondary);
+   font-size: 12px;
+ }
+ .local-auth-form button[type='submit'] {
+-  height: 40px;
+-  margin-top: 4px;
+-  border-radius: var(--radius-control);
+-  font-size: 13.5px;
+-  font-weight: 600;
+-  letter-spacing: 0.2px;
+-  justify-content: center;
+   width: 100%;
+-  box-shadow: 0 1px 3px rgba(15, 118, 110, 0.2);
++  height: 52px;
++  margin: 0;
++  border-radius: 4px;
++  font-size: 14px;
++  font-weight: 650;
++  letter-spacing: 1px;
++  justify-content: center;
++  gap: 14px;
++  box-shadow: none;
++}
++.local-auth-form button[type='submit']::after {
++  content: '';
++  width: 16px;
++  height: 16px;
++  flex: none;
++  background: currentColor;
++  clip-path: polygon(0 44%, 76% 44%, 50% 18%, 59% 9%, 100% 50%, 59% 91%, 50% 82%, 76% 56%, 0 56%);
+ }
+ .local-auth-footnote {
+-  margin: 18px 0 0;
+-  font-size: 11.5px;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  gap: 7px;
++  margin: 28px 0 0;
+   color: var(--muted);
+-  text-align: center;
+-  letter-spacing: 0.2px;
++  font-size: 11px;
++  line-height: 1.8;
++}
++.local-auth-footnote .icon {
++  width: 12px;
++  height: 12px;
+ }
+ .local-auth-error {
+   padding: 10px 14px;
+@@ -275,13 +411,57 @@ dialog > #local-auth-connection {
+   color: var(--danger);
+   background: var(--danger-soft);
+   border: 1px solid color-mix(in srgb, var(--danger) 25%, transparent);
+-  border-radius: 8px;
++  border-radius: 6px;
+   font-size: 12px;
+-  line-height: 1.5;
++  line-height: 1.6;
++  overflow-wrap: anywhere;
++}
++@media (max-width: 1100px) and (min-width: 901px) {
++  #local-auth-gate { padding-inline: 45px; }
++  .local-auth-story-copy { font-size: 38px; }
++  .local-auth-panel { padding-left: 45px; }
+ }
+-@media (max-width: 480px) {
+-  #local-auth-gate,
+-  .local-auth-card {
+-    padding: 20px;
++@media (max-width: 900px) {
++  #local-auth-gate {
++    display: flex;
++    flex-direction: column;
++    padding: 0 24px;
++  }
++  .local-auth-header {
++    position: static;
++    width: 100%;
++    gap: 12px;
++    padding: 28px 0 23px;
++  }
++  .local-auth-brand { gap: 9px; }
++  .local-auth-mark { width: 32px; height: 32px; }
++  .local-auth-brand-name { font-size: 15px; letter-spacing: 0; }
++  .local-auth-badge { font-size: 10px; gap: 5px; }
++  .local-auth-badge .icon { width: 12px; height: 12px; }
++  .local-auth-story { display: none; }
++  .local-auth-panel {
++    flex: 1;
++    width: 100%;
++    align-items: flex-start;
++    padding: 59px 4px 42px;
+   }
++  .local-auth-panel::before { display: none; }
++  .local-auth-kicker { margin-bottom: 13px; }
++  .local-auth-card > .title-with-help { margin-bottom: 37px; }
++  .local-auth-card h1 { font-size: 32px; }
++  .local-auth-card:has(#local-auth-confirmation) h1 { font-size: clamp(24px, 7.2vw, 30px); }
++  .local-auth-card .title-help > summary,
++  .local-auth-remember-row .field-help > summary { width: 44px; height: 44px; }
++  .local-auth-form input:not([type='checkbox']) { height: 52px; font-size: 16px; }
++  .local-auth-form .local-auth-remember { min-height: 44px; }
++  .local-auth-remember input { width: 17px; height: 17px; }
++  .local-auth-footnote { font-size: 10px; margin-top: 25px; }
++  .local-auth-footer { position: static; padding: 21px 0 24px; font-size: 10px; }
++}
++@media (max-width: 350px) {
++  #local-auth-gate { padding-inline: 20px; }
++  .local-auth-brand { gap: 8px; }
++  .local-auth-brand-name { font-size: 14px; }
++  .local-auth-badge { font-size: 9px; }
++  .local-auth-form .local-auth-remember { gap: 7px; font-size: 11px; }
+ }
+diff --git a/frontend/prototype.css b/frontend/prototype.css
+index b3cf0c08aec1d78b61f7891002c1e650c6d1df44..0002e2c22d6a0c373d70f4ac208c1ac47c474a04 100644
+--- a/frontend/prototype.css
++++ b/frontend/prototype.css
+@@ -113,14 +113,9 @@ textarea:focus-visible {
+   flex: none;
+   width: 36px;
+   height: 36px;
+-  display: grid;
+-  place-items: center;
+-  background: var(--primary);
++  display: block;
++  object-fit: contain;
+   border-radius: 10px;
+-  color: var(--on-primary);
+-  font-size: 17px;
+-  font-weight: 750;
+-  letter-spacing: -1px;
+ }
+ .brand-name {
+   font-size: 16px;
+@@ -844,6 +839,99 @@ h1 {
+ .commerce-stat-filters {
+   margin-block-end: var(--section-gap);
+ }
++.commerce-stat-toolbar {
++  container-type: inline-size;
++}
++.commerce-stat-toolbar > .toolbar-right {
++  flex: 0 1 max-content;
++  min-width: 0;
++  justify-content: flex-end;
++  flex-wrap: nowrap;
++  padding-block: var(--toolbar-padding-block);
++}
++.commerce-stat-toolbar h2 {
++  font-size: 15px;
++  font-weight: 600;
++  white-space: nowrap;
++}
++.commerce-stat-toolbar .search-field {
++  flex: 0 1 auto;
++  width: 210px;
++  min-width: 150px;
++}
++.commerce-stat-source {
++  display: flex;
++  align-items: center;
++  min-width: 0;
++  max-width: 248px;
++  gap: 8px;
++}
++.commerce-stat-source .toolbar-meta {
++  display: block;
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++.commerce-stat-source .button,
++.commerce-stat-toolbar .commerce-stat-settings {
++  flex: none;
++}
++.commerce-stat-expense-status {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 8px 12px;
++}
++.commerce-stat-expense-status p {
++  margin: 0;
++}
++@media (max-width: 900px) {
++  .commerce-stat-toolbar > .toolbar-right {
++    width: auto;
++  }
++  .commerce-stat-toolbar > .tabs > .tab {
++    min-height: var(--tab-row-height);
++  }
++}
++@container (width >= 500px) {
++  .commerce-stat-toolbar > .tabs {
++    flex-basis: 0;
++    min-width: 100px;
++  }
++  .commerce-stat-toolbar > .toolbar-right {
++    max-width: calc(100cqw - 116px);
++  }
++}
++@container (width < 500px) {
++  .commerce-stat-toolbar > .tabs {
++    flex-basis: 100%;
++  }
++  .commerce-stat-toolbar > .toolbar-right:has(.search-field) {
++    flex: 0 1 100%;
++  }
++  .commerce-stat-toolbar .search-field {
++    width: 190px;
++    min-width: 126px;
++  }
++  .commerce-stat-toolbar .commerce-stat-clear-source {
++    width: 44px;
++    padding-inline: 0;
++    font-size: 0;
++  }
++  .commerce-stat-toolbar .commerce-stat-source .toolbar-meta {
++    display: none;
++  }
++  .commerce-stat-toolbar .commerce-stat-settings {
++    padding-inline: 10px;
++  }
++}
++@container (max-width: 275px) {
++  .commerce-stat-toolbar .commerce-stat-settings {
++    width: 44px;
++    padding-inline: 0;
++    font-size: 0;
++  }
++}
+ .panel > .commerce-stat-filter-controls {
+   display: grid;
+   grid-template-columns: repeat(2, minmax(118px, 1fr)) minmax(102px, 1fr)
+diff --git a/frontend/prototype.js b/frontend/prototype.js
+index 7d0329a30a596143db869441de0554a52a0a0cbe..127bbc8c369eba09d468b99e1077c5bf2ae3d8fc 100644
+--- a/frontend/prototype.js
++++ b/frontend/prototype.js
+@@ -1247,7 +1247,7 @@ function renderSidebar(openCurrent = false) {
+   const renewalCount = permittedRoute('workspace/renewals')
+     ? window.IDDesignAPI.modules.commerce?.renewalReminderCount?.() || 0 : 0;
+   $('#sidebar').innerHTML =
+-    `<a class="brand" href="#/mailboxes/google" aria-label="ID 业务管理首页"><span class="brand-mark">ID</span><span class="brand-name">业务管理系统</span></a><nav class="sidebar-navigation" tabindex="0" aria-label="业务模块导航">${allowedNavigation
++    `<a class="brand" href="#/mailboxes/google" aria-label="AI订阅管理系统首页" title="AI订阅管理系统"><img class="brand-mark" src="/brand/ai-subscription-mark.png" width="36" height="36" alt="" /><span class="brand-name">AI订阅管理系统</span></a><nav class="sidebar-navigation" tabindex="0" aria-label="业务模块导航">${allowedNavigation
+       .map(([group, iconName, children]) => {
+         const direct = children.length === 1 && group !== '监控中心';
+         const active = currentGroup?.[0] === group;
+diff --git a/frontend/subscription-management.js b/frontend/subscription-management.js
+index f83614600b871c2803d2da29199e244de04a7770..e1d24d1a02b0b8b779230c67789f71f4209b2701 100644
+--- a/frontend/subscription-management.js
++++ b/frontend/subscription-management.js
+@@ -51,9 +51,13 @@
+   const displayDays = value => Number.isInteger(value) ? `${value} 天` : '—';
+   const estimatedNow = data => data.serverTime + performance.now() - data.receivedAt;
+   function countdown(series) {
+-    if (series.renewalExpiryPending && series.status === 'opened') return '到期待核对';
++    if (!['active', 'scheduled', 'expired', 'opened'].includes(series.status)) return '—';
+     const expiry = parseTime(series.expiry), data = currentSnapshot();
+-    if (!['active', 'scheduled', 'expired'].includes(series.status)) return '—';
++    if (series.status === 'opened') {
++      const start = parseTime(series.start);
++      if (series.renewalExpiryPending || !Number.isFinite(expiry) ||
++          (Number.isFinite(start) && expiry <= start)) return '到期待核对';
++    }
+     if (!Number.isFinite(expiry) || !Number.isFinite(data?.serverTime))
+       return series.status === 'expired' ? '已到期（时间待核对）' : '—';
+     return `<span data-subscription-countdown="${expiry}">${subscriptionDuration(expiry, estimatedNow(data))}</span>`;
+diff --git a/modules/recharge/codexdaichong/assets.mjs b/modules/recharge/codexdaichong/assets.mjs
+index 46967a47b9003d6ed8261c920d3294c23ef580f2..610adf4888034e4491a97356bb24e4166e9e3989 100644
+--- a/modules/recharge/codexdaichong/assets.mjs
++++ b/modules/recharge/codexdaichong/assets.mjs
+@@ -9,7 +9,7 @@ import { workspaceGuide, workspaceIcon } from './workspace-guide.mjs';
+ import { normalizeRechargeProxyInput } from './proxy-input.mjs';
+ import { proxyTypeLabels } from '../bitbrowser/proxy-types.mjs';
+ import { RECHARGE_STAGE_LABELS, RECHARGE_STEP_LABELS } from './progress-presentation.mjs';
+-import { routingAdminPanel } from './routing-admin-ui.mjs';
++import { checkoutServerDiagnostic, routingAdminPanel } from './routing-admin-ui.mjs';
+ import { createRechargeCardTypeOverlay } from './card-type-overlay.mjs';
+ import { cardPlanAdminScript, cardPlanImportFields, cardPlanLabels, cardPlanToolbar } from './card-plan-admin.mjs';
+ 
+@@ -1072,6 +1072,7 @@ function adaptRechargeProgress(source, workspace) {
+             showProgress();
+             statusMsg.style.display = 'none';
+             if (status === 'running') {${workspace ? `
++                setWorkspaceCdkUsage('processing');
+                 const useStep = data.stepsAvailable !== false && detailedStep &&
+                     data.stage !== 'paid' && data.stage !== 'subscription_check';` : ''}
+                 const label = ${workspace ? 'useStep ? detailedStep : stageLabel(data.stage)' : 'stageLabel(data.stage)'};
+@@ -1087,7 +1088,8 @@ function adaptRechargeProgress(source, workspace) {
+             activeJobKey = '';
+             const result = openingResults[status];
+             const succeeded = status === 'success';
+-            ${workspace ? "if (status === 'manual') pendingReview.add(verifiedCdk);" : ''}
++            ${workspace ? `setWorkspaceCdkUsage(succeeded ? 'used' : '');
++            if (status === 'manual') pendingReview.add(verifiedCdk);` : ''}
+             setProgress(succeeded ? 100 : progress, result.label, result.tone);
+             const renewalUnconfirmed = succeeded && data.renewalUnconfirmed === true;
+             setProgressHint(renewalUnconfirmed ? '自动续订取消状态未确认，请到目标账号账单页核对。' : '');
+@@ -1181,7 +1183,10 @@ function adaptWorkspaceRecharge(source) {
+             <button type="button" id="redeemBtn" class="btn-primary"><span class="btn-text">验证兑换码</span><span class="loader"></span></button>
+             <button type="button" id="backToStep1" class="btn-secondary" hidden>更换兑换码</button>
+           </div>
+-          <p id="workspaceVerifiedPlan" class="workspace-recharge-verified" role="status" hidden></p>
++          <div class="workspace-code-result" role="status">
++            <span id="workspaceVerifiedPlan" class="workspace-recharge-verified" hidden></span>
++            <span id="workspaceCdkUsage" class="workspace-recharge-verified" hidden></span>
++          </div>
+           <p class="field-hint workspace-clipboard-status" id="cdkInputClipboardStatus" role="status"></p>
+         </div>
+       </div>
+@@ -1275,7 +1280,16 @@ function adaptWorkspaceRechargeScript(source) {
+         const accountHint = document.getElementById('workspaceAccountHint');
+         const plan = document.getElementById('workspacePlan');
+         const verifiedPlan = document.getElementById('workspaceVerifiedPlan');
++        const cdkUsage = document.getElementById('workspaceCdkUsage');
++        let cdkVerification;
+         const pendingReview = new Set();
++        function setWorkspaceCdkUsage(state = '') {
++            if (cdkUsage.dataset.state === state) return;
++            const labels = { unused: '未使用', used: '已使用', processing: '开通中' };
++            cdkUsage.dataset.state = state;
++            cdkUsage.textContent = labels[state] || '';
++            cdkUsage.hidden = !state;
++        }
+         function syncWorkspaceAccountLock() {
+             tokenInput.readOnly = activationLocked || taskCompleted || pendingReview.has(verifiedCdk) ||
+                 tokenInput.dataset.demoReadonly === 'true';
+@@ -1342,6 +1356,7 @@ function adaptWorkspaceRechargeScript(source) {
+     "redeemBtn.addEventListener('click'",
+     `
+         tokenInput.addEventListener('input', updateConfirmation);
++        cdkInput.addEventListener('input', () => setWorkspaceCdkUsage());
+         cdkInput.addEventListener('keydown', (event) => {
+             if (event.key === 'Enter' && !redeemBtn.hidden) redeemBtn.click();
+         });
+@@ -1352,6 +1367,10 @@ function adaptWorkspaceRechargeScript(source) {
+     `
+             redeemBtn.disabled = true;
+             cdkInput.readOnly = true;
++            const verification = new AbortController();
++            cdkVerification = verification;
++            setWorkspaceCdkUsage();
++            statusMsg.style.display = 'none';
+             window.idRechargeWorkspaceLog?.reset();
+             window.idRechargeWorkspaceLog?.state('verifying');
+             window.idRechargeWorkspaceLog?.record('开始验证兑换码。');
+@@ -1359,9 +1378,17 @@ function adaptWorkspaceRechargeScript(source) {
+   `
+   );
+   replace(
+-    '                    verifiedCdk = cdk;',
+-    `
++    "const response = await fetch('/api/verify-cdk', {",
++    "const response = await fetch('/api/verify-cdk', {\n                    signal: verification.signal,"
++  );
++  replace(
++    '                if (data.success) {\n                    verifiedCdk = cdk;',
++    `                if (verification.signal.aborted) return;
++                if (response.ok && data.success === true) {
+                     verifiedCdk = cdk;
++                    const verificationStatus = data.data?.status;
++                    if (verificationStatus === 'processing') setWorkspaceCdkUsage('processing');
++                    else if (data.data && verificationStatus === undefined) setWorkspaceCdkUsage('unused');
+                     const planType = data.data?.plan_type;
+                     const matchedPlan = Object.hasOwn(PLAN_LABELS, planType)
+                         ? (typeof data.data.plan_label === 'string' && data.data.plan_label.trim()) || PLAN_LABELS[planType]
+@@ -1396,11 +1423,17 @@ function adaptWorkspaceRechargeScript(source) {
+     "                    showStatus(data.message || '兑换码无效或已使用', 'error');",
+     `                    window.idRechargeWorkspaceLog?.receipt('兑换码未通过校验，请查看页面提示。', 'review');
+                     window.idRechargeWorkspaceLog?.state('idle');
+-                    showStatus(data.message || '兑换码无效或已使用', 'error');`
++                    // The pinned verification endpoint identifies a used code with this exact rejection.
++                    if (response.status === 403 && data.success === false && data.message === '该 CDK 已使用') {
++                        setWorkspaceCdkUsage('used');
++                    } else {
++                        showStatus(data.message || '兑换码验证失败', 'error');
++                    }`
+   );
+   replace(
+     "                showStatus('网络请求失败', 'error');\n            } finally {\n                toggleLoading(redeemBtn, false);",
+-    `                window.idRechargeWorkspaceLog?.record('暂时无法读取兑换码校验结果。', 'review');
++    `                if (verification.signal.aborted) return;
++                window.idRechargeWorkspaceLog?.record('暂时无法读取兑换码校验结果。', 'review');
+                 window.idRechargeWorkspaceLog?.state('idle');
+                 showStatus('网络请求失败', 'error');
+             } finally {
+@@ -1408,10 +1441,12 @@ function adaptWorkspaceRechargeScript(source) {
+   );
+   replace(
+     '                toggleLoading(redeemBtn, false);',
+-    `
+-                toggleLoading(redeemBtn, false);
+-                redeemBtn.disabled = false;
+-                if (!verifiedCdk) cdkInput.readOnly = false;
++    `                if (cdkVerification === verification) {
++                    cdkVerification = undefined;
++                    toggleLoading(redeemBtn, false);
++                    redeemBtn.disabled = false;
++                    if (!verifiedCdk) cdkInput.readOnly = false;
++                }
+   `
+   );
+   replace(
+@@ -1425,6 +1460,9 @@ function adaptWorkspaceRechargeScript(source) {
+             plan.textContent = '验码后确认';
+             verifiedPlan.hidden = true;
+             verifiedPlan.textContent = '';
++            cdkVerification?.abort();
++            cdkVerification = undefined;
++            setWorkspaceCdkUsage();
+   `
+   );
+   source = replaceSection(
+@@ -1443,6 +1481,8 @@ function adaptWorkspaceRechargeScript(source) {
+   replace(
+     '            setButtonText(startBtn, START_PENDING_TEXT);',
+     `
++            const previousCdkUsage = cdkUsage.dataset.state;
++            setWorkspaceCdkUsage();
+             tokenInput.readOnly = true;
+             setButtonText(startBtn, START_PENDING_TEXT);
+   `
+@@ -1464,6 +1504,7 @@ function adaptWorkspaceRechargeScript(source) {
+                     markUncertain();
+                 } else {
+                     if (data.manualReview) pendingReview.add(verifiedCdk);
++                    if (data.notAccepted === true) setWorkspaceCdkUsage(previousCdkUsage);
+                     hideProgress();
+                     window.idRechargeWorkspaceLog?.receipt(data.manualReview
+                         ? '开通结果待核对，请用原兑换码查询。' : '提交未受理，请检查页面提示后重试。', 'review');
+@@ -1501,10 +1542,119 @@ function adaptWorkspaceRechargeScript(source) {
+   `);
+ }
+ 
++function adaptSubscriptionPage(source) {
++  // Keep the pinned validator and subscription request contract. Only adapt the browser lifecycle.
++  source = replaceOne(source, '<textarea id="sessionInput"',
++    '<textarea id="sessionInput" autocomplete="off" spellcheck="false"');
++  source = replaceOne(source, '<div id="statusMessage" class="status-message"></div>',
++    '<div id="statusMessage" class="status-message" role="status"></div>');
++  source = replaceOne(source, '查询完成后可在下方打开官方账单页面。', '也可以直接使用下方的官方账单入口。');
++  source = replaceSection(source, '            <section id="resultSection"', '            <details class="subscription-guide-panel">', `
++            <section id="resultSection" class="subscription-result" style="display: none;">
++                <div class="subscription-result-head">
++                    <h2>订阅信息</h2>
++                    <span id="activeBadge" class="flow-badge"></span>
++                </div>
++                <div id="resultCard" class="query-result-card"></div>
++            </section>
++            <div class="subscription-actions subscription-billing-actions">
++                <a id="billingLink" href="https://chatgpt.com/account/manage" target="_blank" rel="noopener noreferrer"
++                    class="btn-secondary action-link-btn">
++                    <svg class="icon" aria-hidden="true"><use href="#i-external-link"></use></svg>
++                    打开 OpenAI 账单页面
++                </a>
++            </div>
++  `);
++  source = replaceOne(source, "        const billingLink = document.getElementById('billingLink');", `
++        let subscriptionRequest;
++
++        function clearSubscriptionQuery() {
++            subscriptionRequest?.abort();
++            subscriptionRequest = undefined;
++            resultSection.style.display = 'none';
++            resultCard.replaceChildren();
++            activeBadge.textContent = '';
++            showStatus('');
++            setLoading(false);
++        }
++
++        sessionInput.addEventListener('input', clearSubscriptionQuery);
++        window.idRechargeClearTransient = () => {
++            sessionInput.value = '';
++            clearSubscriptionQuery();
++        };
++        window.addEventListener('pagehide', window.idRechargeClearTransient);
++  `);
++  source = replaceOne(source, '            const sessionCheck = validateSessionInput(sessionInput.value);',
++    '            if (subscriptionRequest) return;\n            const sessionCheck = validateSessionInput(sessionInput.value);');
++  source = replaceOne(source, '            setLoading(true);',
++    '            const request = new AbortController();\n            subscriptionRequest = request;\n            setLoading(true);');
++  source = replaceOne(source, "fetch('/api/public/subscription/check', {\n                    method: 'POST',",
++    "fetch('/api/public/subscription/check', {\n                    method: 'POST',\n                    signal: AbortSignal.any([request.signal, AbortSignal.timeout(50000)]),");
++  source = replaceOne(source, '                if (!parsed.ok) {\n                    throw new Error(parsed.message);',
++    '                if (subscriptionRequest !== request) return;\n                if (!parsed.ok) {\n                    throw new Error(parsed.message);');
++  source = replaceOne(source, "                    throw new Error(payload.message || '查询失败');", `
++                    if (response.status === 401) {
++                        if (payload.message === '请通过统一账号登录') {
++                            window.idRechargeClearTransient();
++                            showStatus('ID 系统登录已失效，请重新登录后再查询。', 'error');
++                            window.idRechargeReport('session-expired');
++                            return;
++                        }
++                        if (payload.message === '服务认证无效')
++                            throw new Error('充值服务认证失败，请联系管理员。');
++                        if (payload.message === 'Session 无效或已过期，请重新获取 Session') {
++                            showStatus('OpenAI 拒绝了本次订阅查询（401）。请在 ChatGPT 退出并重新登录，再点「获取 Session」复制新的 Session 后查询。', 'error');
++                            const chatgptLink = document.createElement('a');
++                            chatgptLink.href = 'https://chatgpt.com/';
++                            chatgptLink.target = '_blank';
++                            chatgptLink.rel = 'noopener noreferrer';
++                            chatgptLink.textContent = '打开 ChatGPT';
++                            statusMessage.append(' ', chatgptLink);
++                            return;
++                        }
++                        throw new Error('订阅查询未获授权（401），请核对登录状态。');
++                    }
++                    throw new Error(payload.message || '查询失败');
++  `);
++  source = replaceOne(source, "                showStatus(error.message || '查询失败，请稍后重试', 'error');\n            } finally {\n                setLoading(false);", `
++                if (subscriptionRequest === request) {
++                    const message = error.name === 'TimeoutError'
++                        ? '订阅查询超时，可以重新查询或打开官方账单页面。'
++                        : (error.message || '查询失败，请稍后重试');
++                    showStatus(message, 'error');
++                }
++            } finally {
++                if (subscriptionRequest === request) {
++                    subscriptionRequest = undefined;
++                    setLoading(false);
++                }
++  `);
++  source = replaceOne(source, "            billingLink.href = data.billingPageUrl || 'https://chatgpt.com/account/manage';", '');
++  source = replaceOne(source, '                const snippet = text.replace(/\\s+/g, \' \').slice(0, 120);\n', '');
++  source = replaceOne(source, 'message: `服务器响应异常 (${response.status})${snippet ? `：${snippet}` : \'\'}`',
++    'message: `订阅查询服务响应异常（${response.status}），请稍后重试。`');
++  source = replaceSection(source, '        function renderRow(', 'function renderResult(data)', `        function renderRow(label, value) {
++            const row = document.createElement('div');
++            const title = document.createElement('span');
++            const detail = document.createElement('strong');
++            row.className = 'query-row';
++            title.textContent = label;
++            detail.textContent = value;
++            row.append(title, detail);
++            return row;
++        }
++  `);
++  source = replaceOne(source, "resultCard.innerHTML = rows.map(([label, value]) => renderRow(label, value)).join('');",
++    'resultCard.replaceChildren(...rows.map(([label, value]) => renderRow(label, value)));');
++  return source;
++}
++
+ function adaptHtml(source, kind) {
+   if (kind === 'redeem' || kind === 'workspace') source = adaptRedeemHtml(source);
+   if (kind === 'workspace') source = adaptWorkspaceRecharge(source);
+   if (kind === 'redeem' || kind === 'workspace') source = adaptRechargeProgress(source, kind === 'workspace');
++  if (kind === 'subscription') source = adaptSubscriptionPage(source);
+   source = source
+     .replace(/^[ \t]*<link\b[^>]*https:\/\/fonts\.(?:googleapis|gstatic)\.com[^>]*>\s*$/gm, '')
+     .replaceAll('src="https://unpkg.com/lucide@latest"', 'src="' + prefix + '/lucide.js"')
+@@ -1630,6 +1780,8 @@ function adaptHtml(source, kind) {
+       'id="checkout_plan_name" class="asset-input" placeholder="chatgptplusplan" autocomplete="off" aria-describedby="checkout-plan-help">\n' +
+         '<p id="checkout-plan-help" class="embedded-field-hint">自动跟随套餐，可手动修改。</p>'
+     );
++    const checkoutRouteHint = '<p id="checkout_region_hint" style="font-size: 12px; color: var(--text-dim); margin-top: 10px;"></p>';
++    source = replaceOne(source, checkoutRouteHint, checkoutRouteHint + '\n' + checkoutServerDiagnostic);
+     source = source.replace(
+       /\s*<div class="nav-item" onclick="logoutAdmin\(\)">[\s\S]*?<\/div>/,
+       ''
+diff --git a/modules/recharge/codexdaichong/routing-admin-ui.mjs b/modules/recharge/codexdaichong/routing-admin-ui.mjs
+index 9d9cd89a90c188aa22c719436760ced16d422efd..a67a2cbefad03a7e900a3ef40c126214fba248ee 100644
+--- a/modules/recharge/codexdaichong/routing-admin-ui.mjs
++++ b/modules/recharge/codexdaichong/routing-admin-ui.mjs
+@@ -15,3 +15,19 @@ export const routingAdminPanel = `
+   <p id="route_local_status" role="status"></p>
+   <p id="route_config_history"></p>
+ </div>`;
++
++export const checkoutServerDiagnostic = `
++<section id="checkout-server-diagnostic" class="checkout-server-diagnostic" aria-labelledby="checkout-server-title">
++  <div class="checkout-server-toolbar embedded-control-row">
++    <h2 class="panel-title" id="checkout-server-title">服务器直连诊断</h2>
++    <p>实测充值服务器的公网出口，并与当前套餐和代理池状态核对。无需 Session，检测不会创建浏览器调试任务。</p>
++    <button type="button" class="btn btn-secondary" id="checkout-server-check" onclick="checkCheckoutServer()">检测服务器直连</button>
++  </div>
++  <dl class="checkout-server-facts">
++    <div><dt>套餐要求</dt><dd id="checkout-server-required">—</dd></div>
++    <div><dt>代理池</dt><dd id="checkout-server-pool">—</dd></div>
++    <div><dt>服务器出口</dt><dd id="checkout-server-exit">—</dd></div>
++    <div><dt>检测时间</dt><dd id="checkout-server-checked">—</dd></div>
++  </dl>
++  <p class="checkout-server-result" id="checkout-server-result" role="status">尚未检测服务器出口。</p>
++</section>`;
+diff --git a/modules/recharge/codexdaichong/routing-admin.js b/modules/recharge/codexdaichong/routing-admin.js
+index 4f69081576541c806b0f0b5987a982510498f671..69fac6c697bda7faabcfd23860274f39e6a7deda 100644
+--- a/modules/recharge/codexdaichong/routing-admin.js
++++ b/modules/recharge/codexdaichong/routing-admin.js
+@@ -6,6 +6,9 @@ let rechargeRoutingChecking = false;
+ let rechargeProxyCountryEdit;
+ let rechargeProxyTypeEdit;
+ const routingPlanLabels = { plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500' };
++let checkoutServerCheck;
++let checkoutServerObservation;
++let checkoutServerNotice = '';
+ 
+ async function rechargeRoutingRequest(path = '', options = {}) {
+     const response = await authFetch('/api/admin/recharge-routing' + path, options);
+@@ -66,6 +69,105 @@ async function checkRechargeLocal(button) {
+     catch (error) { showMessage(error.message, 'error'); await loadRechargeRouting().catch(() => {}); }
+     finally { button.disabled = false; }
+ }
++function renderCheckoutServerDiagnostic() {
++    const panel = document.getElementById('checkout-server-diagnostic');
++    if (!panel) return;
++    const view = rechargeRoutingView;
++    const plan = document.getElementById('checkout_plan_type').value;
++    const country = view?.plans?.[plan];
++    const region = view?.regions?.[country];
++    const required = region ? region.label + '（' + country + '）' : '';
++    const count = Array.isArray(view?.proxyLabels) ? view.proxyLabels.length : null;
++    const saved = view?.checks?.find(item => item.proxyId === 0);
++    const exit = checkoutServerObservation || (saved?.status === 'verified' ? saved : null);
++    const checkedAt = exit?.checkedAt || saved?.checkedAt;
++    const time = checkedAt ? new Date(checkedAt) : null;
++    const fields = {
++        required: required ? required + '／' + region.currency : '—',
++        pool: count === null ? '—' : count + ' 条',
++        exit: exit ? proxyCountryLabel(exit.countryCode) + ' · ' + exit.ip : '—',
++        checked: time && Number.isFinite(time.getTime())
++            ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai' }).format(time) : '—'
++    };
++    for (const [key, value] of Object.entries(fields))
++        document.getElementById('checkout-server-' + key).textContent = value;
++
++    const result = document.getElementById('checkout-server-result');
++    const button = document.getElementById('checkout-server-check');
++    button.disabled = Boolean(checkoutServerCheck);
++    button.textContent = checkoutServerCheck ? '检测中…' : '检测服务器直连';
++    panel.setAttribute('aria-busy', String(Boolean(checkoutServerCheck)));
++    let message = '尚未检测服务器出口。';
++    let tone = 'neutral';
++    if (checkoutServerCheck) message = '正在检测服务器出口并读取选路配置…';
++    else if (checkoutServerNotice) {
++        message = checkoutServerNotice;
++        tone = 'error';
++    } else if (checkoutServerObservation) {
++        if (!region || count === null) {
++            message = '无法确认套餐或代理池配置，请重新检测。';
++            tone = 'error';
++        } else {
++            const reasons = [];
++            if (count > 0) reasons.push('代理池非空，当前规则不允许直连');
++            if (exit.countryCode !== country) reasons.push('出口国家不符，套餐要求' + required);
++            message = reasons.length ? reasons.join('。') + '。' : '本次检测符合直连条件。启动浏览器调试时会再次核对。';
++            tone = reasons.length ? 'warning' : 'success';
++        }
++    } else if (exit) message = '上方为最近一次记录，点击检测可重新核对。';
++    else if (saved?.status === 'failed') {
++        message = '最近一次服务器直连检测失败，可以重新检测。';
++        tone = 'error';
++    }
++    result.dataset.tone = tone;
++    result.textContent = message;
++}
++
++function resetCheckoutServerDiagnostic() {
++    checkoutServerCheck?.abort();
++    checkoutServerCheck = undefined;
++    checkoutServerObservation = undefined;
++    checkoutServerNotice = '';
++    renderCheckoutServerDiagnostic();
++}
++
++async function checkCheckoutServer() {
++    if (checkoutServerCheck || window.idRechargeVisible === false ||
++        !document.getElementById('checkout_debug').classList.contains('active')) return;
++    const controller = new AbortController();
++    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]);
++    checkoutServerCheck = controller;
++    checkoutServerNotice = '';
++    renderCheckoutServerDiagnostic();
++    let measured = false;
++    try {
++        const result = await rechargeRoutingRequest('/check-local', { method: 'POST', signal });
++        if (controller.signal.aborted) return;
++        if (result.ok !== true || !/^[A-Z]{2}$/.test(result.countryCode) || typeof result.ip !== 'string' || !result.ip ||
++            typeof result.checkedAt !== 'string' || !Number.isFinite(Date.parse(result.checkedAt)))
++            throw new Error('出口检测结果不完整');
++        checkoutServerObservation = result;
++        measured = true;
++        const view = await rechargeRoutingRequest('', { signal });
++        if (controller.signal.aborted) return;
++        if (!rechargeRoutingView || view.version >= rechargeRoutingView.version) {
++            rechargeRoutingView = view;
++            renderRechargeRouting();
++        }
++    } catch {
++        if (controller.signal.aborted) return;
++        const hasPrevious = checkoutServerObservation || rechargeRoutingView?.checks?.some(item => item.proxyId === 0 && item.status === 'verified');
++        checkoutServerNotice = measured
++            ? '已测得出口，但套餐和代理池未能重新读取，暂时无法判断直连条件。'
++            : '服务器直连检测失败，请重试。' + (hasPrevious ? '上方保留上次成功结果。' : '');
++    } finally {
++        if (checkoutServerCheck === controller) {
++            checkoutServerCheck = undefined;
++            renderCheckoutServerDiagnostic();
++        }
++    }
++}
++
+ function syncRechargeCheckoutRoute() {
+     const plan = document.getElementById('checkout_plan_type')?.value || 'plus';
+     const select = document.getElementById('checkout_region_selector');
+@@ -80,6 +182,7 @@ function syncRechargeCheckoutRoute() {
+     const country = rechargeRoutingView?.plans[plan];
+     const hint = document.getElementById('checkout_region_hint');
+     if (hint) hint.textContent = country ? '按套餐自动选路：' + rechargeRoutingView.regions[country].label + ' / ' + rechargeRoutingView.regions[country].currency : '套餐线路配置尚未载入';
++    renderCheckoutServerDiagnostic();
+ }
+ function proxyCountryLabel(code) {
+     const name = rechargeRoutingView?.proxyCountries?.find(country => country.code === code)?.name;
+@@ -329,6 +432,13 @@ renderProxyPoolTable = function () { originalRoutingRenderProxies(); renderRecha
+ const originalRoutingSyncPlan = syncCheckoutPlanName;
+ syncCheckoutPlanName = function () { originalRoutingSyncPlan(); syncRechargeCheckoutRoute(); };
+ onCheckoutRegionChange = syncRechargeCheckoutRoute;
++const originalRoutingSwitchPage = switchPage;
++switchPage = function (page, item) {
++    if (page !== 'checkout_debug' && (checkoutServerCheck || checkoutServerObservation || checkoutServerNotice))
++        resetCheckoutServerDiagnostic();
++    return originalRoutingSwitchPage(page, item);
++};
++window.idRechargeClearTransient = resetCheckoutServerDiagnostic;
+ loadCheckoutDebugPage = async function () {
+     await loadRechargeRouting(); await loadCheckoutPlans(); syncRechargeCheckoutRoute(); lucide.createIcons();
+ };
+diff --git a/modules/recharge/codexdaichong/shell.css b/modules/recharge/codexdaichong/shell.css
+index bc05d0720e27c430915f2fc757a67d0a906e286e..41616436434f13a7cd53ffa1f810b30bcb73fb79 100644
+--- a/modules/recharge/codexdaichong/shell.css
++++ b/modules/recharge/codexdaichong/shell.css
+@@ -510,6 +510,49 @@ body[data-recharge-view='admin']:not([data-standalone]) .main-content {
+   flex: 1;
+ }
+ 
++/* 调试工作区：日志独占左列，参数与任务状态沿右列排列。 */
++@media (min-width: 1024px) {
++  [data-recharge-viewport] [data-recharge-view='admin'] #checkout_debug.page-view.active {
++    display: grid;
++    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++    grid-template-rows: auto minmax(0, 1fr);
++    align-items: start;
++    gap: 16px;
++  }
++
++  [data-recharge-viewport] #checkout_debug > .panel {
++    margin: 0 !important;
++  }
++
++  [data-recharge-viewport] #checkout_debug > .panel:has(#checkout_session_input) {
++    grid-column: 2;
++    grid-row: 1;
++  }
++
++  [data-recharge-viewport] #checkout_debug #checkout_result_box {
++    grid-column: 2;
++    grid-row: 2;
++  }
++
++  [data-recharge-viewport] #checkout_debug > .panel:has(#checkout_debug_log_pre) {
++    grid-column: 1;
++    grid-row: 1 / 3;
++    align-self: stretch;
++  }
++
++  [data-recharge-viewport] #checkout_debug .runtime-log-pre-wrap {
++    min-block-size: 360px;
++  }
++
++  [data-recharge-viewport] #checkout_debug .panel-title {
++    min-block-size: var(--control-height);
++  }
++
++  [data-recharge-viewport] #checkout_debug [style*='grid-template-columns'] {
++    grid-template-columns: minmax(0, 1fr) !important;
++  }
++}
++
+ [data-recharge-telegram] .main-content > .page-view,
+ :root:not([data-recharge-telegram='ready']) [data-recharge-telegram-form] {
+   display: none;
+@@ -745,6 +788,52 @@ body[data-recharge-view='admin']:not([data-standalone]) .main-content {
+   margin-block-start: 16px;
+ }
+ 
++[data-recharge-view='admin'] .checkout-server-diagnostic {
++  display: grid;
++  gap: 12px;
++  margin-block-start: 16px;
++  padding: 12px;
++  border: 1px solid var(--border);
++  border-radius: 8px;
++  background: var(--surface-soft);
++}
++
++[data-recharge-view='admin'] .checkout-server-toolbar {
++  justify-content: space-between;
++}
++
++[data-recharge-view='admin'] .checkout-server-toolbar .panel-title {
++  margin: 0;
++}
++
++[data-recharge-view='admin'] .checkout-server-facts {
++  display: grid;
++  grid-template-columns: repeat(2, minmax(0, 1fr));
++  gap: 8px 16px;
++  margin: 0;
++}
++
++[data-recharge-view='admin'] .checkout-server-facts dt {
++  color: var(--text-secondary);
++  font-size: 12px;
++}
++
++[data-recharge-view='admin'] .checkout-server-facts dd {
++  margin: 0;
++  color: var(--text-main);
++  overflow-wrap: anywhere;
++}
++
++[data-recharge-view='admin'] .checkout-server-result {
++  margin: 0;
++  color: var(--text-secondary);
++  font-size: 13px;
++}
++
++[data-recharge-view='admin'] .checkout-server-result[data-tone='success'] { color: var(--success); }
++[data-recharge-view='admin'] .checkout-server-result[data-tone='warning'] { color: var(--warning-text); }
++[data-recharge-view='admin'] .checkout-server-result[data-tone='error'] { color: var(--error-text); }
++
+ [data-recharge-view='admin'] .embedded-control-row > .asset-input {
+   flex: 1 1 11rem;
+   min-width: 0;
+@@ -1629,9 +1718,16 @@ body[data-recharge-workspace][data-recharge-view='redeem'] .tab-nav {
+   gap: 10px;
+ }
+ 
+-[data-recharge-workspace] .workspace-code-controls > .workspace-recharge-verified {
++[data-recharge-workspace] .workspace-code-result {
+   grid-column: 1 / -1;
+   grid-row: 2;
++  display: flex;
++  flex-wrap: wrap;
++  gap: 8px;
++}
++
++[data-recharge-workspace] .workspace-code-result:not(:has(> :not([hidden]))) {
++  display: none;
+ }
+ 
+ [data-recharge-workspace] :is(.workspace-code-actions, .workspace-clipboard-actions) {
+@@ -1749,6 +1845,21 @@ body[data-recharge-workspace][data-recharge-view='redeem'] .tab-nav {
+   font-weight: 600;
+ }
+ 
++[data-recharge-workspace] #workspaceCdkUsage[data-state='unused'] {
++  background: var(--success-soft);
++  color: var(--success);
++}
++
++[data-recharge-workspace] #workspaceCdkUsage[data-state='used'] {
++  background: var(--error-soft);
++  color: var(--error-text);
++}
++
++[data-recharge-workspace] #workspaceCdkUsage[data-state='processing'] {
++  background: var(--warning-soft);
++  color: var(--warning-text);
++}
++
+ .recharge-demo-note select {
+   width: auto;
+   min-height: var(--control-height);
+diff --git a/server/monitoring-policy.mjs b/server/monitoring-policy.mjs
+index 480ebd7f5b7579a7ef4de15e311fdc05a599e05b..91dbb3928494d161620b5ce771cd5f93c6abb475 100644
+--- a/server/monitoring-policy.mjs
++++ b/server/monitoring-policy.mjs
+@@ -152,7 +152,7 @@ export function boundedCount(value) {
+ 
+ export function telegramText(item, origin) {
+   const { code, kind, at, scope, count, summary } = item;
+-  if (kind === 'test') return '【ID 业务管理系统】Telegram 渠道测试。此消息不对应真实告警。';
++  if (kind === 'test') return '【AI订阅管理系统】Telegram 渠道测试。此消息不对应真实告警。';
+   const { priority, label } = monitorRules[code];
+   const prefix = kind === 'recovered' ? '已恢复' : priority === 'P0' ? '紧急' : priority === 'P1' ? '告警' : '摘要';
+   const details = summary ? ['成功 ' + summary.success + ' · 失败 ' + summary.failure +
+@@ -162,7 +162,7 @@ export function telegramText(item, origin) {
+   if (count !== null && count !== undefined)
+     details.push((observationLabels[code] || '本次观测') + ' ' + count + (code === 'disk_space' ? '%' : ''));
+   if (code === 'recharge_review') details.push('请核对原任务回执，切勿重复充值。');
+-  return ['【ID 业务管理系统 · ' + prefix + '】' + label, '北京时间 ' + beijingTime.format(at), ...details,
++  return ['【AI订阅管理系统 · ' + prefix + '】' + label, '北京时间 ' + beijingTime.format(at), ...details,
+     '事件编号 ' + item.incidentId, ...(origin ? ['查看监控中心 ' + origin + '/#/monitor'] : [])].join('\n');
+ }
+ 
+diff --git a/server/preview.mjs b/server/preview.mjs
+index a43d7cdc9fba6108e7063565dcc697e00f4b5b59..f9f2902298d3d9117764e68d03f927f5077c9a53 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -50,10 +50,13 @@ import { createLegacyRechargeNotifications } from './monitoring-recharge.mjs';
+ import { probeCodexdaichongRuntime } from '../modules/recharge/codexdaichong/runtime-health.mjs';
+ import { createRechargeEvents } from './recharge-events.mjs';
+ 
+-const publicAssetTypes = new Set(['text/css; charset=utf-8', 'text/javascript; charset=utf-8']);
++const publicAssetTypes = new Set(['text/css; charset=utf-8', 'text/javascript; charset=utf-8', 'image/png']);
+ 
+ const files = new Map([
+   ['index.html', 'text/html; charset=utf-8'],
++  ['brand/ai-subscription-mark.png', 'image/png'],
++  ['brand/favicon-32.png', 'image/png'],
++  ['brand/apple-touch-icon.png', 'image/png'],
+   ['prototype.css', 'text/css; charset=utf-8'],
+   ['design-tokens.css', 'text/css; charset=utf-8'],
+   ['tabs.css', 'text/css; charset=utf-8'],
+@@ -426,8 +429,8 @@ export async function startPreview(
+       )
+       .replace('20261105-bit-login" />', '20261106-local-inventory-settings" />')
+       .replace(
+-        '<title>ID 业务管理 · 新版交互设计</title>',
+-        publicUrl ? '<title>ID 业务管理系统</title>' : '<title>ID 业务管理 · 独立本机测试</title>'
++        '<title>AI订阅管理系统 · 设计预览</title>',
++        publicUrl ? '<title>AI订阅管理系统</title>' : '<title>AI订阅管理系统 · 独立本机测试</title>'
+       )
+       .replace('页面设计预览 · 所有资料均为虚构示例', publicUrl ? '业务管理系统' : '本机业务模式 · 未接入的模块仍为演示');
+     index.body = Buffer.from(localIndex);
+@@ -716,13 +719,10 @@ export async function startPreview(
+       response.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }).end();
+       return;
+     }
+-    if (path === '/favicon.ico') {
+-      response.writeHead(204).end();
+-      return;
+-    }
+     if (publicUrl && path === '/design-preview.html') return response.writeHead(404).end();
+     const asset = assets.get(
+-      path === '/' || path === '/design-preview.html' ? '/index.html' : path
++      path === '/favicon.ico' ? '/brand/favicon-32.png' :
++        path === '/' || path === '/design-preview.html' ? '/index.html' : path
+     );
+     if (!asset) {
+       response.writeHead(404).end();
+@@ -732,7 +732,7 @@ export async function startPreview(
+     if (path === '/mailbox-query') {
+       response.setHeader(
+         'Content-Security-Policy',
+-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
++        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+       );
+     }
+     let body = asset.body;
+@@ -888,8 +888,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
+       microsoftMailboxConfig
+     });
+     console.log(
+-      (publicOrigin ? 'ID 业务管理系统 · 正式站内网监听：' :
+-        databasePath ? 'ID 业务管理系统 · 本机业务模式：' : 'ID 业务管理系统 · 独立新版设计预览：') +
++      (publicOrigin ? 'AI订阅管理系统 · 正式站内网监听：' :
++        databasePath ? 'AI订阅管理系统 · 本机业务模式：' : 'AI订阅管理系统 · 独立新版设计预览：') +
+         url
+     );
+     console.log(databasePath ? '本机数据存储已启用。' : '此入口使用虚构演示资料。');
+diff --git a/test/codexdaichong-gateway.test.mjs b/test/codexdaichong-gateway.test.mjs
+index 593582486590d60bd3d4868490c76de6d9594834..e51941bd30adb07f5942aabd4555a23aa0750eba 100644
+--- a/test/codexdaichong-gateway.test.mjs
++++ b/test/codexdaichong-gateway.test.mjs
+@@ -383,6 +383,48 @@ test('gateway preserves unified-session JSON requests and blocks the retired pro
+   assert.equal(upstreamRequests.length, forwardedCount);
+ });
+ 
++test('invoice queries preserve the Session body and original checker outcome across the gateway and adapter', async t => {
++  const path = '/api/public/subscription/check';
++  const origin = 'https://invoice.example.test';
++  const secret = randomBytes(48).toString('base64url');
++  const body = JSON.stringify({ session: '{"accessToken":"synthetic-invoice-fixture"}', timezone_offset_min: 480 });
++  const accepted = { success: true, data: { plan: 'ChatGPT Plus', hasActiveSubscription: true } };
++  const rejected = { success: false, message: 'Session 无效或已过期，请重新获取 Session' };
++  let reply = { status: 200, json: accepted };
++  let nativeRequests = 0;
++  const engine = await listen(t, async (req, res) => {
++    nativeRequests++;
++    assert.equal(req.method, 'POST');
++    assert.equal(req.url, path);
++    assert.equal(req.headers.cookie, undefined);
++    assert.equal(req.headers.authorization, undefined);
++    const chunks = [];
++    for await (const chunk of req) chunks.push(chunk);
++    assert.equal(Buffer.concat(chunks).toString(), body);
++    res.writeHead(reply.status, { 'Content-Type': 'application/json' });
++    res.end(JSON.stringify(reply.json));
++  });
++  const adapter = await listen(t, createNativeRechargeAdapter({ nativeUrl: engine, secret,
++    getNativeAdminToken: () => { throw new Error('invoice query uses no admin token'); } }).handle);
++  const gateway = await listen(t, createCodexdaichongGateway({
++    upstreamUrl: adapter, publicOrigin: origin, secret,
++    getUnifiedPrincipal: req => req.headers.cookie === 'id=member' ? member : null
++  }).handle);
++  const query = (cookie, from = origin) => fetch(gateway + prefix + path, {
++    method: 'POST', headers: { Origin: from, Cookie: cookie, 'Content-Type': 'application/json' }, body
++  });
++  assert.equal((await query('id=unknown')).status, 401);
++  assert.equal((await query('id=member', 'https://other.example.test')).status, 403);
++  assert.equal(nativeRequests, 0);
++  for (const receipt of [reply, { status: 401, json: rejected }]) {
++    reply = receipt;
++    const response = await query('id=member');
++    assert.equal(response.status, receipt.status);
++    assert.deepEqual(await response.json(), receipt.json);
++  }
++  assert.equal(nativeRequests, 2);
++});
++
+ test('upstream pages retain the signed-in operations without their own login or external runtime assets', async () => {
+   const assets = await loadCodexdaichongAssets();
+   assert.equal(assets.has('/admin-login.html'), false);
+diff --git a/test/local-business.test.mjs b/test/local-business.test.mjs
+index f34f245319173f17085dfaf776818ac63d9b62a0..3f78f7ca8913d9df64c71db39ae89185ce900aab 100644
+--- a/test/local-business.test.mjs
++++ b/test/local-business.test.mjs
+@@ -79,7 +79,7 @@ test('only local-data mode mounts the persistence client, and browser writes mus
+     const home = await fetch(url);
+     const html = await home.text();
+     assert.match(html, /src="\/local-data\.js"/);
+-    assert.match(html, /<title>ID 业务管理 · 独立本机测试<\/title>/);
++    assert.match(html, /<title>AI订阅管理系统 · 独立本机测试<\/title>/);
+     assert.equal((await fetch(url + 'local-data.js')).status, 200);
+     const publicPage = await fetch(url + 'mailbox-query');
+     assert.equal(publicPage.status, 200);
+diff --git a/test/order-statistics-cost.browser.mjs b/test/order-statistics-cost.browser.mjs
+index 9507d10a0fc472fed9bcca07e7e5a47f2ec30499..fe3792b5b07e6f4c89ea1fca62f2237551b6aef9 100644
+--- a/test/order-statistics-cost.browser.mjs
++++ b/test/order-statistics-cost.browser.mjs
+@@ -66,6 +66,68 @@ const fixtures = () => ({
+   settings: { version: 1, data: { costSettings: rules } }
+ });
+ 
++test('订单统计页签共用右侧操作区，切换时表格紧接页签栏', { timeout: 40_000 }, async () => {
++  const browser = await chromium.launch({ headless: true });
++  try {
++    for (const [width, dark, empty] of [[1440, false, false], [901, true, false], [390, true, false], [320, false, true]]) {
++      const context = await browser.newContext({ viewport: { width, height: 900 } });
++      const data = fixtures();
++      if (empty) data.commerce.data.orders = [];
++      const traffic = await interceptDesign(context, { actor, localFixtures: data, skipRechargeAssets: true });
++      const page = await context.newPage();
++      await page.goto(origin + '/#/orders/statistics');
++      if (dark) await toggleDesignTheme(page);
++      const tabs = page.getByRole('tablist', { name: '订单统计视图' });
++      const bar = tabs.locator('..');
++      const actions = bar.locator('[data-page-actions]');
++      const height = (await bar.boundingBox()).height;
++      const sameCenter = (a, b) => Math.abs(a.y + a.height / 2 - b.y - b.height / 2) <= 1;
++      for (const [tab, title] of [['统计概览', '套餐成本'], ['费用拆分', '费用构成'], ['来源订单', ''],
++        ['待核算', ''], ['汇率来源', '订单汇率来源']]) {
++        const active = tabs.getByRole('tab', { name: tab, exact: true });
++        await active.click();
++        await settle(page);
++        const control = title ? actions.getByLabel(`查看${title}说明`) : actions.getByRole('textbox');
++        if (title) await actions.getByRole('heading', { name: title, exact: true }).waitFor();
++        const nav = await tabs.boundingBox(), box = await control.boundingBox();
++        const selected = await active.boundingBox();
++        const settings = await actions.getByRole('button', { name: '费用设置' }).boundingBox();
++        const label = `${width}px ${tab}`;
++        assert.equal(await active.getAttribute('aria-selected'), 'true', label);
++        assert(selected.x >= nav.x - 1 && selected.x + selected.width <= nav.x + nav.width + 1, label);
++        assert(sameCenter(box, settings) && box.x + box.width <= settings.x, label);
++        if (width >= 901) assert(sameCenter(nav, box) && nav.x + nav.width <= box.x, label);
++        else assert(box.height >= 44 && settings.height >= 44, label);
++        assert.equal((await bar.boundingBox()).height, height, label);
++        assert(await bar.evaluate(el => el.nextElementSibling.matches('.table-viewport, .empty-state')), label);
++        const spacing = await spacingSnapshot(page);
++        assert.equal(spacing.overflow, false, label);
++        assert.deepEqual(spacing.findings, [], label);
++      }
++      await tabs.getByRole('tab', { name: '统计概览' }).click();
++      const help = actions.getByLabel('查看套餐成本说明');
++      assert.equal(await actions.locator('details[open]').count(), 0);
++      await help.focus();
++      await help.press('Enter');
++      await actions.getByRole('note').waitFor();
++      assert.equal((await bar.boundingBox()).height, height);
++      await page.keyboard.press('Escape');
++      assert.equal(await actions.locator('details[open]').count(), 0);
++      if (!empty) {
++        await page.locator('table[data-table="commerce-plan-statistics"] tr[data-row-id="GPT:Plus"]')
++          .getByRole('button', { name: '查看订单' }).click();
++        assert.equal((await bar.boundingBox()).height, height);
++        await actions.getByRole('button', { name: '清除定位' }).click();
++        assert.equal(await actions.getByRole('button', { name: '清除定位' }).count(), 0);
++      }
++      assert.deepEqual(traffic.external, []);
++      await context.close();
++    }
++  } finally {
++    await browser.close();
++  }
++});
++
+ test('按套餐独立汇总实收、成本、分摊及费用来源，并用原单汇率复算', { timeout: 80_000 }, async (t) => {
+   const browser = await chromium.launch({ headless: true });
+   t.after(() => browser.close());
+diff --git a/test/recharge-display.browser.mjs b/test/recharge-display.browser.mjs
+index 9368f12ac980daf72c4d36287b8913abb989ba04..dfcd1b43384879326192e2b975bae3c52ad3ea63 100644
+--- a/test/recharge-display.browser.mjs
++++ b/test/recharge-display.browser.mjs
+@@ -4,6 +4,9 @@ import { pathToFileURL } from 'node:url';
+ import { interceptDesign, origin, toggleDesignTheme } from './helpers/offline-design.mjs';
+ 
+ const code = 'KC-OFFLINE-DISPLAY';
++const usedCode = 'KC-OFFLINE-USED';
++const unknownCode = 'KC-OFFLINE-UNKNOWN';
++const delayedCode = 'KC-OFFLINE-DELAYED';
+ const jobKey = 'offline-recharge-display';
+ const email = 'offline-recharge@example.test';
+ const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+@@ -57,15 +60,28 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+       let socketAttempts = 0;
+       let taskReads = 0;
+       let reenterRunningCode = false;
++      let queryStatus = '开通中';
++      const verificationStarted = Promise.withResolvers();
++      const releaseVerification = Promise.withResolvers();
+       let task = { status: 'running', stage: 'payment_details', progress: 25 };
+       let taskAvailable = true;
+       let rejection = mobile ? 'plan-cards' : 'maintenance';
+       page.on('pageerror', (error) => errors.push(error.message));
+       page.on('websocket', () => socketAttempts++);
+-      await page.route(api + 'verify-cdk', (route) => {
+-        verifyCodes.push(route.request().postDataJSON());
++      await page.route(api + 'verify-cdk', async (route) => {
++        const input = route.request().postDataJSON();
++        verifyCodes.push(input);
++        if (input.cdk === usedCode || input.cdk === unknownCode)
++          return route.fulfill({ status: 403, json: {
++            success: false, message: input.cdk === usedCode ? '该 CDK 已使用' : '无效 CDK'
++          } });
+         const data = { plan_type: 'plus', plan_label: 'Plus' };
+         if (reenterRunningCode) Object.assign(data, { status: 'processing', jobKey });
++        if (input.cdk === delayedCode) {
++          verificationStarted.resolve();
++          await releaseVerification.promise;
++          return route.fulfill({ json: { success: true, data } }).catch(() => {});
++        }
+         return route.fulfill({ json: { success: true, data } });
+       });
+       await page.route(api + 'run-process', (route) => {
+@@ -86,9 +102,10 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+           ? route.fulfill({ json: { success: true, data: { jobKey, ...task } } })
+           : route.fulfill({ status: 503, json: { success: false } });
+       });
+-      await page.route(api + 'cdk/query?*', (route) =>
+-        route.fulfill({ json: { success: true, data: { status: '开通中', planLabel: 'Plus', jobKey } } })
+-      );
++      await page.route(api + 'cdk/query?*', (route) => route.fulfill({ json: { success: true, data: {
++        status: queryStatus, planLabel: 'Plus', jobKey: queryStatus === '开通中' ? jobKey : null,
++        usedAt: queryStatus === '已使用' ? '2026-11-13 12:00:00' : null
++      } } }));
+       await page.route(api + 'cdk/query-batch', (route) =>
+         route.fulfill({
+           json: {
+@@ -108,6 +125,7 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+       const clearCode = frame.getByRole('button', { name: '清空兑换码' });
+       const clearAccount = frame.getByRole('button', { name: '清空账号资料' });
+       const submit = frame.locator('#startBtn');
++      const usage = frame.locator('#workspaceCdkUsage');
+       const status = frame.locator('#statusMessage');
+       const stage = frame.locator('#taskProgressText');
+       const hint = frame.locator('#taskProgressHint');
+@@ -145,6 +163,7 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+       await press(pasteCode);
+       await press(frame.locator('#redeemBtn'));
+       await frame.locator('#workspaceVerifiedPlan').getByText(/Plus/).waitFor();
++      await waitForText(frame.locator('.workspace-code-result'), '未使用');
+       assert.deepEqual(verifyCodes, [{ cdk: code }]);
+       assert.equal(await pasteCode.isVisible(), false);
+       await clipboard(account);
+@@ -166,6 +185,7 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+ 
+       await press(submit);
+       await status.getByText(mobile ? /该套餐暂无可用银行卡/ : /系统维护中，充值任务未启动/).waitFor();
++      await waitForText(frame.locator('.workspace-code-result'), '未使用');
+       assert.equal(await accountInput.inputValue(), account);
+       assert.equal(await submit.isEnabled(), true);
+       assert.deepEqual(submissions, [{ cdk: code, session: account }]);
+@@ -175,6 +195,7 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+       await press(submit);
+       await waitForText(stage, '正在填写支付资料');
+       await waitForText(title, '开通中');
++      await waitForText(frame.locator('.workspace-code-result'), '开通中');
+       assert.equal(await frame.locator('#taskProgressPercent').textContent(), '25%');
+       assert.equal(await frame.locator('#statusMessage').isVisible(), false);
+       assert.equal(await accountInput.inputValue(), '');
+@@ -207,6 +228,8 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+         : { status: 'success', renewalUnconfirmed: true, progress: 100, message: 'private diagnostic fixture' };
+       await advancePoll();
+       await waitForText(title, mobile ? '开通结果待核对' : '开通成功');
++      if (mobile) assert(await usage.isHidden());
++      else await waitForText(frame.locator('.workspace-code-result'), '已使用');
+       assert.equal(await frame.locator('#taskProgressPercent').textContent(), mobile ? '99%' : '100%');
+       if (!mobile) await hint.getByText(/自动续订取消状态未确认/).waitFor();
+       assert.equal(await frame.getByText('private diagnostic fixture').count(), 0);
+@@ -220,6 +243,11 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+       await press(frame.locator('#queryBtn'));
+       await waitForText(frame.locator('.query-result-card'), '正在确认订阅状态');
+       assert.equal(taskReads, readsBeforeQuery + 1);
++      for (const value of ['未使用', '已使用']) {
++        queryStatus = value;
++        await press(frame.locator('#queryBtn'));
++        await waitForText(frame.locator('.query-result-card'), value);
++      }
+       await press(frame.getByRole('tab', { name: '批量查询', exact: true }));
+       await frame.locator('#batchQueryInput').fill(code);
+       await press(frame.locator('#batchQueryBtn'));
+@@ -228,12 +256,26 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+       await press(frame.getByRole('button', { name: '自助充值', exact: true }));
+       await waitForText(title, mobile ? '开通结果待核对' : '开通成功');
+ 
++      await press(frame.locator('#backToStep1'));
++      assert(await usage.isHidden());
++      await codeInput.fill(usedCode);
++      await press(frame.locator('#redeemBtn'));
++      await waitForText(frame.locator('.workspace-code-result'), '已使用');
++      assert(await accountInput.isDisabled());
++      await codeInput.fill(unknownCode);
++      assert(await usage.isHidden());
++      await press(frame.locator('#redeemBtn'));
++      await waitForText(status, '无效 CDK');
++      assert(await usage.isHidden());
++      assert(await accountInput.isDisabled());
++
+       if (!mobile) {
+         await page.reload();
+         reenterRunningCode = true;
+         await codeInput.fill(code);
+         await press(frame.locator('#redeemBtn'));
+         await waitForText(stage, '正在确认订阅状态');
++        await waitForText(frame.locator('.workspace-code-result'), '开通中');
+         assert.equal(await submit.isDisabled(), true);
+         assert.equal(submissions.length, 2);
+ 
+@@ -248,7 +290,24 @@ test('recharge shortcuts and server-reported progress work on desktop and touch
+         assert.equal(await accountInput.inputValue(), '');
+         assert.equal(await submit.isDisabled(), true);
+         assert.equal(await pasteAccount.isDisabled(), true);
++        assert(await usage.isHidden());
+         assert.equal(submissions.length, 3);
++
++        await press(frame.locator('#backToStep1'));
++        await codeInput.fill(delayedCode);
++        try {
++          await press(frame.locator('#redeemBtn'));
++          await verificationStarted.promise;
++          await page.evaluate(() => { location.hash = '#/overview'; });
++          await page.locator('#main[data-layout-route="overview"]').waitFor();
++        } finally {
++          releaseVerification.resolve();
++        }
++        await page.evaluate(() => { location.hash = '#/workspace/recharge'; });
++        await pasteCode.waitFor();
++        assert.equal(await codeInput.inputValue(), '');
++        assert(await usage.isHidden());
++        assert(await accountInput.isDisabled());
+       }
+       assert.deepEqual(errors, []);
+       assert.deepEqual(routes.external, []);
+diff --git a/test/shared-layout.browser.mjs b/test/shared-layout.browser.mjs
+index d6d35721042313a925d0d9c610b3aca559ce3b3f..a5f8381a2eaba7c31f7cf516a588e1630b5f448e 100644
+--- a/test/shared-layout.browser.mjs
++++ b/test/shared-layout.browser.mjs
+@@ -532,9 +532,66 @@ test('shared layouts preserve alignment, readable controls and stable navigation
+       assert(Math.abs(batch.gap) <= 2 && batch.height >= 400 && !batch.overflow, JSON.stringify(batch));
+       await frame().getByRole('tab', { name: '单个查询', exact: true }).click();
+ 
++      await select('checkout_debug');
++      const checkout = frame().locator('#checkout_debug.active');
++      const checkoutBounds = () => checkout.evaluate(node => {
++        const rect = element => element.getBoundingClientRect().toJSON();
++        const parameters = node.querySelector('#checkout_session_input').closest('.panel');
++        const reader = node.querySelector('.runtime-log-pre-wrap');
++        const logs = reader.closest('.panel');
++        const titleTop = panel => {
++          const range = document.createRange();
++          range.selectNodeContents(panel.querySelector('h2').firstChild);
++          return range.getBoundingClientRect().top;
++        };
++        return {
++          width: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth,
++          parameters: rect(parameters), logs: rect(logs), reader: rect(reader),
++          result: rect(node.querySelector('#checkout_result_box')),
++          titleGap: Math.abs(titleTop(parameters) - titleTop(logs)),
++          scrolls: reader.scrollHeight > reader.clientHeight
++        };
++      });
++      for (const viewport of [desktop, { width: 390, height: 844 }]) {
++        await page.setViewportSize(viewport);
++        for (const dark of [false, true]) {
++          await theme(dark);
++          await checkout.evaluate(() => window.clearCheckoutDebugForm());
++          await settled();
++          const idle = await checkoutBounds();
++          assert(!idle.overflow && idle.reader.height >= 200, JSON.stringify(idle));
++          if (idle.width >= 1024) {
++            assert(idle.logs.right + 15 <= idle.parameters.left, '运行日志应独占左列');
++            assert(Math.abs(idle.logs.top - idle.parameters.top) <= 1 && idle.titleGap <= 1,
++              '两列卡片及实际标题文字应对齐');
++          } else {
++            assert(idle.logs.top >= idle.parameters.bottom + 8, '窄屏日志应排在参数下方');
++          }
++          await checkout.evaluate(() => window.renderCheckoutDebugStatus({
++            status: 'running', email: 'layout@example.test', screenshots: []
++          }));
++          await settled();
++          const running = await checkoutBounds();
++          assert(Math.abs(running.result.left - running.parameters.left) <= 1 &&
++            Math.abs(running.result.width - running.parameters.width) <= 1 &&
++            running.result.top >= running.parameters.bottom + 8, '任务状态应在参数下方并与其等宽');
++          await checkout.locator('#checkout_debug_log_pre').evaluate(node => {
++            node.textContent = Array.from({ length: 120 }, (_, i) =>
++              `离线调试日志 ${i + 1}：${'长日志内容 '.repeat(24)}`).join('\n');
++          });
++          await settled();
++          const populated = await checkoutBounds();
++          assert(!populated.overflow && populated.scrolls, '长日志应在独立阅读区内滚动');
++          assert.deepEqual(populated.reader, running.reader, '日志增长不能改变阅读区尺寸');
++          await noOverflow();
++        }
++      }
++      await checkout.evaluate(() => window.clearCheckoutDebugForm());
++      await page.setViewportSize(desktop);
++      await theme(false);
++
+       for (const [view, selector, minimum] of [
+         ['dashboard', '#dashboard.active', 700],
+-        ['checkout_debug', '#checkout_debug.active .runtime-log-pre-wrap', 270],
+         ['cancel_renewal', '#cancel_renewal.active #cancel_renewal_session', 550],
+         ['runtime_logs', '#runtime_logs.active .runtime-log-pre-wrap', 650]
+       ]) {
+diff --git a/test/subscription-management.browser.mjs b/test/subscription-management.browser.mjs
+index 7166627c6de5bfa83ac9d1b643a2b08c591875e4..14b33c8b87442467c44a8cb2832857879bfa9374 100644
+--- a/test/subscription-management.browser.mjs
++++ b/test/subscription-management.browser.mjs
+@@ -306,6 +306,46 @@ test('到期读取失败时保留上次列表，重试后账号进入已过期',
+   assert.equal(reads, afterArchive, '已到期时长跨小时只更新界面');
+ });
+ 
++test('已开通历史订阅按登记的到期日期显示时长', { timeout: 20_000 }, async t => {
++  const runtime = process.env.ID_RECHARGE_QA_PLAYWRIGHT;
++  const { chromium } = await import(runtime ? pathToFileURL(runtime).href : 'playwright');
++  const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
++  t.after(() => browser.close());
++  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
++  await interceptDesign(context, { localFixtures: {}, actor, skipRechargeAssets: true });
++  const now = '2026-11-13T10:00:00Z';
++  const pastExpiry = '2026-11-10 14:30';
++  const samples = [
++    ['past', { status: 'opened', expiry: pastExpiry }, '已到期 3 天 3 小时'],
++    ['future', { status: 'opened', expiry: '2026-11-14 20:30' }, '剩余 1 天 2 小时'],
++    ['undated', { status: 'opened' }, '到期待核对'],
++    ['reversed', { status: 'opened', start: '2026-11-11 14:30', expiry: pastExpiry }, '到期待核对'],
++    ['pending', { status: 'pending', expiry: pastExpiry }, '—'],
++    ['ended', { status: 'ended', expiry: pastExpiry }, '—']
++  ];
++  const items = samples.map(([id, cycle]) => ({ id, product: 'GPT', account: `${id}@example.test`, status: cycle.status,
++    series: [{ key: 'gpt', plan: 'Plus', ...cycle }], history: [], queryCode: {} }));
++  let reads = 0;
++  await context.route('**/api/local/subscriptions/list', route => {
++    reads++;
++    return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20, counts: {},
++      revision: 'legacy-expiry', now } });
++  });
++  const page = await context.newPage();
++  await page.clock.install({ time: new Date(now) });
++  await page.goto(origin + '/#/subscriptions/gpt');
++  const list = page.locator('#subscription-list');
++  const row = id => list.locator(`tr[data-row-id="${id}"]`);
++  const days = id => row(id).locator('[data-column="days"]');
++  await row('past').waitFor();
++  for (const [id, , expected] of samples) assert.equal(await days(id).innerText(), expected, id);
++  assert.equal(await row('past').locator('[data-column="status"]').innerText(), '已开通');
++  const before = reads;
++  await page.clock.fastForward(31 * 60_000);
++  await days('past').getByText('已到期 3 天 4 小时', { exact: true }).waitFor();
++  assert.equal(reads, before, '跨小时只更新已到期时长');
++});
++
+ test('账号管理保留注册国家和操作人，未开通库存不会给新订单预填归属', { timeout: 30_000 }, async t => {
+   const runtime = process.env.ID_RECHARGE_QA_PLAYWRIGHT;
+   const { chromium } = await import(runtime ? pathToFileURL(runtime).href : 'playwright');
+diff --git a/test/local-auth-layout.browser.mjs b/test/local-auth-layout.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7391aac76da4714fe0972a3a27748c230310522e
+--- /dev/null
++++ b/test/local-auth-layout.browser.mjs
+@@ -0,0 +1,160 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { readFile, mkdir, writeFile } from 'node:fs/promises';
++import { pathToFileURL } from 'node:url';
++import { join, relative, isAbsolute } from 'node:path';
++import { interceptDesign, origin, root } from './helpers/offline-design.mjs';
++
++test('paper login keeps fields, setup, errors and pending submits usable across viewport sizes', { timeout: 90_000 }, async t => {
++  assert(process.env.ID_RECHARGE_QA_PLAYWRIGHT, '请指定已有 Playwright 模块入口');
++  const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  const context = await browser.newContext({ serviceWorkers: 'block' });
++  const requests = await interceptDesign(context, { localFixtures: {}, skipRechargeAssets: true });
++  let setup = false, loginCalls = 0, pending;
++  const errors = [], rows = [];
++  const output = process.env.ID_AUTH_QA_OUTPUT;
++  if (output) {
++    const path = relative(root, output);
++    assert(!path.startsWith('..') && !isAbsolute(path), '验收输出必须位于本项目内');
++    await mkdir(output, { recursive: true });
++    await writeFile(join(output,'layout-result.json'),JSON.stringify({passed:false,status:'running'}));
++  }
++  await context.route(url => url.origin === origin && url.pathname === '/', async route => {
++    let html = await readFile(join(root, 'frontend/index.html'), 'utf8');
++    html = html.replace('<head>', '<head><meta name="id-local-auth" content="required">' +
++      (setup ? '<meta name="id-local-admin-setup" content="setup@example.test">' : '') +
++      '<link rel="stylesheet" href="/local-auth.css">')
++      .replace('    <script src="./prototype.js', '    <script src="/local-auth.js" defer></script>\n    <script src="./prototype.js');
++    await route.fulfill({ body: html, contentType: 'text/html' });
++  });
++  await context.route('**/api/local/auth/login', async route => {
++    loginCalls++;
++    if (pending) await pending.promise;
++    await route.fulfill({ status: 401, json: { error: '邮箱或密码不正确，请核对后重试。' } });
++  });
++  const page = await context.newPage();
++  page.setDefaultTimeout(6000);
++  page.on('pageerror', error => errors.push(error.message));
++  const geometry = () => page.evaluate(() => {
++    const box = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
++    const input = document.querySelector('#local-auth-email');
++    return { overflow: document.documentElement.scrollWidth > innerWidth,
++      header: box('.local-auth-header'), brand: box('.local-auth-brand'), badge: box('.local-auth-badge'),
++      form: box('.local-auth-card'), footer: box('.local-auth-footer'), submit: box('.local-auth-form button[type="submit"]'),
++      inputs: [...document.querySelectorAll('.local-auth-form input:not([type="checkbox"])')]
++        .map(input => ({ id: input.id, ...input.getBoundingClientRect().toJSON() })),
++      palette: { background: getComputedStyle(document.querySelector('#local-auth-gate')).backgroundColor,
++        surface: getComputedStyle(input).backgroundColor,
++        text: getComputedStyle(input).color, placeholder: getComputedStyle(input, '::placeholder').color,
++        footer: getComputedStyle(document.querySelector('.local-auth-footer')).color,
++        borders: [...document.querySelectorAll('.local-auth-form input:not([type="checkbox"])')]
++          .map(input => getComputedStyle(input).borderBottomColor) } };
++  });
++  const contrast = (a, b) => {
++    const luminance = value => {
++      const values = value.match(/[\d.]+/g).slice(0,3).map(Number).map(value => value / 255)
++        .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
++      return values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722;
++    };
++    const x = luminance(a), y = luminance(b);
++    return (Math.max(x,y) + 0.05) / (Math.min(x,y) + 0.05);
++  };
++  const check = async label => {
++    const bounds = await geometry();
++    assert.equal(bounds.overflow, false, label);
++    assert(bounds.brand.right + 8 <= bounds.badge.left, label + ': header overlap');
++    assert(bounds.form.top >= bounds.header.bottom + 20, label + ': form overlaps header');
++    assert(bounds.footer.top >= bounds.form.bottom + 20, label + ': footer overlaps form');
++    assert(bounds.submit.left >= 0 && bounds.submit.right <= page.viewportSize().width, label + ': clipped submit');
++    assert(bounds.inputs.every(input => input.width >= 180 && input.height >= 44), label + ': field size');
++    assert(contrast(bounds.palette.text, bounds.palette.surface) >= 4.5, label + ': input text contrast');
++    assert(contrast(bounds.palette.placeholder, bounds.palette.surface) >= 4.5, label + ': placeholder contrast');
++    assert(contrast(bounds.palette.footer, bounds.palette.background) >= 4.5, label + ': footer contrast');
++    assert(bounds.palette.borders.every(color => contrast(color, bounds.palette.surface) >= 3), label + ': input border contrast ' + JSON.stringify(bounds.palette));
++    assert.equal(await page.locator('.local-auth-brand-name').textContent(), 'AI订阅管理系统');
++    assert.equal(await page.getByRole('button', { name: setup ? '设置密码并登录' : '登录', exact: true }).count(), 1);
++    for (const button of await page.locator('.local-auth-password-toggle').all()) {
++      const box = await button.boundingBox();
++      assert(box.width >= 44 && box.height >= 44, label + ': password toggle target');
++    }
++    return bounds;
++  };
++  for (const mode of ['login', 'setup']) {
++    setup = mode === 'setup';
++    for (const width of [1440,1024,901,900,768,390,320]) for (const theme of ['light','dark']) {
++      const height = width <= 900 ? 844 : 960;
++      await page.setViewportSize({ width, height });
++      await page.goto(origin + '/');
++      await page.locator('#local-auth-email').waitFor();
++      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
++      await page.evaluate(async () => { await document.fonts.ready; await document.querySelector('.local-auth-mark').decode(); });
++      await page.evaluate(() => Promise.all(document.getAnimations().filter(animation =>
++        animation.effect.getComputedTiming().endTime !== Infinity).map(animation => animation.finished.catch(() => {}))));
++      // Scroll separately when required; geometry checks measure the same document position.
++      await page.evaluate(() => scrollTo(0,0));
++      const bounds = await check(`${mode} ${width} ${theme}`);
++      assert.equal(await page.locator('.local-auth-story').isVisible(), width > 900);
++      if (setup) {
++        assert.equal(await page.locator('#local-auth-email').inputValue(), 'setup@example.test');
++        assert(await page.locator('#local-auth-email').evaluate(input => input.readOnly));
++        assert.equal(await page.locator('#local-auth-confirmation').count(), 1);
++      } else assert.equal(await page.locator('#local-auth-confirmation').count(), 0);
++      const help = page.getByLabel('查看' + (setup ? '设置本机管理员密码' : '登录工作台') + '说明');
++      await help.scrollIntoViewIfNeeded();
++      const before = await page.locator('#local-auth-email').boundingBox();
++      assert.equal(await page.locator('.local-auth-card .title-help').getAttribute('open'), null);
++      await help.click();
++      assert.notEqual(await page.locator('.local-auth-card .title-help').getAttribute('open'), null);
++      assert.deepEqual(await page.locator('#local-auth-email').boundingBox(), before);
++      await page.keyboard.press('Escape');
++      assert.equal(await page.locator('.local-auth-card .title-help').getAttribute('open'), null);
++      await page.locator('#local-auth-password').fill('layout-fixture-only');
++      await page.locator('.local-auth-password-toggle').first().press('Enter');
++      assert.equal(await page.locator('#local-auth-password').getAttribute('type'), 'text');
++      await page.locator('.local-auth-password-toggle').first().press('Enter');
++      assert.equal(await page.locator('#local-auth-password').getAttribute('type'), 'password');
++      await page.locator('#local-auth-password').fill('');
++      await page.locator('.local-auth-header').click({ position: { x: 3, y: 3 } });
++      await page.evaluate(() => scrollTo(0,0));
++      if (output && (width === 1440 || width === 390))
++        await page.screenshot({ path: join(output, `${mode}-${width}-${theme}.png`), fullPage: true });
++      rows.push({ mode,width,theme,...bounds });
++    }
++  }
++  setup = false;
++  for (const width of [1440,390,320]) for (const theme of ['light','dark']) {
++    await page.setViewportSize({ width, height: width > 900 ? 960 : 844 });
++    await page.goto(origin + '/?auth_reason=expired');
++    await page.locator('#local-auth-password').waitFor();
++    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
++    assert.equal(await page.locator('.local-auth-reason').textContent(), '登录已到期，请重新登录。');
++    await page.locator('#local-auth-email').fill('layout@example.test');
++    await page.locator('#local-auth-password').fill('layout-fixture-only');
++    pending = Promise.withResolvers();
++    const previous = loginCalls;
++    const submit = page.locator('.local-auth-form button[type="submit"]');
++    await submit.click();
++    await page.waitForFunction(() => document.querySelector('.local-auth-form').getAttribute('aria-busy') === 'true');
++    assert(await submit.isDisabled());
++    assert.equal(await submit.textContent(), '正在登录…');
++    await page.locator('.local-auth-form').dispatchEvent('submit');
++    pending.resolve();
++    await page.locator('.local-auth-error:not([hidden])').waitFor();
++    pending = undefined;
++    assert.equal(loginCalls, previous + 1, 'pending submit must not duplicate login');
++    assert.equal(await page.locator('#local-auth-password').inputValue(), '');
++    assert.equal(await page.locator('#local-auth-email').inputValue(), 'layout@example.test');
++    assert.equal(await submit.isDisabled(), false);
++    assert.equal(await submit.textContent(), '登录');
++    const bounds = await check(`error ${width} ${theme}`);
++    if (output && width === 390)
++      await page.screenshot({path:join(output,`error-${width}-${theme}.png`),fullPage:true});
++    rows.push({mode:'error',width,theme,...bounds});
++  }
++  assert.deepEqual(errors,[]);
++  assert.deepEqual(requests.external,[]);
++  assert.deepEqual(requests.unavailable,[]);
++  if(output) await writeFile(join(output,'layout-result.json'),JSON.stringify({passed:true,cases:rows.length,errors,rows},null,2));
++});
+diff --git a/test/recharge-invoice-subscription.browser.mjs b/test/recharge-invoice-subscription.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..df4efe90e3a7f41fe42a49f2901cc0c149dd2463
+--- /dev/null
++++ b/test/recharge-invoice-subscription.browser.mjs
+@@ -0,0 +1,107 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { pathToFileURL } from 'node:url';
++import { interceptDesign, origin } from './helpers/offline-design.mjs';
++
++const prefix = '/integrations/codexdaichong';
++const account = id => JSON.stringify({ user: { email: id + '@example.test' }, accessToken: syntheticToken(id) });
++
++function syntheticToken(id, remaining = 3600) {
++  const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
++  return [encode({ alg: 'RS256' }), encode({ sub: id, exp: Math.floor(Date.now() / 1000) + remaining }), 'synthetic'].join('.');
++}
++
++test('invoice query follows the currently pasted Session and renders only the original successful reply', { timeout: 30_000 }, async t => {
++  const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
++  const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
++  t.after(() => browser.close());
++
++  for (const width of [1440, 390]) await t.test(`${width}px`, async t => {
++    const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
++    t.after(() => page.close());
++    const { external, unavailable } = await interceptDesign(page.context());
++    const errors = [], requests = [];
++    page.on('pageerror', error => errors.push(error.message));
++    page.setDefaultTimeout(5000);
++    const old = { start: Promise.withResolvers(), release: Promise.withResolvers() };
++    const rejected = { status: 401, json: { success: false, message: 'Session 无效或已过期，请重新获取 Session' } };
++    const successful = { success: true, data: {
++      hasActiveSubscription: true, plan: 'ChatGPT Plus', email: 'new@example.test', expiresAtDisplay: '2026-12-13 18:00',
++      billingPageUrl: 'https://unexpected.example.test/'
++    } };
++    let response = rejected;
++    await page.route(origin + prefix + '/api/public/subscription/check', async route => {
++      const request = route.request();
++      assert.equal(request.method(), 'POST');
++      assert.equal(request.headers().origin, origin);
++      const payload = request.postDataJSON();
++      requests.push(payload);
++      if (JSON.parse(payload.session).user.email === 'old@example.test') {
++        old.start.resolve();
++        await old.release.promise;
++        await route.fulfill(rejected).catch(() => {});
++      } else await route.fulfill(response);
++    });
++
++    await page.goto(origin + prefix + '/subscription');
++    const input = page.locator('#sessionInput');
++    const submit = page.locator('#checkBtn');
++    const status = page.locator('#statusMessage');
++    const results = page.locator('#resultSection');
++    const billing = page.getByRole('link', { name: '打开 OpenAI 账单页面' });
++    const chatgptLink = status.getByRole('link', { name: '打开 ChatGPT', exact: true });
++    const previousSession = account('rejected');
++    const oldSession = account('old');
++    const newSession = account('new');
++    const show = message => status.getByText(message).waitFor();
++    assert(await billing.isVisible());
++
++    await input.fill(JSON.stringify({ accessToken: syntheticToken('expired', -3600) }));
++    await submit.click();
++    await show('accessToken 已过期');
++    assert.equal(requests.length, 0);
++    assert(await chatgptLink.isHidden());
++
++    await input.fill(previousSession);
++    assert(await status.isHidden());
++    await submit.click();
++    await show('请在 ChatGPT 退出并重新登录，再点「获取 Session」');
++    assert(await chatgptLink.isVisible());
++    assert.equal(await chatgptLink.getAttribute('href'), 'https://chatgpt.com/');
++    assert(await results.isHidden());
++    assert(await billing.isVisible());
++    assert.equal(await input.inputValue(), previousSession);
++
++    await input.fill(oldSession);
++    assert(await chatgptLink.isHidden());
++    try {
++      await submit.click();
++      await old.start.promise;
++      assert(await submit.isDisabled());
++      response = { json: successful };
++      await input.fill(newSession);
++      assert(await submit.isEnabled());
++      assert(await status.isHidden());
++      await submit.click();
++      await results.getByText('ChatGPT Plus', { exact: true }).waitFor();
++    } finally { old.release.resolve(); }
++    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
++    assert(await status.isHidden());
++    assert(await results.getByText('new@example.test', { exact: true }).isVisible());
++    assert.equal(await billing.getAttribute('href'), 'https://chatgpt.com/account/manage');
++    assert.deepEqual(requests.map(({ session }) => session), [previousSession, oldSession, newSession]);
++    assert(requests.every(request => Object.keys(request).length === 2 && Number.isFinite(request.timezone_offset_min)));
++
++    response = { status: 401, json: { success: false, message: '请通过统一账号登录' } };
++    await submit.click();
++    await show('ID 系统登录已失效');
++    assert(await chatgptLink.isHidden());
++    assert.equal(await input.inputValue(), '');
++    assert(await results.isHidden());
++    assert(await billing.isVisible());
++    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
++    assert.deepEqual(errors, []);
++    assert.deepEqual(external, []);
++    assert.deepEqual(unavailable, []);
++  });
++});
+diff --git a/test/recharge-server-diagnostic.browser.mjs b/test/recharge-server-diagnostic.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..32e4130025f859267de0b9460c45d9b07ca0427c
+--- /dev/null
++++ b/test/recharge-server-diagnostic.browser.mjs
+@@ -0,0 +1,135 @@
++import assert from 'node:assert/strict';
++import { mkdir } from 'node:fs/promises';
++import { join } from 'node:path';
++import test from 'node:test';
++import { pathToFileURL } from 'node:url';
++import { interceptDesign, origin, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
++
++test('server direct diagnostic compares the live exit, plan and full proxy pool without submitting a checkout', { timeout: 40_000 }, async t => {
++  const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
++  const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
++  t.after(() => browser.close());
++  const output = process.env.ID_LAYOUT_QA_OUTPUT;
++  if (output) await mkdir(output, { recursive: true });
++  const path = '/integrations/codexdaichong/api/admin/recharge-routing';
++
++  for (const [width, dark] of [[1440, false], [390, true]]) await t.test(`${width}px ${dark ? 'dark' : 'light'}`, async t => {
++    const page = await browser.newPage({ viewport: { width, height: 1000 }, serviceWorkers: 'block' });
++    t.after(() => page.close());
++    const { external, unavailable, handle } = await interceptDesign(page.context(), { localFixtures: {} });
++    const errors = [], writes = [];
++    let countryCode = 'JP', proxyLabels = [], failedProbe = false, failedRead = false;
++    let deferred;
++    page.on('pageerror', error => errors.push(error.message));
++    page.setDefaultTimeout(7000);
++    await page.route('**/integrations/codexdaichong/api/**', async route => {
++      const request = route.request();
++      const pathname = new URL(request.url()).pathname;
++      if (request.method() === 'POST' && pathname === path + '/check-local') {
++        writes.push({ pathname, body: request.postData() });
++        const pending = deferred;
++        if (pending) {
++          pending.started.resolve();
++          await pending.release.promise;
++        }
++        return route.fulfill(failedProbe ? { status: 503, json: { success: false, message: 'fixture failure' } } : {
++          json: { success: true, ok: true, countryCode, ip: '8.8.8.8', checkedAt: '2026-11-13T08:16:38Z' }
++        }).catch(error => { if (!pending) throw error; });
++      }
++      if (request.method() !== 'GET') {
++        writes.push({ pathname, body: request.postData() });
++        return route.abort();
++      }
++      if (pathname !== path) return handle(route);
++      if (failedRead) return route.fulfill({ status: 503, json: { success: false } });
++      return route.fulfill({ json: {
++        success: true, version: 1, audit: [], auditCount: 0, checks: [], proxyLabels,
++        regions: { PH: { label: '菲律宾', currency: 'PHP' }, EG: { label: '埃及', currency: 'EGP' } },
++        plans: { plus: 'PH', pro100: 'EG', pro200: 'PH', pro500: 'EG' },
++        proxyCountries: [{ code: 'JP', name: '日本' }, { code: 'PH', name: '菲律宾' }, { code: 'EG', name: '埃及' }]
++      } });
++    });
++
++    await page.goto(origin + '/#/online-recharge/chatgpt');
++    const select = view => page.locator(`button[data-view="${view}"]`).click();
++    await select('checkout_debug');
++    const frame = page.frameLocator('.recharge-integration__content iframe:not([hidden])');
++    const panel = frame.locator('#checkout-server-diagnostic');
++    const button = panel.getByRole('button', { name: '检测服务器直连', exact: true });
++    const result = panel.getByRole('status');
++    const expectResult = message => result.filter({ hasText: message }).waitFor();
++    const start = () => panel.locator('#checkout-server-check').click();
++    const bounds = () => panel.evaluate(node => {
++      const box = node.getBoundingClientRect();
++      const toolbar = node.querySelector('.checkout-server-toolbar').getBoundingClientRect();
++      return { left: box.left, width: box.width, top: box.top, toolbarHeight: toolbar.height };
++    });
++    await panel.getByText('菲律宾（PH）／PHP', { exact: true }).waitFor();
++    await expectResult('尚未检测服务器出口');
++    assert.deepEqual(writes, [], '进入页面不能自动探测');
++    if (dark) await toggleDesignTheme(page);
++    await settle(page);
++    const help = panel.locator('.title-help summary');
++    const before = await bounds();
++    assert.equal(await panel.locator('.title-help').getAttribute('open'), null);
++    await help.click();
++    assert.notEqual(await panel.locator('.title-help').getAttribute('open'), null);
++    assert.deepEqual(await bounds(), before, '说明浮层不应挤动内容');
++    await help.press('Escape');
++    assert.equal(await panel.locator('.title-help').getAttribute('open'), null);
++
++    deferred = { started: Promise.withResolvers(), release: Promise.withResolvers() };
++    try {
++      await start();
++      await deferred.started.promise;
++      await expectResult('正在检测服务器出口');
++      assert(await panel.locator('#checkout-server-check').isDisabled());
++      assert.equal(await panel.getAttribute('aria-busy'), 'true');
++    } finally { deferred.release.resolve(); deferred = undefined; }
++    await expectResult('出口国家不符，套餐要求菲律宾（PH）');
++    assert.match(await panel.locator('#checkout-server-exit').textContent(), /日本（JP）/);
++    assert.equal(await panel.locator('#checkout-server-pool').textContent(), '0 条');
++    assert.equal(await frame.locator('#checkout_session_input').inputValue(), '');
++    assert.equal(await writes.length, 1);
++    if (output) await page.screenshot({ path: join(output, `direct-${width}-${dark ? 'dark' : 'light'}.png`), fullPage: true });
++    assert(await panel.evaluate(node => node.ownerDocument.documentElement.scrollWidth <= innerWidth));
++
++    countryCode = 'PH';
++    await button.click();
++    await expectResult('本次检测符合直连条件');
++    await frame.locator('#checkout_plan_type').selectOption('pro100');
++    await expectResult('出口国家不符，套餐要求埃及（EG）');
++    await frame.locator('#checkout_plan_type').selectOption('plus');
++    proxyLabels = [{ proxyId: 8, countryCode: null }];
++    await start();
++    await expectResult('代理池非空，当前规则不允许直连');
++    assert.equal(await panel.locator('#checkout-server-pool').textContent(), '1 条');
++
++    failedProbe = true;
++    await start();
++    await expectResult('上方保留上次成功结果');
++    assert.match(await panel.locator('#checkout-server-exit').textContent(), /菲律宾（PH）/);
++    failedProbe = false;
++    failedRead = true;
++    await start();
++    await expectResult('暂时无法判断直连条件');
++    failedRead = false;
++
++    deferred = { started: Promise.withResolvers(), release: Promise.withResolvers() };
++    try {
++      await start();
++      await deferred.started.promise;
++      await select('dashboard');
++      await frame.locator('#dashboard.active').waitFor();
++    } finally { deferred.release.resolve(); deferred = undefined; }
++    await select('checkout_debug');
++    await expectResult('尚未检测服务器出口');
++    assert(await button.isEnabled());
++    assert.equal(writes.length, 6);
++    assert(writes.every(({ pathname, body }) => pathname === path + '/check-local' && body === null),
++      '诊断只发送无请求体的服务器检测，不提交 Session、任务或配置');
++    assert.deepEqual(errors, []);
++    assert.deepEqual(external, []);
++    assert.deepEqual(unavailable, []);
++  });
++});

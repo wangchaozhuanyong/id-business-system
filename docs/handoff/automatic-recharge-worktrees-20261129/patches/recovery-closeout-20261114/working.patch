@@ -1,0 +1,1302 @@
+diff --git a/deploy/recharge-core/scheduled-backup.py b/deploy/recharge-core/scheduled-backup.py
+index b8274123870b9f4303ef2f7b2238db0fe833a45b..b390a8ec8264b56765b4736f5d7f66078e2cf0da 100644
+--- a/deploy/recharge-core/scheduled-backup.py
++++ b/deploy/recharge-core/scheduled-backup.py
+@@ -7,6 +7,7 @@ import json
+ import os
+ from pathlib import Path
+ import re
++import runpy
+ import secrets
+ import stat
+ import subprocess
+@@ -19,6 +20,7 @@ PREFIX = 'mysql/daily/independent-recharge'
+ NATIVE = 'id-business-independent-recharge-native'
+ MANIFEST = 'manifest.json'
+ KEY_WRAP = 'RSA-OAEP-SHA256'
++RECOVERY_FILENAME = 'recovery-state.idbackup'
+ 
+ 
+ class BackupError(Exception):
+@@ -134,6 +136,22 @@ def wrap_backup_key(recipient, expected_digest):
+                  'ciphertext': base64.b64encode(encrypted).decode('ascii')}
+ 
+ 
++def capture_recovery_state(target, native_revision, destination):
++    status = subprocess.check_output(['docker', 'inspect', '--format',
++        '{{.State.Running}} {{index .Config.Labels "org.opencontainers.image.revision"}} {{.Image}}',
++        'id-business-independent-app'], text=True, timeout=15).strip()
++    app = re.fullmatch(r'true ([a-f0-9]{40}) (sha256:[a-f0-9]{64})', status)
++    if not app:
++        raise BackupError('Could not identify the running website recovery source')
++    source = ROOT / 'releases' / app[1] / 'source'
++    try:
++        collector = runpy.run_path(str(source / 'deploy/website/recovery_capsule.py'))['capture']
++        return collector(ROOT, source, app[1], native_revision, destination,
++                         target['recipientSha256'], app[2])
++    except Exception:
++        raise BackupError('Portable recovery state capture failed; existing pending backups are retained') from None
++
++
+ def capture(target, pending):
+     release_lock = ROOT / 'formal' / '.application-release.lock'
+     with release_lock.open('r') as lock:
+@@ -150,8 +168,25 @@ def capture(target, pending):
+             stage = Path(temporary) / 'backup'
+             recipient = ROOT / 'formal' / 'google-drive-backup' / 'recipient.pem'
+             key, wrapped = wrap_backup_key(recipient, target['recipientSha256'])
++            capsule = Path(temporary) / RECOVERY_FILENAME
++            try:
++                recovery = capture_recovery_state(target, match[1], capsule)
++            except BackupError:
++                # Auxiliary capture cannot suppress the existing MySQL backup.
++                # Its failure is recorded separately and monitored.
++                recovery = None
++            mysql_started = utc_now().isoformat()
+             manifest = take_snapshot(match[1], stage, backup_key=key)
++            mysql_finished = utc_now().isoformat()
+             manifest.update(capturedAt=captured_at, wrappedKey=wrapped)
++            if recovery:
++                capsule.rename(stage / RECOVERY_FILENAME)
++                manifest.update(recoveryState=recovery,
++                    recoveryWindow={'consistency': 'ordered-reconciliation-required',
++                                    'mysqlStartedAt': mysql_started, 'mysqlFinishedAt': mysql_finished})
++                sync_file(stage / RECOVERY_FILENAME)
++            else:
++                manifest['recoveryStateError'] = 'capture_failed'
+             (stage / MANIFEST).write_text(json.dumps(manifest, indent=2) + '\n')
+             sync_file(stage / BACKUP_FILENAME)
+             sync_file(stage / MANIFEST)
+@@ -182,6 +217,33 @@ def publish(target, pending):
+     if len(base64.b64decode(wrapped['ciphertext'], validate=True)) < 384:
+         raise BackupError('Invalid wrapped recovery key')
+     key = f'{PREFIX}/{captured_at}/{revision}'
++    recovery = manifest.get('recoveryState')
++    recovery_error = manifest.get('recoveryStateError')
++    if recovery_error not in (None, 'capture_failed') or (recovery is not None and recovery_error is not None):
++        raise BackupError('Pending recovery status is invalid')
++    recovery_receipt = None
++    if recovery is not None:
++        capsule = pending / RECOVERY_FILENAME
++        info = capsule.lstat()
++        window = manifest.get('recoveryWindow', {})
++        try:
++            ordered = [datetime.fromisoformat(value) for value in
++                       (recovery['startedAt'], recovery['finishedAt'], window['mysqlStartedAt'], window['mysqlFinishedAt'])]
++            valid = (all(value.tzinfo is not None for value in ordered) and ordered == sorted(ordered) and
++                window.get('consistency') == 'ordered-reconciliation-required' and
++                recovery['nativeRevision'] == revision and re.fullmatch('[a-f0-9]{40}', recovery['appRevision']) and
++                recovery['recipientSha256'] == target['recipientSha256'] and
++                recovery['sessionPolicy'] == 'revoke' and stat.S_ISREG(info.st_mode) and
++                not info.st_mode & 0o077 and info.st_uid == os.geteuid() and
++                info.st_size == recovery['cipherBytes'] and file_digest(capsule) == recovery['cipherSha256'])
++        except (KeyError, ValueError, TypeError):
++            valid = False
++        if not valid:
++            raise BackupError('Pending recovery capsule or capture interval failed validation')
++        version = upload_verified(target, f'{key}/{RECOVERY_FILENAME}', capsule, recovery['cipherSha256'])
++        recovery_receipt = {**recovery, 'key': f'{key}/{RECOVERY_FILENAME}', 'versionId': version}
++    elif (pending / RECOVERY_FILENAME).exists() or manifest.get('recoveryWindow') is not None:
++        raise BackupError('Pending recovery capsule has no matching manifest')
+     blob_version = upload_verified(target, f'{key}/{BACKUP_FILENAME}', blob, manifest['cipherSha256'])
+     manifest_version = upload_verified(target, f'{key}/{MANIFEST}', manifest_path, file_digest(manifest_path))
+     return {
+@@ -191,6 +253,8 @@ def publish(target, pending):
+         'cipherSha256': manifest['cipherSha256'],
+         'blobVersionId': blob_version,
+         'manifestVersionId': manifest_version,
++        'recoveryStateStatus': 'verified' if recovery_receipt else (recovery_error or 'missing'),
++        **({'recoveryState': recovery_receipt} if recovery_receipt else {}),
+     }
+ 
+ 
+@@ -209,7 +273,7 @@ def save_receipt(path, receipt):
+ 
+ def remove_uploaded(directory):
+     if directory.is_dir() and not directory.is_symlink():
+-        for name in (MANIFEST, BACKUP_FILENAME):
++        for name in (MANIFEST, BACKUP_FILENAME, RECOVERY_FILENAME):
+             (directory / name).unlink(missing_ok=True)
+         directory.rmdir()
+ 
+diff --git a/deploy/website/backup_monitoring.py b/deploy/website/backup_monitoring.py
+index cbdd60194232385e2cf02a712b82148433147c90..c82969849f461c3b2f521f51685bd563b32360bd 100644
+--- a/deploy/website/backup_monitoring.py
++++ b/deploy/website/backup_monitoring.py
+@@ -21,7 +21,7 @@ SHEETS_INTEGRITY_CODES = {
+ }
+ 
+ 
+-def read_receipt(path, uid):
++def read_receipt(path, uid, limit=1024):
+     try:
+         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+         with os.fdopen(fd, "rb") as file:
+@@ -29,8 +29,8 @@ def read_receipt(path, uid):
+             if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != uid or
+                     stat.S_IMODE(info.st_mode) != 0o600):
+                 return None
+-            raw = file.read(1025)
+-            value = json.loads(raw) if len(raw) <= 1024 else None
++            raw = file.read(limit + 1)
++            value = json.loads(raw) if len(raw) <= limit else None
+             return value if isinstance(value, dict) else None
+     except (OSError, ValueError):
+         return None
+@@ -78,7 +78,16 @@ def mysql_fields(receipt):
+         verify_time = dt.datetime.fromisoformat(verified)
+         if verify_time.tzinfo is None or capture_time > verify_time:
+             return None
+-        return {"capturedAt": int(capture_time.timestamp() * 1000), "verifiedAt": int(verify_time.timestamp() * 1000)}
++        recovery = receipt.get("recoveryState")
++        recovery_status = "capture_failed" if receipt.get("recoveryStateStatus") == "capture_failed" else "missing"
++        if (receipt.get("recoveryStateStatus") == "verified" and isinstance(recovery, dict) and
++                recovery.get("key") == receipt["key"].removesuffix("manifest.json") + "recovery-state.idbackup" and
++                isinstance(recovery.get("versionId"), str) and recovery["versionId"] not in ("", "null") and
++                re.fullmatch(r"[a-f0-9]{64}", str(recovery.get("cipherSha256"))) and
++                type(recovery.get("cipherBytes")) is int and recovery["cipherBytes"] > 0):
++            recovery_status = "verified"
++        return {"capturedAt": int(capture_time.timestamp() * 1000), "verifiedAt": int(verify_time.timestamp() * 1000),
++                "recoveryStatus": recovery_status}
+     except (ValueError, OverflowError):
+         return None
+ 
+@@ -167,7 +176,7 @@ def collect():
+             stat.S_IMODE(directory.st_mode) != 0o750):
+         raise RuntimeError("backup_monitor_directory_invalid")
+     drive = drive_fields(read_receipt(FORMAL / "google-drive-backup/outbox/monitoring-backup.json", site.st_uid))
+-    mysql = mysql_fields(read_receipt(ROOT / "backups/scheduled-recharge/last-upload.json", 0))
++    mysql = mysql_fields(read_receipt(ROOT / "backups/scheduled-recharge/last-upload.json", 0, limit=16384))
+     timer = unit_status(RECHARGE + ".timer")
+     service = unit_status(RECHARGE + ".service")
+     report = {
+diff --git a/deploy/website/release.py b/deploy/website/release.py
+index c756264b07ed57cae81659ed5dc4de9025309d9e..0977b705dc369fc99744197d194b254c55d18143 100644
+--- a/deploy/website/release.py
++++ b/deploy/website/release.py
+@@ -23,6 +23,7 @@ SHA = re.compile(r"[a-f0-9]{40}\Z")
+ SHA256 = re.compile(r"[a-f0-9]{64}\Z")
+ PROXY_TYPE_CATALOG = "modules/recharge/bitbrowser/proxy-types.mjs"
+ CORE_PATHS = ("deploy/recharge-core", "deploy/caddy", "modules/recharge/codexdaichong", "package.json", PROXY_TYPE_CATALOG)
++BACKUP_OPERATION = "deploy/recharge-core/scheduled-backup.py"
+ ADAPTER_SCOPE = {
+     "modules/recharge/codexdaichong/gateway.mjs", "modules/recharge/codexdaichong/local-gateway.mjs",
+     "modules/recharge/codexdaichong/native-adapter.mjs", "modules/recharge/codexdaichong/runtime.mjs",
+@@ -131,6 +132,9 @@ def require_redeem_presentation(base, sha):
+ def require_website_scope(base, sha, include_adapter=False, include_core=False):
+     require_ancestor(base, sha)
+     changed = set(git("diff", "--name-only", base, sha, "--", *CORE_PATHS).splitlines())
++    # The host backup timer is managed independently from the immutable payment
++    # image. This exact path is installed and read back by the website release.
++    changed.discard(BACKUP_OPERATION)
+     if include_core:
+         approved_patches = NATIVE_PATCH_FILES <= changed <= NATIVE_CORE_SCOPE
+         if include_adapter or (not approved_patches and changed != PROXY_TYPE_CORE_SCOPE):
+@@ -340,6 +344,8 @@ def main():
+              "server/monitoring-sources.mjs", "server/monitoring-worker-receipts.mjs", "server/system-monitoring.mjs",
+              "deploy/website/backup_monitoring.py", "deploy/website/id-business-independent-backup-monitoring.service",
+              "deploy/website/id-business-independent-backup-monitoring.timer")
++    files += (BACKUP_OPERATION, "deploy/website/recovery_capsule.py",
++              "server/backup/recovery-archive.mjs", "server/backup/recovery-archive-cli.mjs")
+     files += tuple(path for path in ("frontend/order-opening.mjs", "server/recharge-order-sync.mjs")
+                    if (ROOT / path).is_file())
+     files += ('server/recharge-events.mjs', 'server/apple-relay/mail-updates.mjs',
+diff --git a/deploy/website/release_test.py b/deploy/website/release_test.py
+index c4e7a65233d4932f37080eccb9279809b658351d..73a76cbb427d47fd0e6d4fce10dbdd0317b7e486 100644
+--- a/deploy/website/release_test.py
++++ b/deploy/website/release_test.py
+@@ -561,10 +561,33 @@ class WebsiteReleaseTests(unittest.TestCase):
+             "manifestVersionId": "fixture-manifest-version",
+         }
+         report = backup_monitoring.mysql_fields(receipt)
+-        self.assertEqual(set(report), {"capturedAt", "verifiedAt"})
++        self.assertEqual(set(report), {"capturedAt", "verifiedAt", "recoveryStatus"})
++        self.assertEqual(report["recoveryStatus"], "missing")
+         self.assertEqual(report["verifiedAt"] - report["capturedAt"], 4000)
+         self.assertIsNone(backup_monitoring.mysql_fields(receipt | {"manifestVersionId": "null"}))
+         self.assertIsNone(backup_monitoring.mysql_fields(receipt | {"verifiedAt": "2026-11-11T07:29:59+00:00"}))
++        recovery = {"key": receipt["key"].removesuffix("manifest.json") + "recovery-state.idbackup",
++                    "versionId": "fixture-capsule-version", "cipherSha256": "c" * 64, "cipherBytes": 4096}
++        paired = receipt | {"recoveryStateStatus": "verified", "recoveryState": recovery}
++        self.assertEqual(backup_monitoring.mysql_fields(paired)["recoveryStatus"], "verified")
++        self.assertEqual(backup_monitoring.mysql_fields(receipt | {"recoveryStateStatus": "capture_failed"})[
++            "recoveryStatus"], "capture_failed")
++        for changes in ({"key": "unrelated/recovery-state.idbackup"}, {"versionId": "null"},
++                        {"cipherBytes": 0}, {"cipherBytes": True}, {"cipherSha256": "bad"}):
++            self.assertEqual(backup_monitoring.mysql_fields(paired | {"recoveryState": recovery | changes})[
++                "recoveryStatus"], "missing")
++
++    def test_recovery_receipt_limit_is_bounded_and_projection_stays_small(self):
++        runtime = Path(__file__).resolve().parents[2] / ".runtime"
++        runtime.mkdir(exist_ok=True)
++        with TemporaryDirectory(dir=runtime) as directory:
++            file = Path(directory) / "receipt.json"
++            file.write_text(json.dumps({"fixture": "x" * 2048}))
++            file.chmod(0o600)
++            self.assertIsNone(backup_monitoring.read_receipt(file, os.geteuid()))
++            self.assertIsNotNone(backup_monitoring.read_receipt(file, os.geteuid(), 16384))
++            file.write_text(json.dumps({"fixture": "x" * 16384}))
++            self.assertIsNone(backup_monitoring.read_receipt(file, os.geteuid(), 16384))
+ 
+     def test_sheets_projection_uses_timestamped_worker_outcomes(self):
+         verified = '{"status":"verified","writes":0,"rows":{"邮箱管理":1,"账号管理":2,"订单管理":3,"客户管理":4}}'
+diff --git a/deploy/website/remote.py b/deploy/website/remote.py
+index a11476c23114635c8ba5c42e0d23d1c2cba0dbb9..b8d469f2713bf8c9f6e3c9cf95a96001eefe2ec7 100644
+--- a/deploy/website/remote.py
++++ b/deploy/website/remote.py
+@@ -676,6 +676,35 @@ console.log(JSON.stringify(states));
+     return status
+ 
+ 
++def install_backup_recovery(source, operations, base, sha):
++    """Replace only the reviewed host backup program; keep timer/retention/IAM."""
++    relative = "deploy/recharge-core/scheduled-backup.py"
++    target = FORMAL / "ops/recharge-core/scheduled-backup.py"
++    previous = ROOT / "releases" / base / "source" / relative
++    candidate = source / relative
++    before, after = digest(previous), digest(candidate)
++    info = target.lstat()
++    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o644 and
++            target.resolve() == target and digest(target) in (before, after), "backup_program_baseline_changed")
++    compile(candidate.read_text(), str(candidate), "exec")
++    if digest(target) != after:
++        spool = FORMAL.parent / "backups/scheduled-recharge"
++        lock_fd = os.open(spool / ".lock", os.O_WRONLY | os.O_NOFOLLOW)
++        with os.fdopen(lock_fd, "w") as lock:
++            try:
++                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++            except BlockingIOError:
++                raise ReleaseError("backup_upload_in_progress_retry_installation") from None
++            require(digest(target) == before, "backup_program_changed_during_release")
++            write_new(operations / "scheduled-backup.py.before", target.read_text(), 0o600)
++            pending = target.with_name(f".scheduled-backup.{sha[:12]}.py")
++            write_new(pending, candidate.read_text(), 0o644)
++            os.replace(pending, target)
++    require(digest(target) == after, "backup_program_readback_mismatch")
++    return {"sourceRevision": sha, "programSha256": after, "previousProgramSha256": before,
++            "timerChanged": False, "retentionChanged": False, "permissionsChanged": False}
++
++
+ def http(path):
+     request = urllib.request.Request("http://127.0.0.1:44572" + path, headers={"Host": SITE_HOST})
+     return urllib.request.urlopen(request, timeout=5)
+@@ -831,6 +860,7 @@ def release_website(plan):
+         run(["systemctl", "restart", UNIT], timeout=55)
+         live = read_website(plan, release, source, adapter, core) if core else read_website(plan, release, source, adapter)
+         events = read_event_runtime() if plan.get('externalEvents') else None
++        recovery = install_backup_recovery(source, ops, base, sha)
+         monitoring = read_backup_monitoring(inspect("app"))
+         if core:
+             core.finish()
+@@ -842,6 +872,7 @@ def release_website(plan):
+               "protectedComponentsUnchanged": not include_adapter,
+               "liveAssetsSha256": digest(release / "assets.json"),
+               "backupMonitoring": monitoring,
++              "portableRecoveryBackup": recovery,
+               "unauthenticatedProtectedReadsRejected": True, "productionBusinessTestWrites": False}
+     if events:
+         result['externalEvents'] = events
+diff --git a/server/monitoring-policy.mjs b/server/monitoring-policy.mjs
+index 93874710280c744112194b86b95ec60b00a5f93e..2b7489943f2f3526d3fcf54bd6d604408bc9468b 100644
+--- a/server/monitoring-policy.mjs
++++ b/server/monitoring-policy.mjs
+@@ -92,6 +92,7 @@ export const monitorReasons = {
+   mysql_timer_inactive: '充值 MySQL 备份定时器未运行。',
+   mysql_attempt_failed: '最近一次充值 MySQL 备份任务失败。',
+   mysql_backup_stale: '最近通过异机校验的恢复点已超过 35 分钟。',
++  recovery_state_missing: 'MySQL 异机备份已验证，但配套登录配置和同步状态恢复包尚未验证。',
+   integrity_failed: '最近回执报告完整性校验失败。',
+   verification_missing: '已有运行回执，但尚无成功校验依据。',
+   verification_stale: '最近一次成功校验已超过 15 分钟，请核对同步结果。',
+diff --git a/server/monitoring-sources.mjs b/server/monitoring-sources.mjs
+index 43e2d52dd1a8cd9aa946d12cdd4c2843f1f4a85c..c7b5bd57f86f72d87cd9018820a666a511c64740 100644
+--- a/server/monitoring-sources.mjs
++++ b/server/monitoring-sources.mjs
+@@ -188,7 +188,8 @@ export function createMonitoringSources({ monitor, databasePath, externalProbe =
+         report.mysqlAttemptFailed ? 'mysql_attempt_failed' :
+         !mysql ? 'receipt_missing' :
+         mysql.verifiedAt > now + minute ? 'receipt_future' :
+-        age > 35 * minute ? 'mysql_backup_stale' : undefined;
++        age > 35 * minute ? 'mysql_backup_stale' :
++        mysql.recoveryStatus && mysql.recoveryStatus !== 'verified' ? 'recovery_state_missing' : undefined;
+       output.push({ code: 'recharge_backup', status: reason ? 'bad' : 'ok', reason,
+         count: mysql ? Math.max(0, Math.floor(age / minute)) : undefined });
+     }
+diff --git a/server/monitoring-worker-receipts.mjs b/server/monitoring-worker-receipts.mjs
+index 5ae6c42c998c3f356e2df14bd085258a404a0605..871c0bb1bb1b1e0772cb03558ab4d805fccdc0b3 100644
+--- a/server/monitoring-worker-receipts.mjs
++++ b/server/monitoring-worker-receipts.mjs
+@@ -82,7 +82,8 @@ export async function readBackupMonitorReceipt(directory) {
+       (report.drive !== null && !validWorkerReceipt(report.drive))) return null;
+   const mysql = report.mysql;
+   if (mysql !== null && (!timestamp(mysql?.capturedAt) || !timestamp(mysql.verifiedAt) ||
+-      mysql.capturedAt > mysql.verifiedAt)) return null;
++      mysql.capturedAt > mysql.verifiedAt || (mysql.recoveryStatus !== undefined &&
++        !['verified', 'capture_failed', 'missing'].includes(mysql.recoveryStatus)))) return null;
+   return report;
+ }
+ 
+diff --git a/test/recharge-scheduled-backup.test.mjs b/test/recharge-scheduled-backup.test.mjs
+index 26686d7a6d424da42436526eb54063aa6e03b3e9..f351e0448b6b292e1d8160a3a7d72d0b737abda7 100644
+--- a/test/recharge-scheduled-backup.test.mjs
++++ b/test/recharge-scheduled-backup.test.mjs
+@@ -17,6 +17,7 @@ test('scheduled backup commits only a verified versioned S3 copy and safely retr
+   const result = spawnSync('python3', ['-c', String.raw`
+ from pathlib import Path
+ import base64, importlib.util, json, os, subprocess, sys
++from unittest.mock import patch
+ 
+ sys.path.insert(0, sys.argv[1])
+ spec = importlib.util.spec_from_file_location('scheduled_backup', Path(sys.argv[1]) / 'scheduled-backup.py')
+@@ -89,6 +90,83 @@ assert receipt['key'].endswith('/manifest.json')
+ assert len(stored) == 2
+ assert operations[-2:] == [('put-object','manifest.json'), ('head-object','manifest.json')]
+ 
++# New ordered recovery capsules are mandatory parts of their own manifest. A
++# failed readback keeps the same pending batch; a legacy batch is still valid.
++capsule = pending / backup.RECOVERY_FILENAME
++capsule.write_bytes(b'synthetic encrypted recovery capsule' * 4)
++record = json.loads(manifest.read_text())
++record['recoveryState'] = {
++    'recipientSha256':target['recipientSha256'],
++    'appRevision':'b'*40, 'nativeRevision':'a'*40, 'sessionPolicy':'revoke',
++    'startedAt':'2026-11-11T00:00:00+00:00', 'finishedAt':'2026-11-11T00:00:01+00:00',
++    'cipherBytes':capsule.stat().st_size, 'cipherSha256':backup.file_digest(capsule),
++}
++record['recoveryWindow'] = {'consistency':'ordered-reconciliation-required',
++    'mysqlStartedAt':'2026-11-11T00:00:02+00:00','mysqlFinishedAt':'2026-11-11T00:00:03+00:00'}
++manifest.write_text(json.dumps(record))
++stored.clear(); operations.clear(); bad_checksum = True
++try:
++    backup.publish(target, pending)
++except backup.BackupError:
++    pass
++else:
++    raise AssertionError('unverified recovery capsule was accepted')
++assert manifest.is_file() and capsule.is_file() and blob.is_file()
++assert operations == [('put-object',backup.RECOVERY_FILENAME),('head-object',backup.RECOVERY_FILENAME)]
++bad_checksum = False
++receipt = backup.publish(target, pending)
++assert receipt['recoveryState']['versionId'] == '1'
++assert receipt['blobVersionId'] == '2' and receipt['manifestVersionId'] == '3'
++assert operations[-2:] == [('put-object','manifest.json'), ('head-object','manifest.json')]
++saved_operations = operations[:]
++record['recoveryWindow']['mysqlStartedAt'] = '2026-11-10T23:59:00+00:00'
++manifest.write_text(json.dumps(record))
++try:
++    backup.publish(target, pending)
++except backup.BackupError:
++    pass
++else:
++    raise AssertionError('reversed recovery interval was accepted')
++assert operations == saved_operations
++record.pop('recoveryState'); record.pop('recoveryWindow')
++manifest.write_text(json.dumps(record))
++try:
++    backup.publish(target, pending)
++except backup.BackupError:
++    pass
++else:
++    raise AssertionError('unbound recovery capsule was accepted')
++assert operations == saved_operations
++
++# A failed auxiliary capture must still produce and publish the MySQL batch.
++isolation = pending / 'isolated-capture'
++(isolation / 'formal').mkdir(parents=True)
++(isolation / 'formal/.application-release.lock').write_text('fixture-lock')
++new_pending = isolation / 'spool/pending'
++new_pending.parent.mkdir()
++def fake_snapshot(revision, stage, backup_key):
++    assert revision == 'a'*40 and backup_key == key
++    stage.mkdir()
++    encrypted = stage / backup.BACKUP_FILENAME
++    encrypted.write_bytes(b'synthetic mysql encrypted fixture' * 4)
++    return {'revision':revision, 'database':backup.MYSQL_DATABASE, 'encrypted':True,
++            'verified':True, 'cipherSha256':backup.file_digest(encrypted)}
++with patch.object(backup, 'ROOT', isolation), \
++        patch.object(backup.subprocess, 'check_output', return_value='true ' + 'a'*40), \
++        patch.object(backup, 'wrap_backup_key', return_value=(key, wrapped_key)), \
++        patch.object(backup, 'capture_recovery_state', side_effect=backup.BackupError('fixture failure')), \
++        patch.object(backup, 'take_snapshot', side_effect=fake_snapshot), \
++        patch.object(backup, 'utc_now', return_value=backup.datetime(2026,11,11,tzinfo=backup.timezone.utc)):
++    backup.capture(target, new_pending)
++new_manifest = json.loads((new_pending / backup.MANIFEST).read_text())
++assert new_manifest['recoveryStateError'] == 'capture_failed'
++assert 'recoveryState' not in new_manifest and (new_pending / backup.BACKUP_FILENAME).is_file()
++assert not (new_pending / backup.RECOVERY_FILENAME).exists()
++stored.clear(); operations.clear()
++fallback_receipt = backup.publish(target, new_pending)
++assert fallback_receipt['recoveryStateStatus'] == 'capture_failed'
++assert fallback_receipt['blobVersionId'] and fallback_receipt['manifestVersionId']
++
+ backup.aws_json = lambda *args: {'Account':target['account'], 'Arn':f"arn:aws:iam::{target['account']}:root"}
+ try:
+     backup.check_role(target)
+diff --git a/test/system-monitoring.test.mjs b/test/system-monitoring.test.mjs
+index 3966837ee6b03f6d6d686cd572c28c59b768ad2f..8891509c90e6dcda2f89fb3eef9fe9ec96fa9e9a 100644
+--- a/test/system-monitoring.test.mjs
++++ b/test/system-monitoring.test.mjs
+@@ -498,6 +498,22 @@ test('two backup checks use the verified capture time, report failure and recove
+     await sources.tick();
+   }
+   assert.equal(read('recharge_backup').status, 'ok');
++  for (const recoveryStatus of ['missing', 'capture_failed']) {
++    tick();
++    report = clean();
++    report.mysql.recoveryStatus = recoveryStatus;
++    await sources.tick();
++    assert.equal(read('backup').status, 'ok');
++    assert.equal(read('recharge_backup').status, 'bad');
++    assert.match(read('recharge_backup').detail, /配套登录配置和同步状态恢复包尚未验证/);
++  }
++  for (let n = 0; n < 2; n++) {
++    tick();
++    report = clean();
++    report.mysql.recoveryStatus = 'verified';
++    await sources.tick();
++  }
++  assert.equal(read('recharge_backup').status, 'ok');
+   tick(4 * minute);
+   await sources.tick();
+   assert.match(read('backup').detail, /采集回执缺失或已超时/);
+diff --git a/deploy/website/backup_install_test.py b/deploy/website/backup_install_test.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..97064ea8d4b11389e72cb87a4fa0b23525b37c13
+--- /dev/null
++++ b/deploy/website/backup_install_test.py
+@@ -0,0 +1,85 @@
++import fcntl
++import os
++from pathlib import Path
++import tempfile
++from types import SimpleNamespace
++import unittest
++from unittest.mock import patch
++
++import release
++import remote
++
++BASE, NEXT = 'a' * 40, 'b' * 40
++
++
++class ManagedBackupInstall(unittest.TestCase):
++    def setUp(self):
++        directory = Path(__file__).resolve().parents[2] / 'backups'
++        directory.mkdir(exist_ok=True)
++        self.temporary = tempfile.TemporaryDirectory(dir=directory, prefix='.backup-install-')
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        self.formal = self.root / 'formal'
++        self.target = self.formal / 'ops/recharge-core/scheduled-backup.py'
++        self.target.parent.mkdir(parents=True)
++        self.target.write_text('version = 1\n')
++        self.target.chmod(0o644)
++        self.source = self.root / 'releases' / NEXT / 'source'
++        self.ops = self.root / 'releases' / NEXT / 'operations'
++        self.ops.mkdir(parents=True)
++        for sha, text in ((BASE, 'version = 1\n'), (NEXT, 'version = 2\n')):
++            path = self.root / 'releases' / sha / 'source/deploy/recharge-core/scheduled-backup.py'
++            path.parent.mkdir(parents=True)
++            path.write_text(text)
++        self.lock = self.root / 'backups/scheduled-recharge/.lock'
++        self.lock.parent.mkdir(parents=True)
++        self.lock.touch()
++        original_lstat = Path.lstat
++        def metadata(path, **kwargs):
++            info = original_lstat(path, **kwargs)
++            return SimpleNamespace(st_mode=info.st_mode, st_uid=0) if path == self.target else info
++        for context in (patch.object(remote, 'ROOT', self.root), patch.object(remote, 'FORMAL', self.formal),
++                        patch.object(Path, 'lstat', metadata)):
++            context.start()
++            self.addCleanup(context.stop)
++
++    def install(self):
++        return remote.install_backup_recovery(self.source, self.ops, BASE, NEXT)
++
++    def test_atomic_install_preserves_previous_program_and_is_idempotent(self):
++        receipt = self.install()
++        self.assertEqual(self.target.read_text(), 'version = 2\n')
++        self.assertEqual((self.ops / 'scheduled-backup.py.before').read_text(), 'version = 1\n')
++        self.assertEqual(receipt, self.install())
++        self.assertFalse(receipt['timerChanged'])
++        self.assertFalse(receipt['retentionChanged'])
++        self.assertFalse(receipt['permissionsChanged'])
++
++    def test_unreviewed_live_program_is_never_overwritten(self):
++        self.target.write_text('independent_change = True\n')
++        with self.assertRaisesRegex(remote.ReleaseError, 'baseline_changed'):
++            self.install()
++        self.assertEqual(self.target.read_text(), 'independent_change = True\n')
++        self.assertFalse((self.ops / 'scheduled-backup.py.before').exists())
++
++    def test_active_pending_upload_blocks_program_replacement(self):
++        with self.lock.open('w') as lock:
++            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
++            with self.assertRaisesRegex(remote.ReleaseError, 'upload_in_progress'):
++                self.install()
++        self.assertEqual(self.target.read_text(), 'version = 1\n')
++
++    @patch('release.require_ancestor')
++    @patch('release.git')
++    def test_only_host_backup_program_is_excluded_from_native_image_scope(self, git, _ancestor):
++        git.return_value = release.BACKUP_OPERATION
++        self.assertIsNone(release.require_website_scope(BASE, NEXT))
++        for forbidden in ('deploy/recharge-core/snapshot.py', 'deploy/recharge-core/Dockerfile',
++                          'modules/recharge/codexdaichong/upstream/server.js'):
++            git.return_value = release.BACKUP_OPERATION + '\n' + forbidden
++            with self.assertRaisesRegex(RuntimeError, 'core_or_runtime_changed'):
++                release.require_website_scope(BASE, NEXT)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/deploy/website/recovery_capsule.py b/deploy/website/recovery_capsule.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..95145bad99971367af5eca7fdaa810f00b7ebd05
+--- /dev/null
++++ b/deploy/website/recovery_capsule.py
+@@ -0,0 +1,278 @@
++"""Read-only capture of portable state; no restore, service stop or payment call.
++
++The caller holds the existing application release lock. SQLite snapshots and
++decrypted systemd credentials remain in memory until encrypted with the existing
++offline recovery recipient. This is an ordered recovery interval, not a global
++transaction across SQLite, MySQL and independent files.
++"""
++import base64
++from datetime import datetime, timezone
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import stat
++import subprocess
++import uuid
++
++MAX_BYTES = 64 * 1024 * 1024
++FILENAME = 'recovery-state.idbackup'
++REQUIRED = ('formal/data/local-auth.json', 'formal/data/local-auth.json.security.json',
++            'formal/data/local-business.sqlite.key', 'formal/data/recharge-events.checkpoint.json')
++TREES = ('formal/operations', 'formal/private', 'formal/vendure-state',
++         'formal/recharge-data/product_files', 'formal/recharge-data/data')
++
++
++class RecoveryError(RuntimeError):
++    pass
++
++
++def stamp(path):
++    info = path.lstat()
++    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > MAX_BYTES:
++        raise RecoveryError('recovery_regular_file_required')
++    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_uid, info.st_gid, info.st_mode
++
++
++def read_file(path):
++    before = stamp(path)
++    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
++    with os.fdopen(fd, 'rb') as stream:
++        info = os.fstat(stream.fileno())
++        if (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_uid, info.st_gid, info.st_mode) != before:
++            raise RecoveryError('recovery_source_changed')
++        value = stream.read(MAX_BYTES + 1)
++    if stamp(path) != before or len(value) > MAX_BYTES:
++        raise RecoveryError('recovery_source_changed')
++    return value, before
++
++
++def sqlite_snapshot(path, image):
++    # The read-only connection includes committed WAL frames. A database file
++    # copy alone would omit them. Destination is RAM, never a plaintext file.
++    before = stamp(path)
++    if not isinstance(image, str) or not re.fullmatch(r'sha256:[a-f0-9]{64}', image):
++        raise RecoveryError('recovery_snapshot_runtime_required')
++    # The host Python may predate sqlite3.serialize(). Use the already running
++    # application's pinned Node image and an isolated tmpfs destination instead.
++    script = """
++import { DatabaseSync, backup } from 'node:sqlite';
++import { readFile } from 'node:fs/promises';
++const db = new DatabaseSync('/source/' + process.argv[1], { readOnly: true, timeout: 3000 });
++try { await backup(db, '/snapshot/database.sqlite'); } finally { db.close(); }
++const check = new DatabaseSync('/snapshot/database.sqlite', { readOnly: true });
++try {
++  const rows = check.prepare('PRAGMA integrity_check').all();
++  if (rows.length !== 1 || rows[0].integrity_check !== 'ok') throw Error('integrity failed');
++} finally { check.close(); }
++process.stdout.write(await readFile('/snapshot/database.sqlite'));
++"""
++    name = 'id-recovery-snapshot-' + uuid.uuid4().hex[:16]
++    owner = path.stat()
++    command = ['docker', 'run', '--rm', '--pull=never', '--name', name, '--network', 'none', '--read-only',
++        '--user', f'{owner.st_uid}:{owner.st_gid}',
++        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '32',
++        '--memory', '384m', '--cpus', '0.5', '--entrypoint', 'node',
++        '--tmpfs', '/snapshot:rw,nosuid,nodev,size=128m,mode=1777',
++        '--mount', f'type=bind,src={path.parent},dst=/source,readonly', image,
++        '--input-type=module', '-e', script, '--', path.name]
++    try:
++        result = subprocess.run(command, capture_output=True, timeout=25)
++        if result.returncode:
++            raise RecoveryError('recovery_sqlite_snapshot_failed')
++        data = result.stdout
++    finally:
++        subprocess.run(['docker', 'stop', '--time', '1', name], capture_output=True, timeout=10)
++    if len(data) > MAX_BYTES or stamp(path)[:2] != before[:2]:
++        raise RecoveryError('recovery_sqlite_replaced')
++    return data
++
++
++def sealed_credential(name, path):
++    if not re.fullmatch(r'[A-Za-z0-9_-]{1,100}', name):
++        raise RecoveryError('recovery_credential_name_invalid')
++    before = stamp(path)
++    result = subprocess.run(['systemd-creds', 'decrypt', '--name=' + name, str(path), '-'],
++                            capture_output=True, timeout=15)
++    if result.returncode or not result.stdout or len(result.stdout) > MAX_BYTES or stamp(path) != before:
++        raise RecoveryError('recovery_credential_unavailable')
++    return result.stdout
++
++
++def service_units():
++    # Container names and systemd unit names are not interchangeable. Discover
++    # the project's installed definitions instead of guessing sidecar names.
++    result = subprocess.run(['systemctl', 'list-unit-files', '--no-legend', '--no-pager',
++        'id-business-independent*.service', 'id-business-independent*.timer'],
++        capture_output=True, text=True, timeout=10)
++    names = sorted({line.split()[0] for line in result.stdout.splitlines() if line.split() and
++                    re.fullmatch(r'id-business-independent[a-z0-9-]*\.(service|timer)', line.split()[0])})
++    if result.returncode or not 1 <= len(names) <= 64 or 'id-business-independent-app.service' not in names:
++        raise RecoveryError('recovery_service_inventory_unavailable')
++    return names
++
++
++def collect(root, app_revision, native_revision, *, image=None):
++    root = Path(root)
++    if root.resolve() != root or not all(re.fullmatch('[a-f0-9]{40}', sha)
++                                       for sha in (app_revision, native_revision)):
++        raise RecoveryError('recovery_identity_invalid')
++    started = datetime.now(timezone.utc).isoformat()
++    entries, stable, names, directories = [], {}, set(), {}
++    total = 0
++
++    def runtime_path(path):
++        return any(part.endswith(('.sessions', '.sock', '.lock')) or part == 'accept-submissions'
++                   for part in path.relative_to(root).parts)
++
++    def add(name, content, kind='file', mode=0o600, uid=0, gid=0):
++        nonlocal total
++        if name in names:
++            previous = next(entry for entry in entries if entry['path'] == name)
++            if previous['sha256'] != hashlib.sha256(content).hexdigest():
++                raise RecoveryError('recovery_duplicate_identity')
++            return
++        total += len(content)
++        if total > MAX_BYTES or len(entries) >= 4096:
++            raise RecoveryError('recovery_state_too_large')
++        names.add(name)
++        entries.append({'path': name, 'kind': kind, 'mode': mode, 'uid': uid, 'gid': gid,
++                        'sha256': hashlib.sha256(content).hexdigest(),
++                        'data': base64.b64encode(content).decode('ascii')})
++
++    def remember_directories(path):
++        while path != root:
++            info = path.lstat()
++            if not stat.S_ISDIR(info.st_mode) or path.is_symlink():
++                raise RecoveryError('recovery_directory_invalid')
++            name = path.relative_to(root).as_posix()
++            directories[name] = {'path': name, 'mode': stat.S_IMODE(info.st_mode),
++                                 'uid': info.st_uid, 'gid': info.st_gid}
++            path = path.parent
++
++    def include(path):
++        if runtime_path(path):
++            return
++        relative = path.relative_to(root).as_posix()
++        if (path.is_symlink() or not path.resolve().is_relative_to(root) or
++                any(parent.is_symlink() for parent in path.parents if parent.is_relative_to(root))):
++            raise RecoveryError('recovery_symlink_forbidden')
++        remember_directories(path.parent)
++        owner = path.stat()
++        if path.suffix == '.sqlite':
++            add(relative, sqlite_snapshot(path, image), 'sqlite', stat.S_IMODE(owner.st_mode), owner.st_uid, owner.st_gid)
++        elif path.suffix == '.cred':
++            add('credentials/' + path.stem, sealed_credential(path.stem, path), 'credential')
++            stable[path] = stamp(path)
++        else:
++            data, before = read_file(path)
++            add(relative, data, mode=stat.S_IMODE(before[-1]), uid=before[4], gid=before[5])
++            # The CDC checkpoint is intentionally captured BEFORE SQLite. Its
++            # subsequent advance is safe: replay may duplicate, never skip, work.
++            if relative != 'formal/data/recharge-events.checkpoint.json':
++                stable[path] = before
++
++    for name in REQUIRED:
++        include(root / name)
++    include(root / 'formal/data/local-business.sqlite')
++    for name in TREES:
++        directory = root / name
++        if not directory.is_dir() or directory.is_symlink():
++            raise RecoveryError('recovery_required_directory_missing')
++        remember_directories(directory)
++        for path in sorted(directory.rglob('*')):
++            if path.is_symlink():
++                raise RecoveryError('recovery_symlink_forbidden')
++            if runtime_path(path):
++                continue
++            if path.is_dir():
++                remember_directories(path)
++                continue
++            if path.name.endswith(('.lock', '.sock', '-wal', '-shm', '-journal')):
++                continue
++            include(path)
++    for name in ('google-drive-backup', 'google-sheets-sync'):
++        for filename in ('settings.json', 'run-' + ('drive-backup' if name == 'google-drive-backup' else 'sheets-sync') + '.py'):
++            include(root / 'formal' / name / filename)
++    include(root / 'formal/google-drive-backup/recipient.pem')
++    # OAuth refresh credentials are provided to the sidecars through private
++    # tmpfs configs, rather than LoadCredentialEncrypted. Preserve them only
++    # inside the encrypted capsule; no plaintext copy is created on disk.
++    for suffix in ('drive-backup', 'sheets-sync'):
++        path = Path('/run/id-business-independent-' + suffix + '/config.json')
++        data, before = read_file(path)
++        add('runtime-config/' + suffix + '.json', data)
++        stable[path] = before
++    outbox = root / 'formal/google-drive-backup/outbox'
++    for path in sorted(outbox.iterdir()):
++        if path.name == 'checkpoint.json' or path.name.endswith('.idbackup'):
++            include(path)
++
++    for unit in service_units():
++        result = subprocess.run(['systemctl', 'cat', unit], capture_output=True, timeout=10)
++        if result.returncode:
++            raise RecoveryError('recovery_service_definition_unavailable')
++        add('services/' + unit, result.stdout, 'service')
++        for line in result.stdout.decode().splitlines():
++            if not line.startswith('LoadCredentialEncrypted='):
++                continue
++            binding = line.split('=', 1)[1].strip()
++            if not binding:
++                continue
++            name, separator, filename = binding.partition(':')
++            path = Path(filename)
++            if not separator or not path.is_absolute() or path.is_symlink() or not (
++                path.resolve().is_relative_to(root) or
++                path.resolve().is_relative_to('/etc/credstore.encrypted')
++            ):
++                raise RecoveryError('recovery_credential_binding_requires_review')
++            add('credentials/' + name, sealed_credential(name, path), 'credential')
++            stable[path] = stamp(path)
++    for revision in {app_revision, native_revision}:
++        operations = root / 'releases' / revision / 'operations'
++        if not operations.is_dir() or operations.is_symlink():
++            raise RecoveryError('recovery_active_operations_missing')
++        for path in sorted(operations.rglob('*')):
++            if not path.is_dir():
++                include(path)
++    for path, before in stable.items():
++        if stamp(path) != before:
++            raise RecoveryError('recovery_source_changed')
++    for alias in ('credentials', 'services', 'runtime-config'):
++        directories[alias] = {'path': alias, 'mode': 0o700, 'uid': 0, 'gid': 0}
++    return {'format': 'id-business-recovery-state-v1', 'appRevision': app_revision,
++            'nativeRevision': native_revision, 'sessionPolicy': 'revoke', 'startedAt': started,
++            'finishedAt': datetime.now(timezone.utc).isoformat(), 'entries': entries,
++            'directories': list(directories.values())}
++
++
++def capture(root, source, app_revision, native_revision, destination, recipient_sha256, image):
++    root, source, destination = Path(root), Path(source), Path(destination)
++    recipient, _ = read_file(root / 'formal/google-drive-backup/recipient.pem')
++    if hashlib.sha256(recipient).hexdigest() != recipient_sha256:
++        raise RecoveryError('recovery_recipient_changed')
++    state = collect(root, app_revision, native_revision, image=image)
++    command = ['docker', 'run', '--rm', '--pull=never', '-i', '--network', 'none', '--read-only',
++               '--user', '0:0',
++               '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--pids-limit', '32',
++               '--memory', '384m', '--cpus', '0.5', '--entrypoint', 'node',
++               '--mount', f'type=bind,src={source},dst=/app,readonly', image,
++               '/app/server/backup/recovery-archive-cli.mjs', 'seal']
++    with destination.open('xb') as output:
++        os.chmod(destination, 0o600)
++        result = subprocess.run(command, input=json.dumps({'state': state,
++            'recipient': recipient.decode('ascii')}).encode(), stdout=output, stderr=subprocess.PIPE, timeout=90)
++        output.flush()
++        os.fsync(output.fileno())
++    if result.returncode:
++        code = result.stderr.decode('ascii', errors='ignore').strip()
++        safe = {'RECOVERY_STATE_INVALID', 'RECOVERY_DIRECTORY_INVALID', 'RECOVERY_ENTRY_INVALID',
++                'RECOVERY_DIRECTORY_MISSING', 'RECOVERY_REQUIRED_STATE_MISSING',
++                'RECOVERY_RUNTIME_STATE_FORBIDDEN', 'RECOVERY_PUBLIC_KEY_REQUIRED', 'RECOVERY_STATE_TOO_LARGE'}
++        raise RecoveryError(code.lower() if code in safe else 'recovery_capsule_encryption_failed')
++    receipt = json.loads(result.stderr)
++    if (receipt['cipherBytes'] != destination.stat().st_size or
++            receipt['cipherSha256'] != hashlib.sha256(destination.read_bytes()).hexdigest()):
++        raise RecoveryError('recovery_capsule_digest_mismatch')
++    return receipt
+diff --git a/deploy/website/recovery_capsule_test.py b/deploy/website/recovery_capsule_test.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b2b5ec625c49995d199037a9d0ef1ddc43e56d16
+--- /dev/null
++++ b/deploy/website/recovery_capsule_test.py
+@@ -0,0 +1,110 @@
++import base64
++import importlib.util
++import json
++from pathlib import Path
++import tempfile
++import unittest
++from unittest.mock import patch
++
++HERE = Path(__file__).resolve().parent
++spec = importlib.util.spec_from_file_location('capsule', HERE / 'recovery_capsule.py')
++capsule = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(capsule)
++
++
++class PortableRecovery(unittest.TestCase):
++    def setUp(self):
++        base = HERE.parents[1] / 'backups'
++        base.mkdir(exist_ok=True)
++        self.temporary = tempfile.TemporaryDirectory(dir=base, prefix='.recovery-capsule-')
++        self.addCleanup(self.temporary.cleanup)
++        self.root = Path(self.temporary.name)
++        for name in capsule.REQUIRED:
++            path = self.root / name
++            path.parent.mkdir(parents=True, exist_ok=True)
++            path.write_bytes(b'synthetic-only')
++        for name in capsule.TREES:
++            (self.root / name).mkdir(parents=True, exist_ok=True)
++        for folder, names in {
++            'google-drive-backup': ['settings.json', 'run-drive-backup.py', 'recipient.pem', 'outbox/checkpoint.json'],
++            'google-sheets-sync': ['settings.json', 'run-sheets-sync.py']
++        }.items():
++            for name in names:
++                path = self.root / 'formal' / folder / name
++                path.parent.mkdir(parents=True, exist_ok=True)
++                path.write_bytes(b'synthetic-only')
++        (self.root / 'formal/private/synthetic-key.cred').write_bytes(b'opaque-host-bound-fixture')
++        (self.root / 'formal/data/local-business.sqlite').write_bytes(b'synthetic-only')
++        for sha in ('a' * 40, 'b' * 40):
++            (self.root / 'releases' / sha / 'operations').mkdir(parents=True)
++
++    def collect(self, snapshot=lambda _path, _image: b'synthetic-committed-sqlite'):
++        read_file = capsule.read_file
++        def private_read(path):
++            if str(path).startswith('/run/id-business-independent-'):
++                return b'synthetic-runtime-config', (0, 0, 0, 0, 0)
++            return read_file(path)
++        original_stamp = capsule.stamp
++        def private_stamp(path):
++            return (0, 0, 0, 0, 0) if str(path).startswith('/run/id-business-independent-') else original_stamp(path)
++        def fake_run(command, **_kwargs):
++            if command[:2] == ['systemctl', 'list-unit-files']:
++                return type('Result', (), {'returncode': 0,
++                    'stdout': 'id-business-independent-app.service enabled\n'
++                              'id-business-independent-google-drive-backup.service enabled\n'})()
++            self.assertEqual(command[:2], ['systemctl', 'cat'])
++            return type('Result', (), {'returncode': 0, 'stdout': b'[Service]\n'})()
++        with patch.object(capsule, 'sqlite_snapshot', side_effect=snapshot), \
++             patch.object(capsule, 'sealed_credential', return_value=b'synthetic-portable-value'), \
++             patch.object(capsule, 'read_file', side_effect=private_read), \
++             patch.object(capsule, 'stamp', side_effect=private_stamp), \
++             patch.object(capsule.subprocess, 'run', side_effect=fake_run):
++            return capsule.collect(self.root, 'a' * 40, 'b' * 40)
++
++    def test_state_is_collected_in_memory_without_sessions_or_new_plaintext_files(self):
++        sessions = self.root / 'formal/data/local-auth.json.sessions'
++        sessions.mkdir()
++        (sessions / 'synthetic.json').write_bytes(b'synthetic-session')
++        lock = self.root / 'formal/vendure-state/vendure/vendure-task-service.lock'
++        lock.mkdir(parents=True)
++        (lock / 'owner.json').write_bytes(b'synthetic-runtime-owner')
++        before = sorted(str(path) for path in self.root.rglob('*'))
++        state = self.collect()
++        self.assertEqual(before, sorted(str(path) for path in self.root.rglob('*')))
++        by_name = {entry['path']: entry for entry in state['entries']}
++        self.assertEqual(base64.b64decode(by_name['credentials/synthetic-key']['data']), b'synthetic-portable-value')
++        self.assertNotIn('formal/private/synthetic-key.cred', by_name)
++        self.assertFalse(any('.sessions/' in name for name in by_name))
++        self.assertFalse(any('.lock' in row['path'] for row in state['entries'] + state['directories']))
++        self.assertEqual(state['sessionPolicy'], 'revoke')
++
++    def test_checkpoint_precedes_sqlite_and_later_advancement_does_not_skip_work(self):
++        checkpoint = self.root / 'formal/data/recharge-events.checkpoint.json'
++        def snapshot(_path, _image):
++            checkpoint.write_bytes(b'synthetic-later-checkpoint')
++            return b'synthetic-committed-sqlite'
++        state = self.collect(snapshot)
++        original = next(entry for entry in state['entries'] if entry['path'].endswith('checkpoint.json')
++                        and '/data/' in entry['path'])
++        self.assertEqual(base64.b64decode(original['data']), b'synthetic-only')
++
++    def test_auth_change_during_capture_fails_without_a_recovery_receipt(self):
++        def snapshot(_path, _image):
++            (self.root / 'formal/data/local-auth.json').write_bytes(b'synthetic-changed-account')
++            return b'synthetic-committed-sqlite'
++        with self.assertRaisesRegex(capsule.RecoveryError, 'source_changed'):
++            self.collect(snapshot)
++
++    def test_symlink_and_missing_required_file_are_not_silently_omitted(self):
++        path = self.root / 'formal/private/synthetic-other'
++        path.symlink_to(self.root / 'formal/data/local-auth.json')
++        with self.assertRaisesRegex(capsule.RecoveryError, 'symlink_forbidden'):
++            self.collect()
++        path.unlink()
++        (self.root / capsule.REQUIRED[0]).unlink()
++        with self.assertRaises(FileNotFoundError):
++            self.collect()
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/server/backup/recovery-archive-cli.mjs b/server/backup/recovery-archive-cli.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f0e8381d2e053feb316042c950a27ac78d5c651
+--- /dev/null
++++ b/server/backup/recovery-archive-cli.mjs
+@@ -0,0 +1,31 @@
++import { sealRecoveryState, openRecoveryState } from './recovery-archive.mjs';
++
++// Private pipe only: neither a recovery key nor plaintext belongs in argv/logs.
++try {
++  if (process.stdin.isTTY || !['seal', 'verify'].includes(process.argv[2]) || process.argv.length !== 3)
++    throw new Error();
++  const chunks = []; let bytes = 0;
++  for await (const chunk of process.stdin) {
++    bytes += chunk.length;
++    if (bytes > 160 * 1024 * 1024) throw new Error();
++    chunks.push(chunk);
++  }
++  const raw = Buffer.concat(chunks);
++  let input;
++  try { input = JSON.parse(raw); } finally { raw.fill(0); for (const chunk of chunks) chunk.fill(0); }
++  if (process.argv[2] === 'seal') {
++    const { archive, receipt } = sealRecoveryState(input.state, input.recipient);
++    process.stdout.write(archive);
++    process.stderr.write(JSON.stringify(receipt) + '\n');
++  } else {
++    const { receipt } = openRecoveryState(Buffer.from(input.archive, 'base64'), input.key);
++    process.stdout.write(JSON.stringify({ ...receipt, verified: true }) + '\n');
++  }
++} catch (error) {
++  const safeCodes = new Set(['RECOVERY_STATE_INVALID', 'RECOVERY_DIRECTORY_INVALID',
++    'RECOVERY_ENTRY_INVALID', 'RECOVERY_DIRECTORY_MISSING', 'RECOVERY_REQUIRED_STATE_MISSING',
++    'RECOVERY_RUNTIME_STATE_FORBIDDEN', 'RECOVERY_PUBLIC_KEY_REQUIRED', 'RECOVERY_STATE_TOO_LARGE',
++    'RECOVERY_STATE_VERIFICATION_FAILED']);
++  process.stderr.write((safeCodes.has(error?.message) ? error.message : 'RECOVERY_ARCHIVE_OPERATION_FAILED') + '\n');
++  process.exitCode = 1;
++}
+diff --git a/server/backup/recovery-archive.mjs b/server/backup/recovery-archive.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2dae973a85da17ec0e1bdd406c5f2c81ac619748
+--- /dev/null
++++ b/server/backup/recovery-archive.mjs
+@@ -0,0 +1,113 @@
++// Portable recovery state. Plaintext stays in memory; this module never installs
++// recovered files, changes a credential, or resumes a payment executor.
++import { constants, createCipheriv, createDecipheriv, createHash, createPrivateKey,
++  createPublicKey, privateDecrypt, publicEncrypt, randomBytes } from 'node:crypto';
++import { gzipSync, gunzipSync } from 'node:zlib';
++
++const magic = Buffer.from('IDBSTATE1\n');
++const maximum = 64 * 1024 * 1024;
++const rsa = { padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' };
++const hash = bytes => createHash('sha256').update(bytes).digest('hex');
++const relative = value => typeof value === 'string' && value.length <= 512 &&
++  !/[\u0000-\u001f\u007f\\]/u.test(value) && !value.startsWith('/') &&
++  value.split('/').every(part => part && part !== '.' && part !== '..');
++const ownership = entry => Number.isSafeInteger(entry.mode) && entry.mode >= 0 && entry.mode <= 0o777 &&
++  ['uid', 'gid'].every(key => Number.isSafeInteger(entry[key]) && entry[key] >= 0 && entry[key] < 2 ** 31);
++
++function validate(state) {
++  if (state?.format !== 'id-business-recovery-state-v1' || state.sessionPolicy !== 'revoke' ||
++      !/^[a-f0-9]{40}$/.test(state.appRevision || '') || !/^[a-f0-9]{40}$/.test(state.nativeRevision || '') ||
++      !Number.isFinite(Date.parse(state.startedAt)) || !Number.isFinite(Date.parse(state.finishedAt)) ||
++      Date.parse(state.startedAt) > Date.parse(state.finishedAt) ||
++      !Array.isArray(state.entries) || !state.entries.length || state.entries.length > 4096 ||
++      !Array.isArray(state.directories) || state.directories.length > 4096)
++    throw new Error('RECOVERY_STATE_INVALID');
++  const names = new Set();
++  const directories = new Set();
++  for (const directory of state.directories) {
++    if (!relative(directory.path) || !ownership(directory) || directories.has(directory.path))
++      throw new Error('RECOVERY_DIRECTORY_INVALID');
++    directories.add(directory.path);
++  }
++  let total = 0;
++  for (const entry of state.entries) {
++    if (!relative(entry.path) || names.has(entry.path) || directories.has(entry.path) ||
++        !['file', 'sqlite', 'credential', 'service'].includes(entry.kind) ||
++        !ownership(entry) ||
++        typeof entry.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(entry.data) ||
++        !/^[a-f0-9]{64}$/.test(entry.sha256 || '')) throw new Error('RECOVERY_ENTRY_INVALID');
++    const bytes = Buffer.from(entry.data, 'base64');
++    total += bytes.length;
++    if (total > maximum || bytes.toString('base64') !== entry.data || hash(bytes) !== entry.sha256)
++      throw new Error('RECOVERY_ENTRY_INVALID');
++    names.add(entry.path);
++  }
++  for (const name of [...names, ...directories]) {
++    const parts = name.split('/'); parts.pop();
++    while (parts.length) {
++      if (!directories.has(parts.join('/'))) throw new Error('RECOVERY_DIRECTORY_MISSING');
++      parts.pop();
++    }
++  }
++  for (const required of ['formal/data/local-auth.json', 'formal/data/local-auth.json.security.json',
++    'formal/data/local-business.sqlite', 'formal/data/local-business.sqlite.key',
++    'formal/data/recharge-events.checkpoint.json'])
++    if (!names.has(required)) throw new Error('RECOVERY_REQUIRED_STATE_MISSING');
++  // Live sessions and the admission marker must never be restored as proof that
++  // a new host is allowed to accept payments. Sockets/locks are runtime objects.
++  if ([...names, ...directories].some(name => name.includes('.sessions/') || name.endsWith('.sessions') || name.endsWith('/accept-submissions') ||
++    name.endsWith('.sock') || name.endsWith('.lock'))) throw new Error('RECOVERY_RUNTIME_STATE_FORBIDDEN');
++  return { files: names.size, directories: directories.size, bytes: total, appRevision: state.appRevision,
++    nativeRevision: state.nativeRevision, startedAt: state.startedAt, finishedAt: state.finishedAt,
++    sessionPolicy: state.sessionPolicy };
++}
++
++export function sealRecoveryState(state, recipient) {
++  const details = validate(state);
++  const publicKey = createPublicKey(recipient);
++  if (publicKey.asymmetricKeyType !== 'rsa' || publicKey.asymmetricKeyDetails.modulusLength < 3072)
++    throw new Error('RECOVERY_PUBLIC_KEY_REQUIRED');
++  const key = randomBytes(32), iv = randomBytes(12);
++  const recipientSha256 = hash(Buffer.from(recipient));
++  const header = Buffer.from(JSON.stringify({ version: 1, recipientSha256, iv: iv.toString('base64'),
++    wrapped: publicEncrypt({ key: publicKey, ...rsa }, key).toString('base64') }));
++  const length = Buffer.alloc(4); length.writeUInt32BE(header.length);
++  const prefix = Buffer.concat([magic, length, header]);
++  const plain = Buffer.from(JSON.stringify(state));
++  if (plain.length > maximum * 2) { key.fill(0); plain.fill(0); throw new Error('RECOVERY_STATE_TOO_LARGE'); }
++  let packed;
++  try {
++    packed = gzipSync(plain, { level: 1 });
++    const cipher = createCipheriv('aes-256-gcm', key, iv);
++    cipher.setAAD(prefix);
++    const archive = Buffer.concat([prefix, cipher.update(packed), cipher.final(), cipher.getAuthTag()]);
++    return { archive, receipt: { ...details, recipientSha256, cipherSha256: hash(archive), cipherBytes: archive.length } };
++  } finally { key.fill(0); plain.fill(0); packed?.fill(0); }
++}
++
++export function openRecoveryState(archive, recoveryKey) {
++  let key, verified, plain;
++  try {
++    if (!Buffer.isBuffer(archive) || archive.length < magic.length + 21 || archive.length > maximum * 2 ||
++        !archive.subarray(0, magic.length).equals(magic)) throw new Error();
++    const fixed = magic.length + 4;
++    const length = archive.readUInt32BE(magic.length);
++    if (length < 1 || length > 8192 || archive.length <= fixed + length + 16) throw new Error();
++    const end = fixed + length;
++    const header = JSON.parse(archive.subarray(fixed, end));
++    const iv = Buffer.from(header.iv, 'base64');
++    const privateKey = createPrivateKey(recoveryKey);
++    const recipientSha256 = hash(createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }));
++    if (header.version !== 1 || iv.length !== 12 || header.recipientSha256 !== recipientSha256) throw new Error();
++    key = privateDecrypt({ key: privateKey, ...rsa }, Buffer.from(header.wrapped, 'base64'));
++    if (key.length !== 32) throw new Error();
++    const cipher = createDecipheriv('aes-256-gcm', key, iv);
++    cipher.setAAD(archive.subarray(0, end)); cipher.setAuthTag(archive.subarray(-16));
++    verified = Buffer.concat([cipher.update(archive.subarray(end, -16)), cipher.final()]);
++    plain = gunzipSync(verified, { maxOutputLength: maximum * 2 });
++    const state = JSON.parse(plain);
++    const receipt = validate(state);
++    return { state, receipt: { ...receipt, recipientSha256, cipherSha256: hash(archive), cipherBytes: archive.length } };
++  } catch { throw new Error('RECOVERY_STATE_VERIFICATION_FAILED'); }
++  finally { key?.fill(0); verified?.fill(0); plain?.fill(0); }
++}
+diff --git a/test/recovery-recharge-order-sync.test.mjs b/test/recovery-recharge-order-sync.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..51a72457d72418618a97f5c2193ca4046ff43298
+--- /dev/null
++++ b/test/recovery-recharge-order-sync.test.mjs
+@@ -0,0 +1,120 @@
++import assert from 'node:assert/strict';
++import { mkdir, mkdtemp, rm } from 'node:fs/promises';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import test from 'node:test';
++import { createLocalBusinessStore } from '../server/local-business.mjs';
++import { createRechargeOrderSync } from '../server/recharge-order-sync.mjs';
++import { createSnapshot, restoreSnapshot } from '../server/backup/local-sqlite.mjs';
++import { consumeCommittedJobs } from '../modules/external-events/committed-jobs.mjs';
++
++// Synthetic successful native task; no executor, network, payment or notification.
++const root = fileURLToPath(new URL('..', import.meta.url));
++const since = Date.parse('2026-11-10T00:00:00Z');
++const completed = since + 60_000;
++const job = 'synthetic-restored-success';
++const event = { version: 1, receipt: 'a'.repeat(64), jobs: [job], scopes: ['task_logs'], reconcile: true };
++
++function upstream() {
++  const reads = [];
++  let available = true;
++  return {
++    reads,
++    fail() { available = false; },
++    resume() { available = true; },
++    client: {
++      async listCodes() { return [{ code: 'SYNTHETIC-RESTORE-CODE', plan_type: 'plus' }]; },
++      async get(path) {
++        reads.push(path);
++        if (!available) throw new Error('synthetic read interruption');
++        if (path === '/api/admin/task-logs/' + job) return {
++          task: { jobKey: job, status: 'success', createdAt: new Date(since + 1000).toISOString(),
++            cdk: 'SYNTHETIC-RESTORE-CODE', cardLast4: '4242' },
++          runtimeEntries: [{ jobKey: job, source: 'task', ts: completed,
++            text: '任务结束 status=success progress=100' }]
++        };
++        if (path === '/api/admin/cards') return { cards: [{ id: 91, last4: '4242',
++          card_number: '4242424242424242', usage_count: 1, last_used_at: new Date(completed).toISOString() }] };
++        if (path.startsWith('/api/admin/billing?')) return { total: 1, records: [{
++          cdk_code: 'SYNTHETIC-RESTORE-CODE', status: 'success', plan_type: 'plus',
++          email: 'recovery-fixture@example.test', stripe_session_id: 'synthetic-stripe-session',
++          card_last4: '4242', card_number: '4242424242424242',
++          payment_time: new Date(completed).toISOString(), amount: '999', currency: 'PHP'
++        }] };
++        throw new Error('Unexpected recovery request: ' + path);
++      }
++    }
++  };
++}
++
++async function deliver(sync, acknowledge = async () => {}) {
++  await consumeCommittedJobs([event], {
++    run: command => sync.runCommitted(command), pendingJobs: () => sync.pendingJobs(),
++    changed: async () => {}, acknowledge
++  });
++}
++
++async function fixture(t, imported) {
++  const base = join(root, 'backups');
++  await mkdir(base, { recursive: true, mode: 0o700 });
++  const directory = await mkdtemp(join(base, '.recharge-recovery-'));
++  t.after(() => rm(directory, { recursive: true, force: true }));
++  const source = join(directory, 'synthetic.sqlite');
++  const original = createLocalBusinessStore(source);
++  const remote = upstream();
++  try {
++    original.saveBatch([{ domain: 'commerce', version: 0, action: '合成恢复资料', data: {
++      customers: [{ id: 'synthetic-existing-customer', name: '合成客户' }],
++      orders: [], tenants: [], operating: [], rentBatches: [], logs: []
++    } }]);
++    original.saveFeatureDocument('order-sync', 0, { since, rows: [] });
++    if (imported) await deliver(createRechargeOrderSync({ store: original, client: remote.client,
++      clock: () => completed + 1000 }));
++  } finally { original.close(); }
++  await createSnapshot({ source, output: join(directory, 'snapshot') });
++  await restoreSnapshot({ input: join(directory, 'snapshot'), key: source + '.key',
++    output: join(directory, 'restored'), exercise: true });
++  const recovered = createLocalBusinessStore(join(directory, 'restored/local-business.sqlite'));
++  t.after(() => recovered.close());
++  const sync = createRechargeOrderSync({ store: recovered, client: remote.client,
++    // Recovery can occur much later; retain the original admission boundary.
++    clock: () => completed + 40 * 24 * 60 * 60_000 });
++  assert.equal(sync.eventBoundary(), since / 1000);
++  return { recovered, sync, remote };
++}
++
++for (const imported of [false, true]) test(
++  `恢复${imported ? '已入单' : '尚未入单'}快照后重放成功任务，仅保留一单且不把预估账单当实扣`, async t => {
++    const { recovered, sync, remote } = await fixture(t, imported);
++    let acknowledgements = 0;
++    for (let index = 0; index < 3; index++) await deliver(sync, async () => { acknowledgements++; });
++    const orders = recovered.load('commerce').data.orders;
++    assert.equal(orders.length, 1);
++    assert.equal(orders[0].taskId, job);
++    assert.equal(orders[0].entitlementStatus, 'active');
++    assert.equal(orders[0].paidConfirmed, false);
++    assert.equal(orders[0].paidAmount, '');
++    assert.equal(orders[0].receiptConfirmed, false);
++    assert.equal(orders[0].financialEvidence.length, 0);
++    assert.equal(acknowledgements, 3);
++    const rows = recovered.featureDocument('order-sync').data.rows;
++    assert.equal(rows.length, 1);
++    assert.equal(rows[0].orderNo, orders[0].orderNo);
++    assert.ok(rows[0].needs.includes('实扣金额待核对'));
++    assert.ok(remote.reads.every(path => /^\/api\/admin\/(task-logs\/|cards$|billing\?)/.test(path)));
++  });
++
++test('恢复回读失败不确认断点；确认丢失后的重放不重复创建订单', async t => {
++  const { recovered, sync, remote } = await fixture(t, false);
++  let acknowledgements = 0;
++  remote.fail();
++  await assert.rejects(deliver(sync, async () => { acknowledgements++; }), /committed_event_not_applied/);
++  assert.equal(acknowledgements, 0);
++  assert.equal(recovered.load('commerce').data?.orders?.length || 0, 0);
++  remote.resume();
++  await assert.rejects(deliver(sync, async () => { throw new Error('synthetic lost ACK'); }), /lost ACK/);
++  const orderId = recovered.load('commerce').data.orders[0].id;
++  await deliver(sync, async () => { acknowledgements++; });
++  assert.equal(acknowledgements, 1);
++  assert.deepEqual(recovered.load('commerce').data.orders.map(row => row.id), [orderId]);
++});
+diff --git a/test/recovery-state-archive.test.mjs b/test/recovery-state-archive.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a47fd814ef6d63dea83800b1f98a60ef11e99056
+--- /dev/null
++++ b/test/recovery-state-archive.test.mjs
+@@ -0,0 +1,62 @@
++import assert from 'node:assert/strict';
++import { createHash, generateKeyPairSync } from 'node:crypto';
++import test from 'node:test';
++import { openRecoveryState, sealRecoveryState } from '../server/backup/recovery-archive.mjs';
++
++const pair = () => generateKeyPairSync('rsa', { modulusLength: 3072,
++  publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
++const entry = (path, value, kind = 'file') => {
++  const bytes = Buffer.from(value);
++  return { path, kind, mode: 0o600, uid: 993, gid: 992, data: bytes.toString('base64'),
++    sha256: createHash('sha256').update(bytes).digest('hex') };
++};
++const state = () => ({ format: 'id-business-recovery-state-v1', appRevision: 'a'.repeat(40),
++  nativeRevision: 'b'.repeat(40), startedAt: '2026-11-14T00:00:00Z', finishedAt: '2026-11-14T00:00:02Z',
++  sessionPolicy: 'revoke', directories: ['formal', 'formal/data', 'credentials'].map(path => ({ path, mode: 0o700, uid: 993, gid: 992 })), entries: [
++    entry('formal/data/local-auth.json', JSON.stringify({ id: 'synthetic-admin', passwordHash: 'synthetic-only' })),
++    entry('formal/data/local-auth.json.security.json', JSON.stringify({ requireMfa: true })),
++    entry('formal/data/local-business.sqlite', 'synthetic database bytes', 'sqlite'),
++    entry('formal/data/local-business.sqlite.key', 'synthetic-only-field-key'),
++    entry('formal/data/recharge-events.checkpoint.json', JSON.stringify({ source: 'synthetic-source',
++      database: 'synthetic-recharge', position: { file: 'binlog.000003', position: 489 }, snapshotDone: true })),
++    entry('credentials/synthetic-oauth', 'synthetic-only-recovery-marker', 'credential')
++  ] });
++
++test('恢复包保留账号标识、登录策略、断点及可移机凭据，明文不进入制品', () => {
++  const keys = pair(), source = state();
++  source.entries.push(entry('formal/data/中文恢复资料.json', 'synthetic attachment'));
++  const { archive, receipt } = sealRecoveryState(source, keys.publicKey);
++  assert.ok(!archive.includes(Buffer.from('synthetic-only-recovery-marker')));
++  assert.ok(!archive.includes(Buffer.from(source.entries.at(-1).data)));
++  const restored = openRecoveryState(archive, keys.privateKey);
++  assert.deepEqual(restored.state, source);
++  assert.deepEqual(restored.receipt, receipt);
++  assert.equal(receipt.sessionPolicy, 'revoke');
++  const damaged = Buffer.from(archive); damaged[damaged.length - 30] ^= 1;
++  assert.throws(() => openRecoveryState(damaged, keys.privateKey), /VERIFICATION_FAILED/);
++  assert.throws(() => openRecoveryState(archive.subarray(0, -1), keys.privateKey), /VERIFICATION_FAILED/);
++  assert.throws(() => openRecoveryState(archive, pair().privateKey), /VERIFICATION_FAILED/);
++});
++
++test('恢复包拒绝缺项、路径穿越、重复条目、损坏内容及直接恢复会话或付款入口', () => {
++  const keys = pair();
++  const missing = state(); missing.entries.shift();
++  assert.throws(() => sealRecoveryState(missing, keys.publicKey), /REQUIRED_STATE_MISSING/);
++  for (const path of ['../outside', '/etc/outside', 'formal/../outside', 'a//b', 'a\\b']) {
++    const input = state(); input.entries.push(entry(path, 'synthetic'));
++    assert.throws(() => sealRecoveryState(input, keys.publicKey), /ENTRY_INVALID/);
++  }
++  for (const path of ['formal/data/local-auth.json.sessions/session.json',
++    'formal/data/vendure-admission/accept-submissions', 'formal/data/vendure-admission/lookup.sock',
++    'formal/vendure-state/vendure-task-service.lock']) {
++    const input = state(); input.entries.push(entry(path, 'synthetic'));
++    const directory = path.slice(0, path.lastIndexOf('/'));
++    if (!input.directories.some(row => row.path === directory))
++      input.directories.push({ path: directory, mode: 0o700, uid: 993, gid: 992 });
++    assert.throws(() => sealRecoveryState(input, keys.publicKey), /RUNTIME_STATE_FORBIDDEN/);
++  }
++  const duplicate = state(); duplicate.entries.push(duplicate.entries[0]);
++  assert.throws(() => sealRecoveryState(duplicate, keys.publicKey), /ENTRY_INVALID/);
++  const damaged = state(); damaged.entries[0].data = Buffer.from('changed').toString('base64');
++  assert.throws(() => sealRecoveryState(damaged, keys.publicKey), /ENTRY_INVALID/);
++});

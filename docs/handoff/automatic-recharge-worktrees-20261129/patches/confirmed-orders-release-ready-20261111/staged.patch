@@ -1,0 +1,2261 @@
+diff --git a/README.md b/README.md
+index 19769b378b25eda8186f70a74b98176020a7e960..45206fd1f037cb1328dc2a5585abf8e33e94fbf9 100644
+--- a/README.md
++++ b/README.md
+@@ -39,9 +39,9 @@ Claude Pro／Max 的手工续费邮箱可留空，订单按独立编号保存并
+ 
+ 本机启动默认关闭自动报价和代充上游。测试环境确认后可用 `npm run dev:local -- --finance-provider exchange-rate-api-open` 启用对应报价源，或传入 `--codexdaichong-url` 指定独立回环上游，代充桥接密钥由现有环境变量 `ID_RECHARGE_BRIDGE_SECRET` 注入。代充由新版员工会话验证，需先完成管理员初始化。正式供应商、独立代充服务和设备尚待实际联调。
+ 
+-「订单管理 → GPT 订单」内的「代充订单同步」页签提供只读预览、按任务编号核对及确认入单。入单后可点击 GPT 订单编号查看原单并核对客户。同步范围从功能启用时开始。预览与执行使用同一批任务编号，业务库按来源任务去重。先在隔离环境核对两条代充路径，再用独立的 `--recharge-order-sync` 启动选项开启每分钟一次的后台核对，该选项默认关闭。后台只读取既有管理数据。充值码审批使用既有管理导入接口，和订单同步分开运行。
++正式站连接线上代充后，后台默认每分钟读取成功任务并自动入单，业务库按来源任务去重。已有同步范围以保存的检查点为准，首次启用从启用时间开始。「订单管理 → GPT 订单 → 代充订单同步」可查看进度、查找指定任务并按需重读。隔离运行可用 `--recharge-order-sync` 显式启用，正式站可用 `--no-recharge-order-sync` 停止定时读取。
+ 
+-浏览器代充的账单金额可能来自估算。同步只在取得可核实回执时确认实扣，完成时间缺少可信依据时也保留待核对。已入单的迟到回执只补缺项。卡池合计用量仅在业务订单侧汇总。租户卡号、充值码批次和同步进度复用加密业务文档，随现有 SQLite 快照备份。
++浏览器代充的账单金额可能来自估算。同步按任务成功终态记录开通，收到可核实的实扣回执后才记实际金额。辅助资料暂时不可用时，成功单先入库，后续回执补齐原单。卡池合计用量在业务订单侧汇总。租户卡号、充值码批次和同步进度随现有 SQLite 快照备份。
+ 
+ | 目录        | 内容                                                                    |
+ | ----------- | ----------------------------------------------------------------------- |
+diff --git a/docs/DESIGN_SPEC.md b/docs/DESIGN_SPEC.md
+index 7945fc1728e5ccc1a4857f07df1fc5be41b326f6..a03ebb7a655bfaafa795e35df7888ad488bb81b4 100644
+--- a/docs/DESIGN_SPEC.md
++++ b/docs/DESIGN_SPEC.md
+@@ -6,7 +6,7 @@
+ 
+ 2026-11-10 提交订单宽度修订。GPT、Claude、Gemini、Grok 的并排录入布局优先分配宽度给左侧表单，空间足够时保留双列表单。右侧记录的单个「详情」操作按内容收紧，桌面并排时随表格横向滚动固定在右侧。长文本随右栏宽度单行省略，点击可查看完整内容。工作区不足 1040px 时表单和记录区上下排列。
+ 
+-2026-11-11 订单保存确认。GPT、Claude、Gemini、Grok 的录单及更正通过「核对并保存」弹窗一次确认实际代付、客户实收和成本依据。待补全保存沿用已登记的确认状态。线上代充的代付结果以任务回执为准。订单收益依据收付款、实际成本或费用规则及历史汇率计算，详情展示缺项。确认旧单后可自动冻结覆盖原订阅时点的有效报价。订单列表显示已算出的收益，暂无结果时显示「—」。
++2026-11-11 订单保存确认。GPT、Claude、Gemini、Grok 的新单和续费通过「核对并保存」一次确认开通或交付结果、实际代付和客户实收。未完成的表单保留草稿。线上代充成功任务由后台按任务编号入单，代付结果以回执为准。订单收益依据收付款、实际成本或费用规则及历史汇率计算，财务缺项在对应明细显示。确认旧单后可自动冻结覆盖原订阅时点的有效报价。订单列表显示已算出的收益，暂无结果时显示「—」。
+ 
+ 2026-11-07 插件管理修订：邮箱查询与邮箱池、网站监控、谷歌表格同步迁到左侧插件管理子导航；页面使用整页与单行表格。Claude 账号邮箱自动展示待授权条目，验证后接入取信，详见 [实现与验收](PLUGIN_MANAGEMENT_20261107.md)。
+ 
+diff --git a/docs/SUBSCRIPTION_MANAGEMENT_20261110.md b/docs/SUBSCRIPTION_MANAGEMENT_20261110.md
+index a942cc6e92198d5009afffc126a6c67d7133152f..72b84c22447370400125142231140d4aa0a24997 100644
+--- a/docs/SUBSCRIPTION_MANAGEMENT_20261110.md
++++ b/docs/SUBSCRIPTION_MANAGEMENT_20261110.md
+@@ -11,7 +11,7 @@
+ 
+ 账号按产品和可确认的账号标识汇总；无法确认标识的订单各自保留在待核对，不按空账号合并。客户缺失、客户或库存关联冲突时待核对；已确认开通的订阅允许设置归属人；未开通的账号只记录操作人。已保存订单保留自己的归属快照。Grok 保留 X 账号身份及不同订阅系列，同一账号多次续费在详情中保留独立订单。同一账号的不同系列可分别计入有效、已过期等状态并被对应筛选找到；全部账号数量按账号去重，因此各状态数量之和可能大于全部账号数。
+ 
+-订阅成功依据为 Gemini／Grok 订单中已确认的权益、可信自动充值完成时间、管理员对 GPT／Claude 已付款订单的开通确认，或 Claude 历史入库中的已开通记录。仅有付款或撤单状态不能证明有效，进入待核对；Gemini／Grok 的待确认权益继续从订阅详情进入原订单核对。有效期不完整或未来才开始也待核对；超过到期时间为已过期，明确结束的已确认订阅为已终止。退款本身不自动终止订阅。
++手工新单及续费保存时记录开通或交付结果。已确认收付两端的旧手工订单和保存过开通确认的旧单直接识别。线上代充按对应任务的成功终态入单，迟到的周期或代付回执补到原单。订单列表、订阅管理、续费提醒和客户流失使用相同的开通依据。未开通的新续费单保留在历史，原有效订阅继续展示。已开通缺周期时显示「已开通」，有完整周期时区分未开始、有效和已过期。退款和订阅终止分别登记。
+ 
+ 订阅剩余天数与 Claude 查询码状态和剩余天数分别计算。列表只返回资料状态。点击复制后按确认的账号、邮箱关联读取资料，缺失资料在操作结果提示，存在关联冲突时拒绝复制。可用查询码才加入 Claude 复制内容。已终止订阅仅提供账号标识及适用的个人后缀。
+ 
+@@ -21,7 +21,7 @@ Claude 养号按注册时间算至当前时间，默认门槛为 72 小时，在
+ 
+ `POST /api/local/subscriptions/{list,account,lookup,copy,confirm,owner}` 只允许管理员和超级管理员经同源请求使用。读取、复制、确认开通及归属变更写审计，审计不包含凭据原文。确认和归属写入沿用事务、文档版本和命令去重；开通确认关联订单快照，订单关键资料变化后需重新核实。
+ 
+-业务归属和开通确认保存在现有加密文档机制的 `subscription-management` 域，并纳入本地备份恢复域清单，不新增 SQL 表或迁移。新订单关联有明确归属的账号时带入该归属，录单人由当前操作身份独立记录；原订单归属快照不回写。账号归属与客户或库存关联不一致时需先核对，不能通过拼接凭据消除冲突。
++订单复用原有的权益状态字段记录新开通结果。业务归属和旧开通确认保存在现有加密文档的 `subscription-management` 域，并纳入备份恢复。新订单关联有明确归属的账号时带入该归属，录单人由当前会话独立记录。账号归属与客户或库存关联冲突时拒绝写入，并保留原快照。
+ 
+ ## 验证边界
+ 
+diff --git a/frontend/change-sync.js b/frontend/change-sync.js
+index d9eea35670c2503ba86bbd3e92653cbf901e0f13..78faf3032e4b0aff793054fd0565129ea5ed385f 100644
+--- a/frontend/change-sync.js
++++ b/frontend/change-sync.js
+@@ -23,6 +23,7 @@
+     refreshing = true;
+     let failed = false;
+     const has = scope => scopes.includes(scope);
++    const refreshCommerce = has('commerce') || has('subscription-management');
+     const inventoryPage = /^(mailboxes\/(google|microsoft)|accounts\/(gpt|claude|gemini|grok))$/.test(route);
+     const refreshInventory = has('inventory') || (has('commerce') && inventoryPage);
+     const run = async operation => {
+@@ -31,12 +32,12 @@
+     try {
+       if (has('settings')) await run(() => A.modules.operations?.loadSettings(true));
+       if (has('appleBalance')) await run(() => A.modules.appleBalance?.refreshLocalBalance());
+-      if (route === 'overview' && ['inventory', 'commerce', 'settings', 'appleBalance'].some(has)) {
++      if (route === 'overview' && (refreshCommerce || ['inventory', 'settings', 'appleBalance'].some(has))) {
+         await run(() => A.modules.overview?.refresh({ refresh: true }));
+       } else {
+         await Promise.all([
+           refreshInventory ? run(() => A.modules.inventory?.refreshLocalInventory({ keepContent: true })) : null,
+-          has('commerce') ? run(() => A.modules.commerce?.refreshOverview()) : null
++          refreshCommerce ? run(() => A.modules.commerce?.refreshOverview()) : null
+         ]);
+         if (refreshInventory && A.state.route === route && inventoryPage && !blocked()) A.render();
+       }
+diff --git a/frontend/commerce-columns-prototype.spec.mjs b/frontend/commerce-columns-prototype.spec.mjs
+index bf2b0c34b3fa345412211b190ced4ed447c03cd0..820da7220e5319cfaaca9dcde2d3d4a37bca600c 100644
+--- a/frontend/commerce-columns-prototype.spec.mjs
++++ b/frontend/commerce-columns-prototype.spec.mjs
+@@ -1,6 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { readFile } from 'node:fs/promises';
+ import { runInNewContext } from 'node:vm';
++import * as orderOpening from './order-opening.mjs';
+ import { URL } from 'node:url';
+ import test from 'node:test';
+ 
+@@ -60,7 +61,7 @@ function runtime() {
+     openDrawer: (title, description, body) => drawers.push({ title, description, body })
+   };
+   runInNewContext(source, {
+-    window: { IDDesignAPI: api, IDDesignModules: modules, IDPagination: { defaultPageSize: 10, render: () => '' } },
++    window: { IDOrderOpening: orderOpening, IDDesignAPI: api, IDDesignModules: modules, IDPagination: { defaultPageSize: 10, render: () => '' } },
+     document: { querySelector: () => null, querySelectorAll: () => [] },
+     structuredClone: globalThis.structuredClone,
+     Date,
+@@ -158,7 +159,8 @@ test('GPT 列表完整显示联系、交易、周期和备注字段，并绑定
+   const profit = table.columns.find(column => column.id === 'profit');
+   assert.equal(profit.render({ ...table.rows[0], paidConfirmed: false }), '—');
+   assert.match(expiry.render(table.rows[0]), /天后到期/);
+-  assert.match(expiry.render({ expiry: '2026-10-01T10:30' }), /已过期/);
++  assert.match(expiry.render({ entitlementStatus: 'active', start: '2026-09-01T10:30', expiry: '2026-10-01T10:30' }), /已过期/);
++  assert.match(expiry.render({ start: '2026-09-01T10:30', expiry: '2026-10-01T10:30' }), /待确认/);
+   for (const id of ['createdAt', 'notes']) {
+     const column = table.columns.find((entry) => entry.id === id);
+     assert.equal(column.render({ [id]: '已填写资料' }), '已填写资料');
+diff --git a/frontend/commerce-data-changes.spec.mjs b/frontend/commerce-data-changes.spec.mjs
+index 126855001b8e41d5fdae7a7df4fe3d44a113399d..451fcafe1e70296ab0f303ca851249534260cfe4 100644
+--- a/frontend/commerce-data-changes.spec.mjs
++++ b/frontend/commerce-data-changes.spec.mjs
+@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
+ import { readFile } from 'node:fs/promises';
+ import test from 'node:test';
+ import { runInNewContext } from 'node:vm';
++import * as orderOpening from './order-opening.mjs';
+ 
+ const source = await readFile(new URL('./commerce-prototype.js', import.meta.url), 'utf8');
+ 
+@@ -21,7 +22,7 @@ test('银行卡价格与类型的变动触发重新读取，失败时通知同
+     cardTypes: async () => { reads.types++; return { version: reads.types, items: [], assignments: {} }; }
+   };
+   runInNewContext(source, {
+-    window: { IDDesignAPI: api, IDDesignModules: modules, IDLocalData: data },
++    window: { IDOrderOpening: orderOpening, IDDesignAPI: api, IDDesignModules: modules, IDLocalData: data },
+     document: { querySelector: () => null },
+     structuredClone: globalThis.structuredClone,
+     Date, Map, Set, WeakMap, Promise, Intl
+diff --git a/frontend/commerce-prototype.js b/frontend/commerce-prototype.js
+index c886141e63ebeaf8cf075e8326b62ebf8638ccf0..fa36b970fdacb22abfa39310d495126e37a295bb 100644
+--- a/frontend/commerce-prototype.js
++++ b/frontend/commerce-prototype.js
+@@ -4,6 +4,7 @@
+   const A = window.IDDesignAPI;
+   if (!A) throw new Error('设计基础模块尚未就绪');
+   const S = A.state;
++  const { orderOpeningConfirmed, subscriptionPeriodState, subscriptionStateLabels, subscriptionTime } = window.IDOrderOpening;
+   const localData = window.IDLocalData;
+   const M = A.money;
+   const $ = (selector, root = document) => root.querySelector(selector);
+@@ -594,9 +595,11 @@
+     operating.clear();
+     for (const [key, row] of data?.operating || []) operating.set(key, row);
+   }
++  let legacyOpeningOrders = new Set();
+   function acceptLocalCommerce(response) {
+     if (response.version < localVersion) return;
+     localVersion = response.version;
++    if (Array.isArray(response.legacyOpeningOrderIds)) legacyOpeningOrders = new Set(response.legacyOpeningOrderIds);
+     applyCommerceSnapshot(response.data);
+     localPhase = 'ready';
+     updateEntryRecords();
+@@ -1138,10 +1141,8 @@
+       appleLedger: order.payment === '苹果内购' ? A.modules.appleBalance?.getOrderLedger?.(order.id) : undefined
+     });
+   }
+-  function pendingReasons(order, accounting) {
+-    const reasons = completenessReasons(order);
+-    if (personalProduct(order.product) && order.entitlementStatus !== 'active')
+-      reasons.push(order.entitlementStatus === 'failed' ? '开通失败' : '权益待核对');
++  function financialPendingReasons(order, accounting) {
++    const reasons = [];
+     if (!order.receiptConfirmed) reasons.push('实收待确认');
+     if (!order.paidConfirmed) reasons.push('代付结果待确认');
+     if (!localData && order.issueFeeSnapshot?.pending) reasons.push('首次开卡费待核对');
+@@ -1151,6 +1152,9 @@
+     }
+     return reasons;
+   }
++  function pendingReasons(order, accounting) {
++    return [...new Set([...completenessReasons(order), ...financialPendingReasons(order, accounting)])];
++  }
+   function paymentStatus(order) {
+     return order.paidConfirmed || hasPaymentHistory(order)
+       ? '已付款'
+@@ -1158,24 +1162,18 @@
+         ? '付款待核对'
+         : '未登记付款';
+   }
+-  function hasOpeningEvidence(order, start, expiry, at) {
+-    if (personalProduct(order.product)) return order.entitlementStatus === 'active' && expiry > start && start <= at;
+-    if (!automaticOrder(order)) return paymentStatus(order) === '已付款';
+-    const completed = parseDate(order.rechargeCompletedAt);
+-    return Number.isFinite(completed) && completed <= at &&
+-      (!Number.isFinite(start) || completed >= start) &&
+-      (!Number.isFinite(expiry) || completed < expiry);
++  function hasOpeningEvidence(order, at) {
++    return orderOpeningConfirmed(order, at, legacyOpeningOrders.has(order.id));
+   }
+   const orderEvaluationTime = () => localData ? Date.now() : parseDate(now());
+   function subscriptionStatus(order) {
+-    if (order.subscriptionEnded) return '已终止';
+-    if (personalProduct(order.product) && order.entitlementStatus !== 'active')
+-      return labelOf(openingChoices, order.entitlementStatus);
+-    if (!order.expiry || !order.start) return '待确认';
+-    const start = parseDate(order.start), expiry = parseDate(order.expiry), at = orderEvaluationTime();
+-    if (automaticOrder(order) && (!(expiry > start) || !hasOpeningEvidence(order, start, expiry, at))) return '待确认';
+-    if (start > at) return '未开始';
+-    return expiry > at ? '有效' : '已过期';
++    const at = orderEvaluationTime();
++    return subscriptionStateLabels[subscriptionPeriodState({
++      start: order.start, expiry: order.expiry, confirmed: hasOpeningEvidence(order, at),
++      ended: order.subscriptionEnded || endedInventoryOrder(order),
++      cancelled: order.cancelled || ['cancelled', '已撤单'].includes(order.status),
++      failed: order.entitlementStatus === 'failed' || ['failed', '失败'].includes(order.status)
++    }, at)];
+   }
+   function refundStatus(order) {
+     const total = sum(order.refunds || [], (row) => row.amount);
+@@ -1408,7 +1406,8 @@
+     return `${cardLabel(order.cardId)} · ${order.paymentId}`;
+   }
+   function profit(order, accounting = localData ? localAccounting(order) : null) {
+-    if (order.cancelled || pendingReasons(order, accounting).length) return null;
++    if (order.cancelled || order.draft || ['draft', 'failed', '草稿', '失败'].includes(order.status) ||
++        financialPendingReasons(order, accounting).length) return null;
+     if (localData) return accounting.profit;
+     const cost = costsFor(order);
+     if (cost.total === null) return null;
+@@ -1628,9 +1627,9 @@
+   function confirmedRenewalOrders(at) {
+     return orders.flatMap((order) => {
+       if (isClaude(order) && !claudeAccountTracked(order)) return [];
+-      const start = parseDate(order.start), expiry = parseDate(order.expiry);
++      const start = subscriptionTime(order.start), expiry = subscriptionTime(order.expiry);
+       if (!Object.hasOwn(productPlans, order.product) || !Number.isFinite(start) || !(expiry > start) ||
+-          !hasOpeningEvidence(order, start, expiry, at)) return [];
++          !hasOpeningEvidence(order, at)) return [];
+       return [{ order, start, expiry }];
+     });
+   }
+@@ -2219,15 +2218,13 @@
+     const explicit = profiles.has(order.customerId) ? order.customerId : '';
+     const candidates = explicit ? new Set([explicit]) : customersMatchingContacts(order, contacts);
+     const customerId = explicit || (!order.customerId && candidates.size === 1 ? candidates.values().next().value : '');
+-    const start = parseDate(order.start), expiry = parseDate(order.expiry), plan = retentionPlan(order);
++    const start = subscriptionTime(order.start), expiry = subscriptionTime(order.expiry), plan = retentionPlan(order);
+     const automatic = automaticOrder(order);
+     const periodValid = Number.isFinite(start) && expiry > start;
+     const cancelled = order.cancelled || ['cancelled', '已撤单'].includes(order.status);
+     const draft = order.draft || ['draft', 'failed', '草稿', '失败'].includes(order.status);
+-    // Manual GPT/Claude orders register the subscription period independently of accounting confirmation.
+-    const recorded = !automatic && !personalProduct(order.product);
+-    const evidence = recorded ? periodValid : hasOpeningEvidence(order, start, expiry, at);
+-    const hasSignal = !cancelled && !draft && (recorded || evidence || automatic ||
++    const evidence = hasOpeningEvidence(order, at);
++    const hasSignal = !cancelled && !draft && (order.start || order.expiry || evidence || automatic ||
+       ['付款待核对', '已付款'].includes(paymentStatus(order)));
+     const inventory = hasSignal ? retentionInventoryEnd(order) : {};
+     const end = Math.min(expiry, inventory.end ?? Infinity);
+@@ -2433,13 +2430,13 @@
+         <div class="retention-card-action">${A.button(label, action, '', '', `data-id="${E(row.id)}"`)}</div>
+       </article>`).join('')}</div>`
+       : A.empty(guidance.title, guidance.description)}</div>`;
+-    return A.header('客户流失', '统计已开通过、订阅已结束且没有续费的客户。同一客户仍有任何有效订阅时不计流失。人工订单按已登记的订阅周期判断，不要求先完成付款或成本核对。') +
++    return A.header('客户流失', '按订单开通记录和实际订阅周期统计。同一客户仍有有效订阅时不计流失。') +
+       `<section class="retention-overview design-async-region" aria-label="客户流失概览">${A.summary([
+         ['已流失客户', projection.lost.length, '位客户', true],
+         ['近 7 天停止服务', projection.lost.filter(profile => profile.days < 7).length, '位客户'],
+         ['待核对订单', projection.review.length, '笔'],
+         ['待生效', projection.scheduled.length, '位客户']
+-      ])}<div class="retention-report-meta"><p class="footnote">北京时间 ${E(retentionDate(projection.at))} · GPT、Claude Pro、Claude Max 及已同步的代充记录</p>
++      ])}<div class="retention-report-meta"><p class="footnote">北京时间 ${E(retentionDate(projection.at))} · GPT、Claude、Gemini、Grok</p>
+         ${localData ? A.button(retentionRefreshFailed ? '重试' : '刷新', 'commerce-loss-refresh', '', 'return', retentionRefresh ? 'disabled' : '') : ''}</div>
+         <div data-retention-progress role="status" hidden></div>
+         ${retentionRefreshFailed ? '<p class="inline-notice warning" role="status">部分资料读取失败，保留已读取的资料，可重试。</p>' : ''}</section>
+@@ -2671,8 +2668,6 @@
+     const prior = subscriptionOwnerLookups.get(form);
+     clearTimeout(prior?.timer);
+     delete form.dataset.accountOwnerId;
+-    delete form.dataset.accountOwnerError;
+-    delete form.dataset.accountOwnerPending;
+     if ((!email && !xHandle) || (!order.customerId && !order.accountId)) {
+       subscriptionOwnerLookups.delete(form);
+       return;
+@@ -2680,12 +2675,10 @@
+     const signature = JSON.stringify(order);
+     if (prior?.signature === signature && prior.done && !prior.error) {
+       if (prior.ownerId) form.dataset.accountOwnerId = prior.ownerId;
+-      if (prior.error) form.dataset.accountOwnerError = 'yes';
+       return;
+     }
+     const state = { signature, selected: select.value, timer: null, done: false };
+     subscriptionOwnerLookups.set(form, state);
+-    form.dataset.accountOwnerPending = 'yes';
+     state.timer = setTimeout(async () => {
+       try {
+         const result = await localData.subscriptionOwnerLookup(order);
+@@ -2695,7 +2688,7 @@
+         state.ownerId = result.ownerId;
+         if (result.ownerId) {
+           form.dataset.accountOwnerId = result.ownerId;
+-          if (select.value === state.selected) {
++          if (select.value === state.selected && !$('#confirm-dialog[open]')) {
+             if (![...select.options].some(option => option.value === result.ownerId))
+               select.add(new Option(`${result.ownerName} · 账号归属`, result.ownerId));
+             select.value = result.ownerId;
+@@ -2706,16 +2699,9 @@
+             A.setError('commerce-ownerId', '该账号已有归属人，请重新核对');
+         }
+       } catch {
+-        if (form.isConnected && subscriptionOwnerLookups.get(form) === state) {
+-          state.error = true;
+-          form.dataset.accountOwnerError = 'yes';
+-          A.setError('commerce-ownerId', '账号归属读取失败，请重新选择账号后重试');
+-        }
++        state.error = true;
+       } finally {
+-        if (form.isConnected && subscriptionOwnerLookups.get(form) === state) {
+-          state.done = true;
+-          delete form.dataset.accountOwnerPending;
+-        }
++        state.done = true;
+       }
+     }, delay);
+   }
+@@ -2785,7 +2771,7 @@
+       const openedAt = parseDate(order.start), expiry = parseDate(order.expiry);
+       if (!Number.isFinite(openedAt) || openedAt > at ||
+           (automaticOrder(order) && !(expiry > openedAt)) ||
+-          !hasOpeningEvidence(order, openedAt, expiry, at)) continue;
++          !hasOpeningEvidence(order, at)) continue;
+       const name = `${order.product} · ${order.plan}`;
+       const service = services.get(name) || {
+         id: `${customerId}:${order.product}:${order.plan}`,
+@@ -3577,7 +3563,7 @@
+       `<div class="commerce-span-all order-choice-grid">` +
+       input('product', product, 'type="hidden"') +
+       field('开通套餐', 'plan', lockChoices ? input('plan', v('plan'), 'readonly') : select('plan',
+-        chooseClaudePlan ? [['', '请选择开通套餐'], ...claudePlans] : orderPlanChoices(product, v('plan'), existing), v('plan')), true) +
++        chooseClaudePlan ? [['', '请选择开通套餐'], ...claudePlans] : orderPlanChoices(product, v('plan'), existing), v('plan')), !auto) +
+       field(
+         '业务类型',
+         'businessType',
+@@ -4415,10 +4401,7 @@
+       (personal ? field('旧订阅核对', 'appleOriginalVerified',
+         `<label class="checkbox-label"><input id="commerce-appleOriginalVerified" name="commerce-appleOriginalVerified" type="checkbox" ${v('appleOriginalVerified') ? 'checked' : ''} />已凭原 App Store 账单核对该付款 ID</label>`, false, '', '', !apple || Boolean(window.IDAppleFunding) || v('businessType') !== '续费') +
+         field('旧订阅交易编号', 'appleOriginalReceipt', input('appleOriginalReceipt', v('appleOriginalReceipt'), 'maxlength="160"'),
+-          false, '', '', !apple || Boolean(window.IDAppleFunding) || v('businessType') !== '续费') +
+-        (product === 'Gemini' ? field('Google 账号核对', 'appleGoogleVerified',
+-          `<label class="checkbox-label"><input id="commerce-appleGoogleVerified" name="commerce-appleGoogleVerified" type="checkbox" ${v('appleGoogleVerified') ? 'checked' : ''} />已核对付款 Apple ID 对应上方 Google 账号</label>`,
+-          false, '', '', !apple) : '')
++          false, '', '', !apple || Boolean(window.IDAppleFunding) || v('businessType') !== '续费')
+         : window.IDAppleFunding ? '' : field('余额下限（USD）', 'appleMatchMin', input('appleMatchMin', match[0], 'inputmode="decimal"'),
+         false, '', '', !apple || v('businessType') === '续费') +
+       field('余额上限（USD）', 'appleMatchMax', input('appleMatchMax', match[1], 'inputmode="decimal" placeholder="留空不限"'),
+@@ -4601,14 +4584,12 @@
+         base.paidAmount = '';
+       }
+     }
+-    const booleanFields = [
+-      'balanceReversalConfirmed',
+-      'appleOriginalVerified',
+-      'appleGoogleVerified'
+-    ];
++    const booleanFields = ['balanceReversalConfirmed', 'appleOriginalVerified'];
+     const originalPlan = linkedClaude ? claudeOrderPlan(previous.product, previous.plan) : draft['commerce-plan'] ?? base.plan;
+     const nextPlan = existing || personalProduct(initialProduct) ? originalPlan : normalizedPlan(originalPlan);
+-    const plan = chooseClaudePlan ? (claudePlans.includes(selectedClaudePlan) ? selectedClaudePlan : '')
++    const auto = automaticOrder(existing);
++    const plan = auto ? existing.plan || ''
++      : chooseClaudePlan ? (claudePlans.includes(selectedClaudePlan) ? selectedClaudePlan : '')
+       : linkedClaude ? originalPlan
+         : orderPlanChoices(initialProduct, nextPlan, existing).includes(nextPlan) ? nextPlan : productPlans[initialProduct][0];
+     const draftBusinessType = draft['commerce-businessType'];
+@@ -4625,6 +4606,8 @@
+         (proMaterialMode(existing) === 'pool_card' ? existing.cardId : '')) :
+       name === 'cardId' && proMaterialMode(existing) === 'pool_card' ? (draft['commerce-cardId'] ?? '') :
+       name === 'appleMatchMax' || name === 'appleMatchMin' ? draft[`commerce-${name}`] ?? base[name] :
++      name === 'saleAmount' && auto && !existing.receiptConfirmed ?
++        (draft['commerce-saleManual'] ? draft['commerce-saleAmount'] || '' : '') :
+       name === 'saleAmount' && !existing && !draft['commerce-saleManual'] ?
+         orderPrice(initialProduct, plan, draft['commerce-saleCurrency'] || base.saleCurrency, businessType) :
+       name === 'balanceReversalConfirmed'
+@@ -4649,7 +4632,7 @@
+       field('订阅电话', 'phone', input('phone', v('phone'), 'type="tel" maxlength="60"'))) : '';
+     const saleCurrencyChosen = existing || draft['commerce-saleCurrencyChosen'] === 'yes';
+     const html = `<form id="commerce-order-form" data-commerce-draft="${key}"${chooseClaudePlan ? ' data-choose-claude-plan' : ''} novalidate><input type="hidden" id="commerce-id" name="commerce-id" value="${E(existing?.id || '')}" /><input type="hidden" name="commerce-version" value="${E(draft['commerce-version'] || existing?.version || '')}" /><input type="hidden" name="commerce-source" value="${E(existing?.source || '管理员手工')}" /><input type="hidden" name="commerce-emailCostManual" value="${E(draft['commerce-emailCostManual'] || '')}" /><input type="hidden" name="commerce-paidManual" value="${E(draft['commerce-paidManual'] ?? (draft['commerce-paidAmount'] ? 'yes' : ''))}" /><input type="hidden" name="commerce-saleManual" value="${E(draft['commerce-saleManual'] || '')}" /><input type="hidden" name="commerce-saleCurrencyChosen" value="${saleCurrencyChosen ? 'yes' : ''}" /><input type="hidden" id="commerce-claudeRenewalId" name="commerce-claudeRenewalId" value="${E(v('claudeRenewalId'))}" />${linkedClaude ? input('proRenewalSourceVersion', v('proRenewalSourceVersion'), 'type="hidden"') : ''}${section('01', '客户与账号', orderIdentityFields(v, contact, existing, chooseClaudePlan, linkedClaude), '订单邮箱独立记录；客户自有账号不要求存在库存，成品交付才选择可用账号。')}${section('02', '金额与订阅周期', orderPaymentFields(v, existing) + orderCostFields(v, existing))}${supplemental}<div class="commerce-field-grid">${existing ? field('更正原因', 'correctionReason', input('correctionReason', draft['commerce-correctionReason'] ?? '修改错误'), true, '', 'commerce-span-all') : ''}${field('备注', 'notes', `<textarea id="commerce-notes" name="commerce-notes" rows="2">${E(v('notes'))}</textarea>`, false, '', 'commerce-span-all')}</div></form>`;
+-    const footer = `<span class="footnote">${localData ? '订单保存到数据库。' : '订单独立保存，确认代付后登记苹果余额支出。'}</span>${A.button(personalProduct(product) ? '保存待核对' : '保留待补全', 'commerce-order-pending')}<button form="commerce-order-form" type="submit" class="button primary">核对并保存</button>`;
++    const footer = '<button form="commerce-order-form" type="submit" class="button primary">核对并保存</button>';
+     if (main)
+       return entryWorkspace(`<section class="panel form-panel">${html}<div class="form-footer">${footer}</div></section>`, 'order', product);
+     A.openDrawer(
+@@ -4684,13 +4667,15 @@
+     const existingOrder = orders.find((row) => row.id === order.id);
+     const automatic = automaticOrder(existingOrder);
+     order.paidConfirmed = Boolean(existingOrder?.paidConfirmed) || (confirmPayment && !automatic);
+-    order.receiptConfirmed = Boolean(existingOrder?.receiptConfirmed) || confirmPayment;
++    order.receiptConfirmed = Boolean(existingOrder?.receiptConfirmed) || (confirmPayment &&
++      (!automatic || (raw['commerce-saleManual'] === 'yes' && Boolean(order.saleAmount))));
+     order.costConfirmed = Boolean(existingOrder?.costConfirmed) || (confirmPayment && order.paidConfirmed);
++    if (confirmPayment && !existingOrder) order.entitlementStatus = 'active';
+     order.balanceReversalConfirmed = raw['commerce-balanceReversalConfirmed'] === 'on';
+     const personal = personalProduct(order.product);
+     order.accountSource = order.businessType === '成品交付' ? '库存' : '客户自有';
+     if (personal) {
+-      order.entitlementStatus = confirmPayment && !existingOrder ? 'active' : order.entitlementStatus || 'pending';
++      order.entitlementStatus ||= 'pending';
+       order.loginMethod = form.elements['commerce-loginMethod']?.value || order.loginMethod;
+       if (order.product === 'Grok' && order.email?.startsWith('@')) {
+         order.loginMethod = 'x';
+@@ -4704,7 +4689,8 @@
+         raw['commerce-appleOriginalVerified'] === 'on';
+       if (!order.appleOriginalVerified) order.appleOriginalReceipt = '';
+       order.appleGoogleVerified = appStore && order.product === 'Gemini' &&
+-        (raw['commerce-appleGoogleVerified'] === 'on' || Boolean(original?.appleGoogleVerified && order.appleIdId === original.appleIdId));
++        (confirmPayment || Boolean(existingOrder?.appleGoogleVerified) ||
++          Boolean(original?.appleGoogleVerified && order.appleIdId === original.appleIdId));
+       if (order.businessType !== '成品交付' && order.businessType !== '续费') order.accountId = '';
+       const past = orders.find(row => row.id === value(raw, 'personalHistoryId'));
+       const platformId = personalOrderPlatformId(existingOrder, past?.id, order.accountId);
+@@ -4789,6 +4775,7 @@
+       for (const key of ['source', 'product', 'businessType', 'email', 'plan', 'payment', 'paymentId', 'cardId',
+         'paidAmount', 'paidCurrency', 'start', 'expiry', 'paidConfirmed'])
+         order[key] = existingOrder[key];
++      if (!order.receiptConfirmed && confirmPayment) order.saleAmount = existingOrder.saleAmount || '';
+     }
+     if (!existingOrder && isClaude(order) && order.businessType === '续费' && order.claudeRenewalId) {
+       order.proRenewalSourceId = order.claudeRenewalId;
+@@ -5114,10 +5101,10 @@
+     ];
+   }
+   function expiryTag(order) {
+-    if (order.subscriptionEnded) return A.tag('已终止');
+-    const expiry = parseDate(order.expiry);
+-    if (!Number.isFinite(expiry)) return A.tag('到期待核对', 'warning');
+-    const remaining = Math.ceil((expiry - parseDate(now())) / 86400000);
++    const state = subscriptionStatus(order);
++    if (state === '已开通') return A.tag('到期时间未登记', 'warning');
++    if (state !== '有效' && state !== '已过期') return A.tag(state, state === '待确认' ? 'warning' : '');
++    const remaining = Math.ceil((subscriptionTime(order.expiry) - orderEvaluationTime()) / 86400000);
+     return A.tag(
+       remaining >= 0 ? `${remaining} 天后到期` : `已过期 ${-remaining} 天`,
+       remaining < 3 ? 'warning' : 'success'
+@@ -5135,7 +5122,7 @@
+     ] : personal ? [
+       ['plan', '套餐', productPlans[product]],
+       ['payment', '付款', ['已付款', '付款待核对', '未登记付款']],
+-      ['expiry', '到期状态', ['有效', '已过期', '未开始', '待核对', '开通失败', '已终止']]
++      ['expiry', '到期状态', Object.values(subscriptionStateLabels)]
+     ] : [];
+     const filterControls = filterChoices.map(([key, label, choices]) => {
+       const control = select('order-filter-' + key, [['', '全部' + label], ...choices], filters[key],
+@@ -5146,7 +5133,7 @@
+     const filtered = productOrders.filter(
+       (row) =>
+         (moduleState.orderTab === 'pending'
+-          ? pendingReasons(row).length && !row.cancelled
++          ? completenessReasons(row).length && !row.cancelled
+           : moduleState.orderTab === 'cancelled'
+             ? row.cancelled
+             : moduleState.orderTab === 'refunded'
+@@ -5345,7 +5332,7 @@
+ 
+   function localCostDetail(order) {
+     const result = localAccounting(order);
+-    const pending = pendingReasons(order, result);
++    const pending = financialPendingReasons(order, result);
+     const amount = (value) => `${display(value)} ${currencyLabel(result.currency)}`;
+     const snapshot = order.fxSnapshot;
+     const issue = result.cardIssue;
+@@ -5355,7 +5342,7 @@
+     const output = result.status === 'ready'
+       ? result.items.map((row) => property(row.label, row.originalCurrency === result.currency ? amount(row.amount) :
+           `${row.originalAmount} ${row.originalCurrency} · 折合 ${amount(row.amount)}`)).join('') + allocation +
+-        property('退款后净收款', amount(result.revenue)) +
++        property('退款后净收款', order.receiptConfirmed ? amount(result.revenue) : '实收未登记') +
+         property('原成本合计', amount(result.originalCost)) +
+         property('实际收回成本', amount(result.recoveredCost)) +
+         property('回款后净成本', amount(result.netCost))
+@@ -5776,7 +5763,7 @@
+         revenue,
+         basis: accounting?.basis || 'reference',
+         cardIssueUnallocated: accounting?.cardIssueUnallocated,
+-        reasons: pendingReasons(row, accounting)
++        reasons: financialPendingReasons(row, accounting)
+       }];
+     }));
+     const complete = active.filter((row) => amounts.get(row.id).profit !== null);
+@@ -6151,48 +6138,46 @@
+       '确认保存'
+     );
+   }
+-  function validateOrder(form, allowPending) {
+-    const order = orderFromForm(form, !allowPending),
++  function validateOrder(form) {
++    const order = orderFromForm(form, true),
+       existing = orders.find((row) => row.id === order.id);
+     const personal = personalProduct(order.product);
+-    if (allowPending && personal && existing?.entitlementStatus !== 'active') order.entitlementStatus = 'pending';
+     const pendingOpening = personal && order.entitlementStatus !== 'active';
+     const auto = automaticOrder(existing);
+-    const optionalAmount = !order.paidConfirmed && (personal || allowPending || auto);
++    const optionalAmount = !order.paidConfirmed && auto;
+     let first = '';
+     const error = (name, message) => {
+       A.setError(`commerce-${name}`, message);
+       if (message) first ||= `commerce-${name}`;
+     };
+-    if (!existing) error('ownerId', form.dataset.accountOwnerPending ? '正在核对账号归属，请稍候' :
+-      form.dataset.accountOwnerError ? '账号归属读取失败，请重新选择账号后重试' :
+-      form.dataset.accountOwnerId && form.dataset.accountOwnerId !== order.ownerId ? '请选择账号已登记的归属人' :
++    if (!existing) error('ownerId', form.dataset.accountOwnerId && form.dataset.accountOwnerId !== order.ownerId
++      ? '请选择账号已登记的归属人' :
+       order.ownerId && (order.ownerId === currentOperator().id || orderOwners.some(row => row.id === order.ownerId))
+         ? '' : '请选择可用的订单归属人');
+     const optionalEmail = optionalOrderEmail(order.product, order.businessType, order.claudeRenewalId);
+     const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(order.email);
+     const validHandle = /^@[a-zA-Z0-9_]{1,15}$/.test(order.xHandle || '');
+     const xLogin = order.product === 'Grok' && order.loginMethod === 'x';
+-    error('email', (optionalEmail && !order.email) || emailValid || (xLogin && !order.email && validHandle)
++    error('email', ((optionalEmail || auto) && !order.email) || emailValid || (xLogin && !order.email && validHandle)
+       ? '' : xLogin ? '请填写实际 X @账号' : '请填写有效邮箱');
+     if (order.product === 'Grok')
+       error('xHandle', validHandle || (!order.xHandle && !xLogin && order.xLinkState !== 'linked' &&
+         order.subscriptionSeries !== 'x_premium') ? '' : '请填写有效的 X @账号');
+     error('businessType', orderBusinessTypes(order.product).includes(order.businessType) ||
+       (personal && order.businessType === '首次开通') ? '' : '请选择业务类型');
+-    error('plan', orderPlanChoices(order.product, order.plan, existing).includes(order.plan) ? '' : '请选择有效的开通套餐');
++    error('plan', (auto && !order.plan) || orderPlanChoices(order.product, order.plan, existing).includes(order.plan)
++      ? '' : '请选择有效的开通套餐');
+     error(
+       'customerId',
+-      (!personal && (allowPending || (auto && !order.customerId))) ||
++      (auto && !order.customerId) ||
+         customers.some((row) => row.id === order.customerId) ? '' : '请选择客户'
+     );
+     const validPaidAmount = amountValid(order.paidAmount, optionalAmount);
+     error('paidAmount', !validPaidAmount ? '请输入非负金额，最多四位小数' :
+-      !allowPending && order.paidConfirmed && M.compare(order.paidAmount, '0') <= 0 ? '请填写大于零的实际代付金额' : '');
+-    error('saleAmount', amountValid(order.saleAmount, !order.receiptConfirmed && (personal || allowPending || auto)) ? '' : '请输入非负金额，最多四位小数');
++      order.paidConfirmed && M.compare(order.paidAmount, '0') <= 0 ? '请填写大于零的实际代付金额' : '');
++    error('saleAmount', amountValid(order.saleAmount, auto && !order.receiptConfirmed) ? '' : '请输入非负金额，最多四位小数');
+     error('payment', orderPaymentChoices(order.product, order.plan).includes(order.payment) ? '' : '请选择与套餐相符的充值方式');
+     if (personal && order.payment === '苹果内购' && order.paidConfirmed) {
+-      if (order.product === 'Gemini') error('appleGoogleVerified', order.appleGoogleVerified ? '' : '请核对实际对应的 Google 账号');
+       error('paidAmount', amountValid(order.paidAmount) && M.compare(order.paidAmount, '0') > 0
+         ? '' : '请填写大于零的实际内购扣款金额');
+       if (!window.IDAppleFunding && order.businessType === '续费') {
+@@ -6260,21 +6245,18 @@
+         .find((row) => row.id === order.cardId);
+       const historic = existing?.payment === order.payment && existing.cardId === order.cardId &&
+         existing.paymentId === order.paymentId && existing.tenantId === order.tenantId;
+-      const optional = personal ? !order.paidConfirmed : order.product === 'GPT' || (!mode && allowPending);
++      const optional = order.product === 'GPT';
+       if (mode === 'tenant_card') error('tenantId', order.tenantId ? '' : '请选择用卡人');
+       error(mode === 'pool_card' ? 'proPoolCardId' : 'cardId', auto || historic ? '' : !selected && (!optional || order.cardId)
+         ? '请选择本次使用的银行卡' : selected && cardTail(selected) !== order.paymentId
+           ? '尾号与所选银行卡不符，请重新选择' : '');
+     } else if (mode === 'none' && order.product === 'Claude Max' && order.paidConfirmed && !existing?.paidConfirmed) {
+-      error('proMaterialMode', '确认付款前请选择本次银行卡，或先保留待补全');
++      error('proMaterialMode', '请选择本次银行卡或手动填写卡号');
+     } else if (order.payment === '苹果内购') {
+       const match = order.appleIdId && !existing?.paidConfirmed ? appleMatchCheck(A.modules.appleBalance?.get?.(order.appleIdId), order) : null;
+-      const allowEmpty = (allowPending || personal) && !order.paidConfirmed && !order.appleIdId;
+       error(
+         'appleIdId',
+-        match?.error || (allowEmpty ||
+-          (personal && !order.paidConfirmed && A.modules.inventory?.getAsset?.(order.appleIdId)?.type === 'apple') ||
+-          A.modules.appleBalance?.get?.(order.appleIdId)
++        match?.error || (A.modules.appleBalance?.get?.(order.appleIdId)
+           ? ''
+           : '请选择用于本次订阅的苹果 ID')
+       );
+@@ -6387,35 +6369,23 @@
+     }
+     return order;
+   }
+-  function saveOrder(form, allowPending = false, settingsReady = false) {
++  function saveOrder(form, appleBalanceReady = false) {
+     if (!canManageOrders()) return;
+     const raw = A.readForm(form);
+-    const confirmPayment = !allowPending;
+-    if (localData && !settingsReady) {
++    const existing = orders.find((row) => row.id === value(raw, 'id'));
++    if (localData && !appleBalanceReady && (value(raw, 'payment') === '苹果内购' || existing?.payment === '苹果内购')) {
+       const submitted = JSON.stringify(raw);
+-      const ready = A.modules.operations?.loadSettings?.();
+-      if (!ready) {
+-        A.notify('费用规则尚未加载，请稍候');
+-        return;
+-      }
+-      const existing = orders.find((row) => row.id === value(raw, 'id'));
+-      const existingApple = existing?.payment === '苹果内购';
+-      const newApple = value(raw, 'payment') === '苹果内购';
+-      const needsBalance = personalProduct(value(raw, 'product'))
+-        ? (existingApple && existing.paidConfirmed) || (newApple && confirmPayment)
+-        : newApple || existingApple;
+-      const balanceReady = needsBalance ? A.modules.appleBalance?.ensureReady?.() : true;
+-      void Promise.all([ready, balanceReady])
+-        .then(([ok, ledgerReady]) => {
+-          if (!ledgerReady) {
++      void Promise.resolve(A.modules.appleBalance?.ensureReady?.())
++        .then((ready) => {
++          if (form.isConnected === false) return;
++          if (!ready) {
+             A.notify('未能读取苹果 ID 余额，本次未保存');
+             return;
+           }
+-          if (ok && form.isConnected !== false && JSON.stringify(A.readForm(form)) === submitted) saveOrder(form, allowPending, true);
+-          else if (ok && form.isConnected !== false) A.notify('订单输入已变化，请重新核对后保存');
+-          else if (!ok) A.notify('未能读取本机费用规则，本次未保存');
++          if (JSON.stringify(A.readForm(form)) === submitted) saveOrder(form, true);
++          else A.notify('订单输入已变化，请核对当前资料后保存');
+         })
+-        .catch(() => A.notify('未能读取本机费用规则，本次未保存'));
++        .catch(() => A.notify('未能读取苹果 ID 余额，本次未保存'));
+       return;
+     }
+     const operator = currentOperator();
+@@ -6424,7 +6394,7 @@
+       return;
+     }
+     saveDrafts();
+-    const inputOrder = validateOrder(form, allowPending);
++    const inputOrder = validateOrder(form);
+     if (!inputOrder) return;
+     const renewalEntry = S.route.startsWith(renewalOrderPrefix) ? S.route : '';
+     const renewalSource = renewalEntry ? workbenchOrderSource(renewalEntry) : null;
+@@ -6434,7 +6404,6 @@
+     }
+     const reversalControl = form.elements.namedItem('commerce-balanceReversalConfirmed');
+     if (reversalControl) reversalControl.checked = false;
+-    const existing = orders.find((row) => row.id === inputOrder.id);
+     if (existing && String(existing.version) !== inputOrder.version) {
+       A.notify('订单版本已变化，请重新核对');
+       return;
+@@ -6501,8 +6470,7 @@
+     const initialStock = stockCheck(),
+       initialBalance = balanceCheck();
+     if (!initialStock.ok || !initialBalance.ok) {
+-      A.notify((initialStock.error || initialStock.message || initialBalance.error) +
+-        (personal && !existing?.paidConfirmed && !initialBalance.ok ? '。可保存待核对并保留当前资料。' : ''));
++      A.notify(initialStock.error || initialStock.message || initialBalance.error);
+       return;
+     }
+     const balanceText = !balanceService
+@@ -6510,16 +6478,16 @@
+       : initialBalance.changes?.length
+         ? `苹果 ID 余额 ${display(initialBalance.balanceBefore)} → ${display(initialBalance.balanceAfter)} ${currencyLabel('USD')}。`
+         : '本次不新增苹果余额扣款。';
+-    let paymentText = '';
+-    if (confirmPayment) {
+-      const receipt = `客户实收 ${display(saved.saleAmount)} ${currencyLabel(saved.saleCurrency)}`;
+-      const paid = saved.paidConfirmed ? `实际代付 ${display(saved.paidAmount)} ${currencyLabel(saved.paidCurrency)}` : '代付以任务回执为准';
+-      const completion = existing ? '' : saved.businessType === '成品交付' ? '成品已交付，' : '充值已成功，';
+-      paymentText = `请确认${completion}${automaticOrder(saved) ? `${receipt}。${paid}` : `${paid}，${receipt}`}。` +
+-        (saved.costBasis === 'actual'
+-          ? `实际总成本 ${display(saved.actualCostAmount)} ${currencyLabel(saved.actualCostCurrency)}。`
+-          : '成本按订单费用规则核算。');
+-    }
++    const receipt = saved.receiptConfirmed
++      ? `客户实收 ${display(saved.saleAmount)} ${currencyLabel(saved.saleCurrency)}` : '客户实收暂未登记';
++    const paid = saved.paidConfirmed ? `实际代付 ${display(saved.paidAmount)} ${currencyLabel(saved.paidCurrency)}` : '代付以任务回执为准';
++    const completion = !existing || (personal && saved.entitlementStatus === 'active' && existing.entitlementStatus !== 'active')
++      ? (saved.businessType === '成品交付' ? '成品已交付，' : '充值已成功，') : '';
++    const paymentText = `请确认${completion}${automaticOrder(saved) ? `${receipt}。${paid}` : `${paid}，${receipt}`}。` +
++      (saved.product === 'Gemini' && saved.payment === '苹果内购' ? '付款 Apple ID 对应本单 Google 账号。' : '') +
++      (saved.costBasis === 'actual'
++        ? `实际总成本 ${display(saved.actualCostAmount)} ${currencyLabel(saved.actualCostCurrency)}。`
++        : '成本按订单费用规则核算。');
+     let committed = false;
+     const submittedRoute = S.route;
+     const submittedContext = S.drawerContext;
+@@ -6685,7 +6653,7 @@
+               reload: () => inventory.refreshLocalInventory?.()
+             }
+           ],
+-          confirmPayment && saved.paidConfirmed && saved.receiptConfirmed && (saved.start || saved.rechargeCompletedAt) &&
++          saved.paidConfirmed && saved.receiptConfirmed && (saved.start || saved.rechargeCompletedAt) &&
+             (!personal || saved.entitlementStatus === 'active')
+             ? () => { void freezeAutomaticSnapshot(id); } : undefined
+         );
+@@ -8090,11 +8058,6 @@
+       orderEditor('', id);
+       return true;
+     }
+-    if (action === 'commerce-order-pending') {
+-      const form = $('#commerce-order-form');
+-      if (form) saveOrder(form, true);
+-      return true;
+-    }
+     if (action === 'commerce-order-tab') {
+       moduleState.orderTab = node.dataset.tab;
+       S.page = 1;
+@@ -8478,7 +8441,6 @@
+     const priorApple = appStore && order.businessType === '续费' ? previousAppleOrder(order) : null;
+     toggle('appleOriginalVerified', !window.IDAppleFunding && appStore && order.businessType === '续费' && !priorApple);
+     toggle('appleOriginalReceipt', !window.IDAppleFunding && appStore && order.businessType === '续费' && !priorApple);
+-    toggle('appleGoogleVerified', appStore && order.product === 'Gemini' && !priorApple?.appleGoogleVerified);
+     toggle('appleMatchMin', order.payment === '苹果内购' && order.businessType === '成品交付');
+     toggle('appleMatchMax', order.payment === '苹果内购' && order.businessType === '成品交付');
+     refreshAppleOptions(form);
+@@ -8630,9 +8592,6 @@
+             }
+           }
+         }
+-        if (['commerce-email', 'commerce-appleIdId', 'commerce-customerId', 'commerce-emailHistory'].includes(node.id) &&
+-            controls['commerce-appleGoogleVerified'] && !controls['commerce-id'].value)
+-          controls['commerce-appleGoogleVerified'].checked = false;
+         if (node.id === 'commerce-email' && product === 'Grok' && node.value.trim().startsWith('@')) {
+           controls['commerce-loginMethod'].value = 'x';
+           controls['commerce-xHandle'].value = node.value.trim();
+diff --git a/frontend/customer-provenance-prototype.spec.mjs b/frontend/customer-provenance-prototype.spec.mjs
+index deb3aac1b98e60d8baad43d087b0233570d97ab5..064a56eec6cbbe59c168e44c781e91a494fad11a 100644
+--- a/frontend/customer-provenance-prototype.spec.mjs
++++ b/frontend/customer-provenance-prototype.spec.mjs
+@@ -1,6 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { readFile } from 'node:fs/promises';
+ import { runInNewContext } from 'node:vm';
++import * as orderOpening from './order-opening.mjs';
+ import { URL } from 'node:url';
+ import test from 'node:test';
+ 
+@@ -90,7 +91,7 @@ function runtime(localData) {
+     getElementById: () => null
+   };
+   runInNewContext(source, {
+-    window: { IDDesignAPI: api, IDDesignModules: modules, IDLocalData: localData, IDPagination: { defaultPageSize: 10, render: () => '' } },
++    window: { IDOrderOpening: orderOpening, IDDesignAPI: api, IDDesignModules: modules, IDLocalData: localData, IDPagination: { defaultPageSize: 10, render: () => '' } },
+     document,
+     structuredClone: globalThis.structuredClone,
+     Date,
+diff --git a/frontend/index.html b/frontend/index.html
+index d50d3a447cee96fcdc59f96237500eded9caf461..95aac9f4cebe7bd2c635701bb0f4ca99ab167e68 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -9,7 +9,7 @@
+       content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+     />
+     <title>ID 业务管理 · 新版交互设计</title>
+-    <link rel="stylesheet" href="./prototype.css?v=20261111-monitoring-orders-toolbar" />
++    <link rel="stylesheet" href="./prototype.css?v=20261111-confirmed-orders" />
+     <link rel="stylesheet" href="./pagination.css?v=20261110-entry-card-mail" />
+     <link rel="stylesheet" href="./recharge-integration.css?v=20261110-tabs" />
+     <link rel="stylesheet" href="./bitbrowser-addresses.css?v=20261110-orders-address" />
+@@ -27,18 +27,19 @@
+     <script src="./apple-relay-prototype.js?v=20261110-mobile-workflow" defer></script>
+     <script type="module" src="./apple-funding.mjs?v=20261110-account-apple-funding"></script>
+     <script src="./apple-balance-prototype.js?v=20261110-account-apple-funding" defer></script>
+-    <script src="./commerce-prototype.js?v=20261111-claude-orders" defer></script>
++    <script type="module" src="./order-opening.mjs"></script>
++    <script src="./commerce-prototype.js?v=20261111-confirmed-orders" defer></script>
+     <script src="./claude-google-subscriptions.js?v=20261110-entry-card-mail" defer></script>
+-    <script src="./subscription-management.js?v=20261110-mobile-workflow" defer></script>
++    <script src="./subscription-management.js?v=20261111-confirmed-orders" defer></script>
+     <script src="./employee-statistics.js?v=20261110-mobile-workflow" defer></script>
+-    <script src="./order-completion.js?v=20261110-tabs" defer></script>
+-    <script src="./order-operations.js?v=20261111-monitoring-orders-toolbar" defer></script>
++    <script src="./order-completion.js?v=20261111-confirmed-orders" defer></script>
++    <script src="./order-operations.js?v=20261111-confirmed-orders" defer></script>
+     <script src="./operations-prototype.js?v=20261110-mobile-workflow" defer></script>
+     <script src="./bitbrowser-addresses.js?v=20261110-orders-address" defer></script>
+     <script src="./overview-prototype.js?v=20261111-claude-orders" defer></script>
+     <script src="./finance-collection.js?v=20261109-pagination" defer></script>
+     <script src="./system-monitoring.js?v=20261111-monitoring-orders-toolbar" defer></script>
+-    <script src="./change-sync.js?v=20261110-personal-orders" defer></script>
++    <script src="./change-sync.js?v=20261111-confirmed-orders" defer></script>
+   </head>
+   <body>
+     <a class="skip-link" href="#main">跳到主要内容</a>
+diff --git a/frontend/order-completion.js b/frontend/order-completion.js
+index 46d9d93ba2bd94babebedba65a82e51944239288..a977b7604eca194aaa0abec932ee0710a46a91fc 100644
+--- a/frontend/order-completion.js
++++ b/frontend/order-completion.js
+@@ -24,7 +24,7 @@
+ 
+   function render() {
+     const title = A.header('订单补全',
+-      '代充成功并同步后，按充值码领用人分配。补全结果保存到原订单。',
++      '代充成功会自动入单。此处补充客户、来源和归属人，资料保存到原单。',
+       D ? button('刷新', 'completion-refresh', '', 'refresh') : '');
+     if (!D) return title + '<section class="panel">' + A.empty('暂无可补全订单', '连接业务数据后显示已同步的代充订单。') + '</section>';
+     const current = S.drafts.get(route)?.tab || 'pending';
+@@ -41,7 +41,7 @@
+       ...(snapshot?.canAssign ? [{ id: 'owner', label: '归属人', render: (row) => esc(row.owner || '—') }] : []),
+       { id: 'customer', label: current === 'pending' ? '缺少资料' : '客户', render: (row) =>
+         esc(current === 'pending' ? row.missing.join('、') : row.customer?.name || '—') },
+-      { id: 'finance', label: '金额核对', render: (row) => row.financeIssues.length ? A.tag('待核对', 'warning') : A.tag('已核对') },
++      { id: 'finance', label: '金额资料', render: (row) => row.financeIssues.length ? A.tag('有缺项', 'warning') : A.tag('已齐全') },
+       { id: 'actions', label: '操作', action: true, render: (row) => A.textAction(
+         row.state === 'unassigned' ? '确认归属' : row.state === 'pending' && !row.customerLinkMissing ? '补全资料' : '查看',
+         'completion-open', 'data-id="' + esc(row.id) + '"') }
+@@ -174,7 +174,7 @@
+   function show(row) {
+     const meta = getMeta(row);
+     editor = { row, meta };
+-    const help = '按原单核对充值结果，在客户资料区补齐信息。';
++    const help = '查看原单的充值结果，在客户资料区补充信息。';
+     if (row.state === 'complete' || (row.state === 'pending' && row.customerLinkMissing)) {
+       const customer = row.customer;
+       A.openDrawer('订单补全详情', help, evidence(row) + section('客户资料',
+diff --git a/frontend/order-opening.mjs b/frontend/order-opening.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3e049dbac5ff82d5ce43eabf9927c40564161b90
+--- /dev/null
++++ b/frontend/order-opening.mjs
+@@ -0,0 +1,43 @@
++export const subscriptionStateLabels = Object.freeze({
++  active: '有效', expired: '已过期', opened: '已开通', scheduled: '未开始',
++  ended: '已终止', pending: '待确认', failed: '开通失败'
++});
++
++export function subscriptionTime(value) {
++  if (typeof value !== 'string') return NaN;
++  let input = value.trim().replace(' ', 'T');
++  if (/^\d{4}-\d{2}-\d{2}$/.test(input)) input += 'T00:00';
++  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/i.test(input)) return NaN;
++  return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(input) ? input : input + '+08:00');
++}
++
++export function orderOpeningConfirmed(order, now, legacyConfirmed = false) {
++  if (order.draft || ['draft', 'failed', '草稿', '失败'].includes(order.status) ||
++      ['pending', 'failed'].includes(order.entitlementStatus)) return false;
++  if (order.source === '线上代充') {
++    if (!order.taskId) return false;
++    if (order.entitlementStatus === 'active') return true;
++    const completed = subscriptionTime(order.rechargeCompletedAt);
++    const start = subscriptionTime(order.start), expiry = subscriptionTime(order.expiry);
++    return Number.isFinite(completed) && completed <= now &&
++      (!Number.isFinite(start) || completed >= start) && (!Number.isFinite(expiry) || completed < expiry);
++  }
++  return order.entitlementStatus === 'active' || legacyConfirmed ||
++    (['管理员手工', '历史入库'].includes(order.source) &&
++      order.paidConfirmed === true && order.receiptConfirmed === true);
++}
++
++export function subscriptionPeriodState({ start, expiry, confirmed, ended, cancelled, failed }, now) {
++  if (ended) return 'ended';
++  if (cancelled) return 'pending';
++  if (failed) return 'failed';
++  if (!confirmed) return 'pending';
++  const from = subscriptionTime(start), until = subscriptionTime(expiry);
++  if (!(until > from)) return 'opened';
++  if (from > now) return 'scheduled';
++  return until <= now ? 'expired' : 'active';
++}
++
++if (typeof window !== 'undefined') window.IDOrderOpening = Object.freeze({
++  orderOpeningConfirmed, subscriptionPeriodState, subscriptionStateLabels, subscriptionTime
++});
+diff --git a/frontend/order-operations.js b/frontend/order-operations.js
+index 52e77bbd46f98e2a8ed8d9c278524c36c869c31f..4ef34eef90fd2d59dccf93773f38b4896644f705 100644
+--- a/frontend/order-operations.js
++++ b/frontend/order-operations.js
+@@ -359,20 +359,22 @@
+       { id: 'orderNo', label: 'GPT 订单编号', render: (row) => row.orderNo
+         ? A.textAction(row.orderNo, 'order-sync-open-order', `data-id="${e(row.jobKey)}" data-order-no="${e(row.orderNo)}"`)
+         : '—' },
+-      { id: 'needs', label: '待核对项', render: (row) => e((row.needs || []).join('、') || '—') }
++      { id: 'needs', label: '待补资料', render: (row) => e((row.needs || []).join('、') || '—') }
+     ];
+     const jobKey = A.state.drafts.get('order-sync-lookup') || '';
+     return '<div class="toolbar"><form class="toolbar-left" id="order-sync-lookup">' +
+       '<div class="search-field">' + A.icon('search') +
+       A.input('order-sync-job', jobKey, 'placeholder="指定代充任务编号" aria-label="指定代充任务编号" required maxlength="120"') +
+-      `</div><button class="button" type="submit"${saving ? ' disabled' : ''}>核对指定任务</button></form>` +
++      `</div><button class="button" type="submit"${saving ? ' disabled' : ''}>查找任务</button></form>` +
+       '<div class="toolbar-right">' + A.button('预览', 'order-sync-preview', '', '', saving ? 'disabled' : '') +
+       A.button('同步入单', 'order-sync-apply', 'primary', '', saving || !view.canApply ? 'disabled' : '') +
+       '</div></div>' + (A.modules.commerce?.syncedOrderReadNotice() || '') +
+       (view.error ? '<p class="panel-body inline-notice warning" role="status">' + e(view.error) + '</p>' : '') +
+       (view.data?.lastError ? '<p class="panel-body footnote" role="status">' + e(view.data.lastError) + '</p>' : '') +
+-      (data?.more ? '<p class="panel-body footnote">还有记录可核对，请分批处理或按任务编号查询。</p>' : '') +
+-      table(columns, (data?.rows || []).map((row) => ({ ...row, id: row.jobKey })), 'recharge-order-sync', '暂无待同步记录');
++      (view.data?.background !== undefined ? '<p class="panel-body footnote" role="status">' +
++        (view.data.background ? '成功任务会自动入单。' : '自动入单当前未启用。') + '</p>' : '') +
++      (data?.more ? '<p class="panel-body footnote">还有记录，可按任务编号查询。</p>' : '') +
++      table(columns, (data?.rows || []).map((row) => ({ ...row, id: row.jobKey })), 'recharge-order-sync', '暂无同步记录');
+   }
+ 
+   function renderSync(view) {
+diff --git a/frontend/prototype.css b/frontend/prototype.css
+index 1ee664514152fcba0fde848b0de613d03d899252..a0eefefb8adb7186802877c43c11461940f8306d 100644
+--- a/frontend/prototype.css
++++ b/frontend/prototype.css
+@@ -1060,6 +1060,9 @@ th.table-actions {
+ .account-lifecycle-history table :is(th, td) {
+   white-space: nowrap;
+ }
++.commerce-email-history {
++  container: commerce-email-history / inline-size;
++}
+ .commerce-search-picker.commerce-email-history > input {
+   flex: 1 1 0;
+   width: 0;
+@@ -1118,7 +1121,7 @@ th.table-actions {
+   padding: 8px 10px;
+   color: var(--muted);
+ }
+-@media (max-width: 900px) {
++@container commerce-email-history (width < 220px) {
+   .commerce-email-history > .commerce-picker-trigger {
+     width: 44px;
+     justify-content: center;
+@@ -1126,6 +1129,8 @@ th.table-actions {
+   .commerce-email-history .commerce-picker-label {
+     display: none;
+   }
++}
++@media (max-width: 900px) {
+   .commerce-picker-option {
+     min-height: 44px;
+   }
+diff --git a/frontend/subscription-management.js b/frontend/subscription-management.js
+index c6b335af03206fd5f1732399f866dfcfd5131abd..3c8f958975a618b783cfc00d1d2da7a4b9362958 100644
+--- a/frontend/subscription-management.js
++++ b/frontend/subscription-management.js
+@@ -4,7 +4,8 @@
+   const A = window.IDDesignAPI, D = window.IDLocalData;
+   const { $, esc, button, textAction } = A;
+   const labels = { gpt: 'GPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok' };
+-  const states = { active: '有效', expired: '已过期', pending: '待核对', ended: '已终止' };
++  const states = window.IDOrderOpening.subscriptionStateLabels;
++  const parseTime = window.IDOrderOpening.subscriptionTime;
+   const codeStates = { active: '有效', missing: '未登记', expired: '已过期', disabled: '已停用',
+     auth_failed: '授权失败', conflict: '资料冲突', not_applicable: '不适用' };
+   const scopes = ['inventory', 'commerce', 'tools/mailbox-pool', 'subscription-management'];
+@@ -28,13 +29,8 @@
+   };
+   const currentRow = id => snapshot?.items.find(row => row.id === id);
+   const timeFormatter = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short' });
+-  const parseTime = value => {
+-    let input = String(value || '').trim().replace(' ', 'T');
+-    if (/^\d{4}-\d{2}-\d{2}$/.test(input)) input += 'T00:00';
+-    return Date.parse(/(?:Z|[+-]\d\d:?\d\d)$/i.test(input) ? input : input + '+08:00');
+-  };
+-  const displayDate = value => Number.isFinite(parseTime(value)) ? timeFormatter.format(parseTime(value)) : '待核对';
+-  const displayDays = value => Number.isInteger(value) ? `${value} 天` : '待核对';
++  const displayDate = value => Number.isFinite(parseTime(value)) ? timeFormatter.format(parseTime(value)) : '未登记';
++  const displayDays = value => Number.isInteger(value) ? `${value} 天` : '—';
+   const lineValues = (row, render) => row.series.map(series => `<div>${render(series)}</div>`).join('');
+   const stateTag = status => A.tag(states[status] || '待核对', status === 'active' ? 'green' : status === 'pending' ? 'warning' : '');
+ 
+@@ -76,7 +72,7 @@
+     return A.summary([
+       ['全部账号', c ? data.accountCount ?? Object.values(c).reduce((a, b) => a + b, 0) : '—', '个', true],
+       ['有效', c?.active ?? '—', '个'], ['已过期', c?.expired ?? '—', '个'],
+-      ['待核对', c?.pending ?? '—', '个'], ['已终止', c?.ended ?? '—', '个']
++      ['待确认', c?.pending ?? '—', '个'], ['已终止', c?.ended ?? '—', '个']
+     ]);
+   }
+ 
+@@ -86,8 +82,10 @@
+     const key = `${product()}:${filters().pageSize}:${Math.round(viewport.getBoundingClientRect().width)}`;
+     let frame = frameHeights.get(key);
+     if (snapshot?.product === product()) {
+-      const table = Math.max(frame?.table || 0, viewport.querySelector('table').getBoundingClientRect().height +
+-        viewport.offsetHeight - viewport.clientHeight);
++      const style = getComputedStyle(viewport);
++      const contentHeight = viewport.querySelector('table').getBoundingClientRect().height +
++        parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + viewport.offsetHeight - viewport.clientHeight;
++      const table = Math.max(frame?.table || 0, contentHeight);
+       const pager = Math.max(frame?.pager || 0, list.querySelector('.pagination').getBoundingClientRect().height);
+       frame = { table, pager };
+       frameHeights.set(key, frame);
+@@ -102,6 +100,10 @@
+     const now = snapshot.serverTime + performance.now() - snapshot.receivedAt;
+     let next = Infinity;
+     for (const row of snapshot.items) {
++      for (const series of row.series) {
++        const startsIn = parseTime(series.start) - now;
++        if (series.status === 'scheduled' && startsIn > 0) next = Math.min(next, startsIn);
++      }
+       for (const value of [...row.series.map(series => series.expiry), row.queryCode?.expiresAt]) {
+         const remaining = parseTime(value) - now;
+         if (remaining > 0) next = Math.min(next, remaining - (Math.ceil(remaining / 86_400_000) - 1) * 86_400_000);
+diff --git a/server/local-business.mjs b/server/local-business.mjs
+index 23c98b8cd98e34261e0b128b77e34e8f22432076..52af0aa1929d98b2c39a9f1fdef88486de8d3a2b 100644
+--- a/server/local-business.mjs
++++ b/server/local-business.mjs
+@@ -61,7 +61,8 @@ import { checkAccountLocations } from './inventory-account-location.mjs';
+ import { emptyAppleLedger, stageAppleOpenings, stageAppleOrderFunding } from './apple-funding.mjs';
+ import { cardTypeDocument, cardTypeSnapshot, orderCardArchiveDocument } from './card-management.mjs';
+ import { claudeGoogleCopyDomainPrefix, validateClaudeGoogleCopySettings } from './claude-google-subscriptions.mjs';
+-import { ownerForSubscriptionOrder, subscriptionDomain } from './subscription-management.mjs';
++import { legacyOpeningOrderIds, ownerForSubscriptionOrder, subscriptionDomain } from './subscription-management.mjs';
++import { subscriptionTime } from '../frontend/order-opening.mjs';
+ import {
+   assignOrderOwner, assignTenantOwner, checkClaudeProMaterialHistory,
+   checkClaudeProRenewalSource, checkNewOrder, deriveCardIssueFee, historicalGptCardBackfillError,
+@@ -221,7 +222,7 @@ const orderFeatureAuditLabels = {
+ const verifiedOrderCards = Symbol('verifiedOrderCards');
+ const rechargeEvidenceFields = [
+   'source', 'taskId', 'email', 'product', 'plan', 'businessType', 'payment', 'paymentId',
+-  'cardId', 'paidAmount', 'paidCurrency', 'start', 'expiry', 'paidConfirmed', 'rechargeCompletedAt',
++  'cardId', 'paidAmount', 'paidCurrency', 'start', 'expiry', 'paidConfirmed', 'rechargeCompletedAt', 'entitlementStatus',
+   'accountSource', 'accountId', 'rechargeOwnerId', 'rechargePriceSnapshot', 'rechargeOwnerAssignment'
+ ];
+ const defaultOrderCosts = Object.freeze({
+@@ -702,6 +703,12 @@ async function saveHttpWrites(store, entries, actor, verifyRelayExtraction, read
+   return store.saveBatch(writes, { ...options, [verifiedRelayClaimIds]: verifiedIds });
+ }
+ 
++function commerceForActor(store, snapshot, actor) {
++  const profiles = store.featureDocument(subscriptionDomain).data;
++  return { ...redactClaudeProOrderMaterials(snapshot, actor),
++    legacyOpeningOrderIds: legacyOpeningOrderIds(snapshot.data?.orders, profiles) };
++}
++
+ export function createLocalBusinessStore(databasePath) {
+   const key = openKey(databasePath);
+   const db = new DatabaseSync(databasePath, { timeout: 4000 });
+@@ -1584,7 +1591,10 @@ export function createLocalBusinessStore(databasePath) {
+           else if (!('renewalWarningDays' in commerce) && priorCommerce?.renewalWarningDays !== undefined)
+             commerce.renewalWarningDays = priorCommerce.renewalWarningDays;
+           const { action } = writes.find((write) => write.domain === 'commerce');
+-          try { prepareTenantRenewalWrite(priorCommerce, commerce, action, actor); }
++          const subscriptions = current(subscriptionDomain);
++          const legacyOpening = action === tenantRenewalHandledAction
++            ? new Set(legacyOpeningOrderIds(priorCommerce?.orders, subscriptions)) : undefined;
++          try { prepareTenantRenewalWrite(priorCommerce, commerce, action, actor, new Date(), legacyOpening); }
+           catch (error) { throw new LocalDataError(error.status || 400, error.message); }
+           checkCustomerTagAssignments(
+             priorCommerce, commerce, (incoming.get('settings') ?? current('settings'))?.customerTags
+@@ -1595,7 +1605,7 @@ export function createLocalBusinessStore(databasePath) {
+             let owners = [];
+             try { owners = readOrderOwners?.() || []; }
+             catch { throw new LocalDataError(503, '暂时无法核对归属人，请稍后重试'); }
+-            attributeCommerce(commerce, priorCommerce, actor, owners, current(subscriptionDomain), inventory);
++            attributeCommerce(commerce, priorCommerce, actor, owners, subscriptions, inventory);
+           } else checkTenantTransferHistory(commerce.tenants, priorCommerce?.tenants);
+           if (action === historicalFeeAction && (writes.length !== 1 || !actor?.id ||
+               !['admin', 'super'].includes(actor.role)))
+@@ -1619,6 +1629,19 @@ export function createLocalBusinessStore(databasePath) {
+           for (const row of commerce.orders) {
+             const prior = priorById.get(row.id);
+             if (prior && isDeepStrictEqual(row, prior)) continue;
++            if (cards && !prior && action === '新增独立订单' && row.source === '管理员手工') {
++              if (row.draft || row.cancelled || ['draft', 'failed', '草稿', '失败'].includes(row.status) ||
++                  row.paidConfirmed !== true || row.receiptConfirmed !== true || !positiveOrderAmount(row.paidAmount) ||
++                  !validMoney(row.saleAmount) || !validCurrencyCode(row.paidCurrency) || !validCurrencyCode(row.saleCurrency))
++                throw new LocalDataError(400, '请填写本单实际代付、客户实收及币种后确认提交');
++              if (!(subscriptionTime(row.expiry) > subscriptionTime(row.start)))
++                throw new LocalDataError(400, '请填写有效的订阅起止时间');
++              if (!commerce.customers.some(customer => customer.id === row.customerId && customer.active !== false))
++                throw new LocalDataError(400, '请选择订单客户');
++              row.entitlementStatus = 'active';
++            } else if (cards && !personalProduct(row.product) && row.source !== '线上代充' && prior?.source !== '线上代充') {
++              retainOrderField(row, prior, 'entitlementStatus');
++            }
+             if (personalProduct(row.product) || personalProduct(prior?.product)) {
+               if (prior && prior.product !== row.product) throw new LocalDataError(409, '原订单产品不可更换');
+               const issue = personalOrderError(row, prior, commerce.orders, commerce.customers);
+@@ -1922,7 +1945,7 @@ export function createLocalBusinessStore(databasePath) {
+         const current = readDocument('order-sync');
+         const known = new Set(current.data.rows.map(({ jobKey }) => jobKey));
+         const rows = [...current.data.rows, ...jobKeys.filter((id) => !known.has(id)).map((jobKey) => ({
+-          jobKey, needs: ['等待核对成功回执']
++          jobKey, needs: ['等待获取成功回执']
+         }))];
+         if (rows.length === current.data.rows.length && scanOffset === current.data.scanOffset) return current.data;
+         const data = { ...current.data, rows, scanOffset };
+@@ -1972,8 +1995,16 @@ export function createLocalBusinessStore(databasePath) {
+         let changed;
+         if (old) {
+           result.orderNo = old.orderNo;
+-          if (order && order.email.toLowerCase() === old.email.toLowerCase() && order.plan === old.plan) {
+-            const next = { ...old };
++          if (order && (!order.email || !old.email || order.email.toLowerCase() === old.email.toLowerCase()) &&
++              (!order.plan || !old.plan || order.plan === old.plan)) {
++            const next = { ...old, entitlementStatus: 'active' };
++            if (!old.email && order.email) next.email = order.email;
++            if (!old.plan && order.plan) {
++              next.plan = order.plan;
++              const price = rechargePriceSnapshot(readDocument('settings'), order.plan, new Date().toISOString());
++              next.rechargePriceSnapshot = price;
++              if (!old.saleAmount && !old.receiptConfirmed) next.saleAmount = price.saleAmount;
++            }
+             if (!old.ownerId && !old.rechargeOwnerId && !old.createdById && order.rechargeOwnerId)
+               next.rechargeOwnerId = order.rechargeOwnerId;
+             if (!old.paidConfirmed && !old.paidAmount && !old.paidCurrency && order.paidConfirmed) {
+@@ -2003,7 +2034,7 @@ export function createLocalBusinessStore(databasePath) {
+           const id = 'commerce-order-' + randomUUID();
+           const orderNo = nextOrderNo(data.orders);
+           const price = rechargePriceSnapshot(readDocument('settings'), order.plan, new Date().toISOString());
+-          changed = { ...order, id, orderNo, saleAmount: price.saleAmount, rechargePriceSnapshot: price };
++          changed = { ...order, id, orderNo, entitlementStatus: 'active', saleAmount: price.saleAmount, rechargePriceSnapshot: price };
+           data.orders.unshift(changed);
+           result.orderNo = orderNo;
+         }
+@@ -2032,8 +2063,19 @@ export function createLocalBusinessStore(databasePath) {
+             auditSummary(old ? '补齐代充订单回执' : '同步代充成功订单', actor, changed.id), next);
+         }
+         const currentOrder = changed || old;
+-        if (currentOrder?.issueFeeSnapshot && !currentOrder.issueFeeSnapshot.pending)
+-          result.needs = result.needs.filter((issue) => issue !== '首次开卡费待核对');
++        if (currentOrder) {
++          const filled = {
++            '邮箱证据待核对': currentOrder.email,
++            '套餐证据待核对': currentOrder.plan,
++            '开通时间待核对': currentOrder.rechargeCompletedAt,
++            '实扣金额待核对': currentOrder.paidConfirmed,
++            '卡尾待核对': currentOrder.paymentId,
++            '银行卡归属待核对': currentOrder.cardId,
++            '首次开卡费待核对': currentOrder.issueFeeSnapshot && !currentOrder.issueFeeSnapshot.pending,
++            '订单汇率尚未取得': currentOrder.fxSnapshot
++          };
++          result.needs = result.needs.filter(issue => !filled[issue]);
++        }
+         const version = status.version + 1;
+         const records = { ...status.data, since: status.data?.since ?? since,
+           rows: [...previous.filter((item) => item.jobKey !== row.jobKey), result] };
+@@ -2243,7 +2285,7 @@ export async function handleLocalBusiness(
+         response.setHeader('Cache-Control', 'private, no-store');
+         return json(response, 200, store.inventorySnapshot(actor));
+       }
+-      if (domain === 'commerce') return json(response, 200, redactClaudeProOrderMaterials(store.load(domain), actor));
++      if (domain === 'commerce') return json(response, 200, commerceForActor(store, store.load(domain), actor));
+       return json(response, 200, domain === 'audit' ? store.audit() : store.load(domain));
+     }
+     if (request.method !== 'PUT') throw new LocalDataError(405, '本机接口不支持此操作');
+@@ -2254,7 +2296,7 @@ export async function handleLocalBusiness(
+     if (domain === 'batch') {
+       const entries = await saveHttpWrites(store, body, actor, verifyRelayExtraction, readOrderCards, readOrderOwners);
+       return json(response, 200, entries.map((entry) =>
+-        entry.domain === 'commerce' ? redactClaudeProOrderMaterials(entry, actor) : entry));
++        entry.domain === 'commerce' ? commerceForActor(store, entry, actor) : entry));
+     }
+     if (!body || typeof body !== 'object' || Array.isArray(body)) {
+       throw new LocalDataError(400, '保存资料格式不正确');
+@@ -2274,14 +2316,14 @@ export async function handleLocalBusiness(
+     const [entry, ...related] = await saveHttpWrites(store, [{ ...body, domain }], actor, verifyRelayExtraction, readOrderCards, readOrderOwners);
+     const inventory = related.find(item => item.domain === 'inventory');
+     const appleBalance = related.find(item => item.domain === 'appleBalance');
+-    return json(response, 200, {
+-      version: entry.version, data: entry.domain === 'commerce'
+-        ? redactClaudeProOrderMaterials(entry.data, actor) : entry.data,
++    const result = {
++      version: entry.version, data: entry.data,
+       ...(entry.accountSummaries && { accountSummaries: entry.accountSummaries, commerceVersion: entry.commerceVersion }),
+       ...(entry.usageReview && { usageReview: entry.usageReview }),
+       ...(inventory && { inventory }),
+       ...(appleBalance && { appleBalance })
+-    });
++    };
++    return json(response, 200, entry.domain === 'commerce' ? commerceForActor(store, result, actor) : result);
+   } catch (error) {
+     if (response.destroyed) return;
+     if (
+diff --git a/server/order-policy.mjs b/server/order-policy.mjs
+index 9757b70a79ba01be68f735e634671a2ff419d0ac..08959a9938183f51c0f445c3b1f45401184310d6 100644
+--- a/server/order-policy.mjs
++++ b/server/order-policy.mjs
+@@ -178,7 +178,7 @@ export function normalizeClaudeProMaterials(order, prior, { allowLegacyCreate =
+   if ((mode === 'pool_card' || mode === 'none') && mismatchedPeople)
+     return '所选资料方式不能关联未选用的用卡人';
+   if (mode === 'none' && order.product === 'Claude Max' && order.paidConfirmed && !prior?.paidConfirmed)
+-    return '确认付款前请选择本次银行卡，或先保留待补全';
++    return '请选择本次银行卡或手动填写卡号';
+   if (mode === 'tenant_card' && !nonempty(order.tenantId)) return '请选择用卡人及其名下银行卡';
+   if (mode === 'people' && !order.tenantId && !order.phone) return '请选择租户或填写订阅电话';
+ }
+diff --git a/server/preview.mjs b/server/preview.mjs
+index 5c20f0baca8d445a226aa91a2aad39b9965f2d74..2cc31dd0f45da49f04f20fd5495b4b287d399d24 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -54,6 +54,7 @@ const files = new Map([
+   ['finance-collection.css', 'text/css; charset=utf-8'],
+   ['recharge-integration.css', 'text/css; charset=utf-8'],
+   ['bitbrowser-addresses.css', 'text/css; charset=utf-8'],
++  ['order-opening.mjs', 'text/javascript; charset=utf-8'],
+   ...[
+     'prototype',
+     'pagination',
+@@ -99,7 +100,7 @@ export async function startPreview(
+     mailboxPublicOrigin,
+     microsoftMailboxConfig,
+     microsoftMailboxFetch,
+-    rechargeOrderSync = false,
++    rechargeOrderSync = Boolean(publicOrigin && rechargeConfig),
+     monitoringProbeSecret = process.env.ID_MONITOR_PROBE_SECRET,
+     monitoringWorkerReceiptsDirectory = process.env.ID_MONITOR_WORKER_RECEIPTS_DIR
+   } = {}
+@@ -341,7 +342,8 @@ export async function startPreview(
+         fetchQuote: financeFetch, collection: financeCollection
+       });
+       handleAutomaticSnapshot = createAutomaticSnapshotHandler({ store, quoteService, publicOrigin: secureOrigin });
+-      orderSync = createRechargeOrderSync({ store, client: orderRechargeClient, quoteService, publicOrigin: secureOrigin });
++      orderSync = createRechargeOrderSync({ store, client: orderRechargeClient, quoteService, publicOrigin: secureOrigin,
++        background: Boolean(rechargeOrderSync && rechargeConfig) });
+       await installFinanceAssets(assets, { automaticQuotes: true });
+     } catch (error) {
+       financeCollection?.close();
+@@ -627,11 +629,13 @@ export async function startPreview(
+   if (store) server.once('close', () => store.close());
+   if (dataChanges) server.once('close', () => dataChanges.close());
+   if (rechargeOrderSync && orderSync && rechargeConfig) {
+-    const timer = setInterval(() => void orderSync.run({ apply: true }).then(
++    const syncOrders = () => void orderSync.run({ apply: true }).then(
+       () => monitoringSources?.recordOrderSync(true),
+       error => { if (error.status !== 409) monitoringSources?.recordOrderSync(false); }
+-    ), 60_000);
++    );
++    const timer = setInterval(syncOrders, 60_000);
+     timer.unref();
++    server.once('listening', syncOrders);
+     server.once('close', () => clearInterval(timer));
+   }
+   if (codexdaichong || rechargeConfig) {
+@@ -668,6 +672,7 @@ export async function startPreview(
+ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+   try {
+     const { values } = parseArgs({
++      allowNegative: true,
+       options: {
+         'local-data': { type: 'boolean' },
+         'public-origin': { type: 'string' },
+diff --git a/server/recharge-order-sync.mjs b/server/recharge-order-sync.mjs
+index d5718308ee628d555c14d5c4ec739ad6bc1cd9bc..2f0f2d88d1174330db9adab7a1d45c8237293c99 100644
+--- a/server/recharge-order-sync.mjs
++++ b/server/recharge-order-sync.mjs
+@@ -110,10 +110,10 @@ export function rechargeOrderEvidence(task, {
+ 
+ export function buildRechargeOrder(evidence, settings, at) {
+   const { jobKey, email, plan, start, expiry, completedAt, paidAmount, paidCurrency, paymentId, cardId, employeeId } = evidence;
+-  if (!email || !plan) return null;
+   return {
+     product: 'GPT', businessType: '续费', accountSource: '客户自有', accountId: '',
+     taskId: jobKey, source: '线上代充', email, plan, payment: '银行卡', paymentId, cardId,
++    entitlementStatus: 'active',
+     ...(evidence.proCardNumber && { proCardNumber: evidence.proCardNumber }),
+     paidAmount, paidCurrency, paidConfirmed: Boolean(paidAmount && paidCurrency),
+     receiptConfirmed: false, costConfirmed: false, costBasis: 'standard',
+@@ -132,10 +132,23 @@ export function buildRechargeOrder(evidence, settings, at) {
+ 
+ const publicSummary = ({ jobKey, needs, orderNo }) => ({ jobKey, needs, orderNo: orderNo || '' });
+ 
+-export function createRechargeOrderSync({ store, client, publicOrigin, quoteService, clock = Date.now }) {
++export function createRechargeOrderSync({ store, client, publicOrigin, quoteService, background = false, clock = Date.now }) {
+   const startAt = clock();
+   let running;
+   let lastError = '';
++  async function readBills(date) {
++    const bills = [];
++    let more = false;
++    for (let page = 1; page <= maxBillPages; page++) {
++      const result = await client.get('/api/admin/billing?status=success&start_date=' + date + '&page=' + page);
++      if (!Array.isArray(result.records)) throw new Error('代充账单格式不正确');
++      bills.push(...result.records);
++      if (page * 20 >= result.total || !result.records.length) break;
++      more ||= page === maxBillPages;
++    }
++    return { bills, more };
++  }
++
+   async function scan(apply, selected) {
+     let checkpoint = store.featureDocument(domain);
+     if (apply && !checkpoint.data) checkpoint = store.saveFeatureDocument(domain, checkpoint.version, { since: startAt, rows: [] });
+@@ -170,16 +183,13 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
+       .sort((a, b) => (prior.get(a)?.checkedAt || 0) - (prior.get(b)?.checkedAt || 0));
+     if (!candidates.length) return { rows: [], more };
+     const date = beijing(saved.since).slice(0, 10);
+-    const [codes, { cards }] = await Promise.all([client.listCodes(), client.get('/api/admin/cards')]);
+-    if (!Array.isArray(cards)) throw new Error('代充卡池格式不正确');
+-    const bills = [];
+-    for (let page = 1; page <= maxBillPages; page++) {
+-      const result = await client.get('/api/admin/billing?status=success&start_date=' + date + '&page=' + page);
+-      if (!Array.isArray(result.records)) throw new Error('代充账单格式不正确');
+-      bills.push(...result.records);
+-      if (page * 20 >= result.total || !result.records.length) break;
+-      more ||= page === maxBillPages;
+-    }
++    const [codeResult, cardResult, billingResult] = await Promise.allSettled([
++      client.listCodes(), client.get('/api/admin/cards'), readBills(date)
++    ]);
++    const codes = codeResult.status === 'fulfilled' && Array.isArray(codeResult.value) ? codeResult.value : [];
++    const cards = cardResult.status === 'fulfilled' && Array.isArray(cardResult.value?.cards) ? cardResult.value.cards : [];
++    const bills = billingResult.status === 'fulfilled' ? billingResult.value.bills : [];
++    more ||= billingResult.status === 'fulfilled' && billingResult.value.more;
+     const ownerData = store.featureDocument('recharge-codes').data;
+     const settings = store.load('settings').data;
+     const rows = [];
+@@ -209,8 +219,9 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
+           continue;
+         }
+         const order = buildRechargeOrder(evidence, settings, checkedAt);
+-        if (apply && order && quoteService?.enabled && order.start && order.paidCurrency) {
++        if (apply && quoteService?.enabled && order.start && order.paidCurrency) {
+           try { order.fxSnapshot = await quoteService.snapshotFor(order); } catch {}
++          if (!order.fxSnapshot) evidence.needs.push('订单汇率尚未取得');
+         }
+         result = { jobKey, needs: evidence.needs, checkedAt };
+         if (apply) result = store.applyRechargeOrder({ since: saved.since, row: result, order, firstUse: evidence.firstUse });
+@@ -242,7 +253,7 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
+     if (request.headers['sec-fetch-site'] === 'cross-site') return send(403, { error: '请求来源未通过校验' });
+     if (request.method === 'GET') {
+       const data = store.featureDocument(domain).data;
+-      return send(200, { running: Boolean(running), since: new Date(data?.since ?? startAt).toISOString(), lastError,
++      return send(200, { background, running: Boolean(running), since: new Date(data?.since ?? startAt).toISOString(), lastError,
+         rows: (data?.rows || []).filter((row) => !row.excluded).slice(-100).reverse().map(publicSummary) });
+     }
+     if (request.method !== 'POST' || request.headers.origin !== (publicOrigin || `http://${request.headers.host}`))
+diff --git a/server/subscription-management.mjs b/server/subscription-management.mjs
+index 7f7937c46a86fa9df0ea1b54bd537aad96e142f9..8a8e90d7c6d9ae9e1e7cc614488f51a5229e527c 100644
+--- a/server/subscription-management.mjs
++++ b/server/subscription-management.mjs
+@@ -1,6 +1,8 @@
+ import { createHash, randomUUID } from 'node:crypto';
+ 
+-import { parseV2DateTimeInput } from '../modules/time/dateTime.ts';
++import {
++  orderOpeningConfirmed, subscriptionPeriodState, subscriptionStateLabels, subscriptionTime as instant
++} from '../frontend/order-opening.mjs';
+ import { releasedAccountOrders } from './account-lifecycle.mjs';
+ import { personalProduct, subscriptionSeries, targetKey } from './personal-subscriptions.mjs';
+ import { isManagedCode, mailboxPoolItems } from './tools/mailbox-pool.mjs';
+@@ -9,7 +11,7 @@ export const subscriptionDomain = 'subscription-management';
+ const base = '/api/local/subscriptions';
+ export const subscriptionRoutes = new Set(['list', 'account', 'lookup', 'copy', 'confirm', 'owner'].map(action => `${base}/${action}`));
+ const products = new Set(['GPT', 'Claude', 'Gemini', 'Grok']);
+-const statuses = new Set(['active', 'expired', 'pending', 'ended']);
++const statuses = new Set(Object.keys(subscriptionStateLabels));
+ const sorts = new Set(['expiry_asc', 'expiry_desc', 'account_asc']);
+ const defaultPageSize = 20;
+ const day = 86_400_000;
+@@ -22,13 +24,6 @@ const manager = actor => Boolean(actor?.id && ['admin', 'super'].includes(actor.
+ const failure = (status, message) => Object.assign(new Error(message), { status });
+ const digest = value => createHash('sha256').update(value).digest('base64url');
+ 
+-function instant(value) {
+-  let input = text(value).replace(' ', 'T');
+-  if (/^\d{4}-\d{2}-\d{2}$/.test(input)) input += 'T00:00';
+-  return /(?:Z|[+-]\d{2}:?\d{2})$/i.test(input)
+-    ? Date.parse(input) : parseV2DateTimeInput(input)?.getTime() ?? NaN;
+-}
+-
+ function identity(row, product) {
+   if (product === 'Gemini' || product === 'Grok') return targetKey(row);
+   const email = emailKey(row?.email);
+@@ -46,6 +41,16 @@ function orderFingerprint(order) {
+     order.start || '', order.expiry || '', order.accountId || '', order.customerId || '']));
+ }
+ 
++function legacyOpeningConfirmed(order, profiles) {
++  const saved = profiles?.confirmations?.[order?.id]?.fingerprint;
++  return Boolean(saved && saved === orderFingerprint(order));
++}
++
++export function legacyOpeningOrderIds(orders, profiles) {
++  if (!profiles?.confirmations) return [];
++  return array(orders).filter(order => legacyOpeningConfirmed(order, profiles)).map(order => order.id);
++}
++
+ export function ownerForSubscriptionOrder(order, profiles, commerce, inventory, now = Date.now()) {
+   const product = family(order?.product);
+   const key = subscriptionAccountId(product, order);
+@@ -66,15 +71,7 @@ export function ownerForSubscriptionOrder(order, profiles, commerce, inventory,
+ }
+ 
+ function openingConfirmed(order, profiles, now) {
+-  if (personalProduct(order.product)) return order.entitlementStatus === 'active';
+-  if (profiles?.confirmations?.[order.id]?.fingerprint === orderFingerprint(order)) return true;
+-  if (order.source === '线上代充' && order.taskId) {
+-    const completed = instant(order.rechargeCompletedAt);
+-    const start = instant(order.start), expiry = instant(order.expiry);
+-    return Number.isFinite(completed) && completed <= now &&
+-      (!Number.isFinite(start) || completed >= start) && (!Number.isFinite(expiry) || completed < expiry);
+-  }
+-  return false;
++  return orderOpeningConfirmed(order, now, legacyOpeningConfirmed(order, profiles));
+ }
+ 
+ function paid(order) {
+@@ -82,15 +79,6 @@ function paid(order) {
+     item?.kind === 'payment' && typeof item.amount === 'string' && /[1-9]/.test(item.amount));
+ }
+ 
+-function statusFor(record, now) {
+-  if (!record.confirmed) return 'pending';
+-  if (record.ended) return 'ended';
+-  if (record.cancelled) return 'pending';
+-  const start = instant(record.start), expiry = instant(record.expiry);
+-  if (!Number.isFinite(start) || !Number.isFinite(expiry) || expiry <= start || start > now) return 'pending';
+-  return expiry <= now ? 'expired' : 'active';
+-}
+-
+ function remaining(expiry, now) {
+   const end = instant(expiry);
+   return Number.isFinite(end) ? Math.max(0, Math.ceil((end - now) / day)) : null;
+@@ -144,6 +132,8 @@ function buildRecords(snapshots, now) {
+     const id = accountIdentity ? subscriptionAccountId(product, order) : digest(`${product}\0unresolved-order:${order.id}`);
+     const confirmed = openingConfirmed(order, profiles, now);
+     if (!confirmed && !paid(order)) continue;
++    const automatic = order.source === '线上代充' && Boolean(order.taskId);
++    const missingAssociation = (!accountIdentity || !text(order.customerId)) && !(automatic && confirmed);
+     const match = resolveAccount(order, product, accounts);
+     const released = match.account && releasedAccountOrders(match.account).has(order.id);
+     const ended = order.subscriptionEnded === true || Boolean(released);
+@@ -153,12 +143,13 @@ function buildRecords(snapshots, now) {
+         text(order.email) || text(order.xHandle), email: text(order.email), series: seriesFor(order),
+       plan: text(order.plan), start: text(order.start), expiry: text(order.expiry),
+       created: text(order.createdAt), customerId: text(order.customerId), account: match.account,
+-      accountConflict: Boolean(!accountIdentity || !text(order.customerId) || match.conflict || ids.get(order.id) !== 1),
+-      confirmed, ended, cancelled: order.cancelled === true,
++      accountConflict: Boolean(missingAssociation || match.conflict || ids.get(order.id) !== 1),
++      confirmed, ended, cancelled: order.cancelled === true || ['cancelled', '已撤单'].includes(order.status),
++      failed: order.entitlementStatus === 'failed' || ['failed', '失败'].includes(order.status),
+       operatorId: order.source === '线上代充' ? '' : text(order.createdById),
+       operatorName: order.source === '线上代充' ? '系统自动' : text(order.createdBy) || '历史未记录'
+     };
+-    record.status = statusFor(record, now);
++    record.status = subscriptionPeriodState(record, now);
+     records.push(record);
+   }
+   for (const account of accounts) {
+@@ -175,7 +166,7 @@ function buildRecords(snapshots, now) {
+       ended: ['recovered', 'retired'].includes(account.accountLifecycle?.disposition),
+       operatorId: '', operatorName: '历史未记录'
+     };
+-    record.status = statusFor(record, now);
++    record.status = subscriptionPeriodState(record, now);
+     records.push(record);
+   }
+   return records;
+@@ -185,6 +176,16 @@ function orderTime(record) {
+   return instant(record.start) || instant(record.created) || 0;
+ }
+ 
++function currentSeriesRecord(records) {
++  const [latest, ...earlier] = records;
++  if (!['pending', 'failed', 'scheduled', 'opened'].includes(latest.status)) return latest;
++  for (const record of earlier) {
++    if (record.ended) break;
++    if (record.status === 'active') return record;
++  }
++  return latest;
++}
++
+ function publicRecord(record, now) {
+   return {
+     source: record.source, sourceId: record.sourceId, orderNo: record.orderNo, plan: record.plan,
+@@ -195,6 +196,7 @@ function publicRecord(record, now) {
+ }
+ 
+ function mailboxFor(row, inventory) {
++  if (row.product === 'GPT' && !row.customerId) return {};
+   const account = row._account;
+   const orderIds = new Set(row._records.filter(record => record.source === 'order' && !record.ended)
+     .map(record => record.sourceId));
+@@ -241,9 +243,12 @@ export function projectSubscriptions(snapshots, now = Date.now()) {
+     const accountIds = new Set(records.map(record => record.account?.id).filter(Boolean));
+     let conflict = records.some(record => record.accountConflict) || customers.size > 1 || accountIds.size > 1;
+     const series = new Map();
+-    for (const record of records) if (!series.has(record.series)) series.set(record.series, record);
+-    const selected = [...series.values()];
+-    const precedence = ['active', 'pending', 'expired', 'ended'];
++    for (const record of records) {
++      if (!series.has(record.series)) series.set(record.series, []);
++      series.get(record.series).push(record);
++    }
++    const selected = [...series.values()].map(currentSeriesRecord);
++    const precedence = ['active', 'opened', 'scheduled', 'pending', 'failed', 'expired', 'ended'];
+     let status = conflict ? 'pending' : precedence.find(value => selected.some(record => record.status === value));
+     const primary = selected.find(record => record.status === status) || selected[0];
+     const account = primary.account || (primary.customerId
+@@ -259,7 +264,7 @@ export function projectSubscriptions(snapshots, now = Date.now()) {
+     const protectedLifecycle = currentLifecycle && ['recovered', 'retired'].includes(currentLifecycle.disposition);
+     const owner = profiles.owners?.[id];
+     const ownerEligible = !conflict && !protectedLifecycle && records.some(record => record.confirmed && !record.ended &&
+-      !record.cancelled && (!record.customerId || record.customerId === primary.customerId));
++      !record.cancelled && (record.source === 'history' || (record.customerId && record.customerId === primary.customerId)));
+     const ownerValid = ownerEligible && owner && (!owner.accountId || owner.accountId === account?.id) &&
+       (!owner.customerId || !primary.customerId || owner.customerId === primary.customerId);
+     const row = {
+@@ -305,7 +310,7 @@ function accountRow(snapshots, accountId) {
+ function copyRow(row, snapshots, mode, suffix) {
+   if (row.conflict || row.credentialStatus === 'conflict') throw failure(409, '账号或邮箱关联存在冲突，请先核对');
+   const { mailbox } = row.status === 'ended' ? {} : mailboxFor(row, snapshots.inventory.data || {});
+-  const account = row.status === 'ended' ? undefined : row._account;
++  const account = row.status === 'ended' || (row.product === 'GPT' && !row.customerId) ? undefined : row._account;
+   const fields = [['邮箱账号', row.registrationEmail]];
+   if (mode === 'full') {
+     fields.push(['邮箱密码', text(mailbox?.password)], ['邮箱 2FA', text(mailbox?.totp)]);
+@@ -412,7 +417,7 @@ export function createSubscriptionHandler({ store, publicOrigin, readOwners = ()
+           // A conflicting identity remains pending until the association is resolved.
+           const hasStatus = (row, status) => row.conflict ? status === 'pending' :
+             row.series.some(series => series.status === status);
+-          const counts = Object.fromEntries(['active', 'expired', 'pending', 'ended'].map(status =>
++          const counts = Object.fromEntries([...statuses].map(status =>
+             [status, productRows.filter(row => hasStatus(row, status)).length]));
+           const query = text(body.query).toLowerCase();
+           const matching = productRows.filter(row => (!body.status || hasStatus(row, body.status)) &&
+diff --git a/server/tenant-renewal-reminders.mjs b/server/tenant-renewal-reminders.mjs
+index 795071f331dde216a3ed31ee882fcf126178b67c..2f2a66eb8490826c7b8af7b2aa39e18fa6a848a3 100644
+--- a/server/tenant-renewal-reminders.mjs
++++ b/server/tenant-renewal-reminders.mjs
+@@ -1,6 +1,5 @@
+ import { isDeepStrictEqual } from 'node:util';
+-import { parseV2DateTimeInput } from '../modules/time/dateTime.ts';
+-import { validMoney } from './order-policy.mjs';
++import { orderOpeningConfirmed, subscriptionTime as orderTime } from '../frontend/order-opening.mjs';
+ import { personalProduct, subscriptionSeries, targetKey } from './personal-subscriptions.mjs';
+ 
+ export const tenantRenewalHandledAction = '处理租户续费提醒';
+@@ -12,12 +11,6 @@ const isReminderLog = row => [tenantRenewalHandledAction, tenantRenewalSettingsA
+ const warningHours = data => data?.renewalWarningHours ?? (data?.renewalWarningDays ?? 3) * 24;
+ const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+ 
+-function orderTime(value) {
+-  const text = String(value ?? '').trim().replace(' ', 'T');
+-  return /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
+-    ? Date.parse(text) : parseV2DateTimeInput(text)?.getTime() ?? NaN;
+-}
+-
+ function accountKey(order) {
+   if (personalProduct(order.product)) {
+     const target = targetKey(order);
+@@ -28,18 +21,7 @@ function accountKey(order) {
+   return email && ['Claude', 'GPT'].includes(family) && JSON.stringify([family, email]);
+ }
+ 
+-function isOpened(order, start, expiry, at) {
+-  if (personalProduct(order.product)) return order.entitlementStatus === 'active';
+-  if (order.source === '线上代充' && order.taskId) {
+-    const completed = orderTime(order.rechargeCompletedAt);
+-    return completed <= at && completed >= start && completed < expiry;
+-  }
+-  return Boolean(order.paidConfirmed) || order.financialEvidence?.some(row => row.kind === 'payment') ||
+-    order.corrections?.some(({ previous }) => previous?.paidConfirmed &&
+-      validMoney(previous.paidAmount) && /[1-9]/.test(previous.paidAmount));
+-}
+-
+-function checkHandledCycle(entry, previous, at, hours, history) {
++function checkHandledCycle(entry, previous, at, hours, history, confirmedOrderIds) {
+   const cycle = entry.tenantRenewal;
+   const { orderIds, expiry } = cycle || {};
+   if (!Array.isArray(orderIds) || !orderIds.length ||
+@@ -54,7 +36,7 @@ function checkHandledCycle(entry, previous, at, hours, history) {
+     const start = orderTime(order?.start);
+     if (!order || order.tenantId !== entry.entityId || order.cancelled || order.subscriptionEnded ||
+         !(start <= at && start < expiry) || orderTime(order.expiry) !== expiry ||
+-        !isOpened(order, start, expiry, at))
++        !orderOpeningConfirmed(order, at, confirmedOrderIds.has(order.id)))
+       fail(409, '关联订单或到期时间已变化，请重新核对');
+     identities.add(accountKey(order));
+   }
+@@ -67,7 +49,7 @@ function checkHandledCycle(entry, previous, at, hours, history) {
+   return { orderIds, expiry };
+ }
+ 
+-export function prepareTenantRenewalWrite(previous, data, action, actor, now = new Date()) {
++export function prepareTenantRenewalWrite(previous, data, action, actor, now = new Date(), confirmedOrderIds = new Set()) {
+   const priorHours = previous?.tenantRenewalWarningHours;
+   const setting = action === tenantRenewalSettingsAction;
+   const handling = action === tenantRenewalHandledAction;
+@@ -95,7 +77,7 @@ export function prepareTenantRenewalWrite(previous, data, action, actor, now = n
+     fail(409, '请单独保存租户续费提醒，相关业务资料须保留原值');
+   if (setting && hours === undefined) fail(400, '请填写租户续费提醒时间');
+   const tenantRenewal = handling
+-    ? checkHandledCycle(entry, previous, now.getTime(), hours ?? defaultHours, history) : undefined;
++    ? checkHandledCycle(entry, previous, now.getTime(), hours ?? defaultHours, history, confirmedOrderIds) : undefined;
+   data.logs[0] = {
+     id: entry.id,
+     type: action,
+diff --git a/test/claude-pro-materials.browser.mjs b/test/claude-pro-materials.browser.mjs
+index 935fbad879098372c65f67952e3694f35a1f2cb1..28607328b6cc3c917dc321021bffb1b956aeb89a 100644
+--- a/test/claude-pro-materials.browser.mjs
++++ b/test/claude-pro-materials.browser.mjs
+@@ -90,11 +90,10 @@ test('统一 Claude 列表、三档套餐、独立认证与续费', { timeout: 9
+     await form.locator('#commerce-' + name + '-picker').click();
+     await form.locator('#commerce-' + name + '-popover [data-value="' + id + '"]').click();
+   };
+-  const submit = async (pending = false, root = form) => {
++  const submit = async (root = form) => {
+     const scope = root === form ? page.locator('#main') : page.locator('#drawer[open]');
+-    const action = pending ? '[data-action="commerce-order-pending"]' : 'button[form="commerce-order-form"][type="submit"]';
+-    await root.and(page.locator(':not([data-account-owner-pending])')).waitFor();
+-    await scope.locator(action).click();
++    assert.equal(await scope.locator('[data-action="commerce-order-pending"]').count(), 0);
++    await scope.locator('button[form="commerce-order-form"][type="submit"]').click();
+     const confirm = page.locator('#confirm-dialog[open]').getByRole('button', { name: '确认保存', exact: true });
+     await confirm.click().catch(async error => {
+       const fields = await root.locator('.field-error:visible').allTextContents();
+@@ -160,11 +159,17 @@ test('统一 Claude 列表、三档套餐、独立认证与续费', { timeout: 9
+ 
+   await field('plan').selectOption('Max 5x');
+   await field('email').fill('qa-max-independent@example.test');
+-  await submit(true);
++  await choose(form, 'customerId', customer.id);
++  await field('proMaterialMode').selectOption('manual_card');
++  await field('proCardNumber').fill(sampleCard);
++  await field('paidAmount').fill('100');
++  await field('saleAmount').fill('600');
++  await submit();
+   const standalone = writes.at(-1).data.orders.find(row => row.email === 'qa-max-independent@example.test');
+   assert.equal(standalone.product, 'Claude Max');
+   assert.equal(standalone.plan, 'Max 5x');
+-  assert.equal(standalone.paidConfirmed, false);
++  assert.equal(standalone.paidConfirmed && standalone.receiptConfirmed, true);
++  assert.equal(standalone.entitlementStatus, 'active');
+   assert.equal(Boolean(standalone.claudeRenewalId || standalone.verifier || standalone.claudeVerifierId), false);
+ 
+   await page.goto(origin + ordersPath);
+@@ -187,7 +192,7 @@ test('统一 Claude 列表、三档套餐、独立认证与续费', { timeout: 9
+   await renewal.locator('#commerce-proCardNumber').fill(sampleCard);
+   await renewal.locator('#commerce-paidAmount').fill('200');
+   await renewal.locator('#commerce-saleAmount').fill('900');
+-  await submit(false, renewal);
++  await submit(renewal);
+   const after = writes.at(-1).data.orders;
+   const renewed = after.find(order => order.claudeRenewalId === max.id);
+   assert.equal(renewed.proRenewalSourceVersion, max.version);
+diff --git a/test/commerce-persistence.test.mjs b/test/commerce-persistence.test.mjs
+index 42d9dbe9734468c2d5f507daf1bf988172125cf5..25c5684745cede8c280b4fcdf25b598bd06e6f57 100644
+--- a/test/commerce-persistence.test.mjs
++++ b/test/commerce-persistence.test.mjs
+@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
+ import { readFile } from 'node:fs/promises';
+ import test from 'node:test';
+ import { runInNewContext } from 'node:vm';
++import * as orderOpening from '../frontend/order-opening.mjs';
+ 
+ import { createLocalBusinessStore } from '../server/local-business.mjs';
+ 
+@@ -104,7 +105,7 @@ function browser(store, appleAsset = null) {
+     }
+   };
+   const context = {
+-    window: { IDDesignAPI: api, IDDesignModules: modules, IDLocalData: localData },
++    window: { IDOrderOpening: orderOpening, IDDesignAPI: api, IDDesignModules: modules, IDLocalData: localData },
+     document: {
+       querySelector: (selector) => selector === '#commerce-order-form' && state.route === 'workspace/order/gpt'
+         ? bankOrderEntry : null,
+diff --git a/test/customer-retention.browser.mjs b/test/customer-retention.browser.mjs
+index 741a0df9be3d9aa5330910ca90a6d21def6b7fdb..9752275c622b69ce327bab1a544b51fb81b40bbb 100644
+--- a/test/customer-retention.browser.mjs
++++ b/test/customer-retention.browser.mjs
+@@ -11,7 +11,8 @@ const lossUrl = origin + '/#/workspace/customer-loss';
+ const order = (id, customerId, start, expiry, extra = {}) => ({
+   id, orderNo: id, customerId, start, expiry, email: id.toLowerCase() + '@example.test',
+   product: 'GPT', plan: 'Plus', businessType: '续费', payment: '银行卡', paidAmount: '20',
+-  paidCurrency: 'USD', paidConfirmed: true, refunds: [], corrections: [], bankReturns: [],
++  source: '管理员手工', paidCurrency: 'USD', paidConfirmed: true, receiptConfirmed: true,
++  refunds: [], corrections: [], bankReturns: [],
+   ...extra
+ });
+ function fixtures() {
+@@ -267,7 +268,7 @@ test('客户流失归集、订阅历史、数据核对与响应式离线验收',
+   assert.deepEqual(requests.unavailable, []);
+ });
+ 
+-test('人工订阅按已登记周期统计流失，不以财务确认或续费邮箱作为开通门槛', { timeout: 90_000 }, async t => {
++test('已确认开通的人工订阅按周期统计流失，财务或邮箱缺项可后补', { timeout: 90_000 }, async t => {
+   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+   const browser = await chromium.launch();
+   t.after(() => browser.close());
+@@ -275,7 +276,7 @@ test('人工订阅按已登记周期统计流失，不以财务确认或续费
+   const products = [['GPT', 'Plus'], ['Claude Pro', 'Pro'], ['Claude Max', 'Max 5x']];
+   const orders = customers.map((customer, i) => order(`QA-MANUAL-${i}-ROW`, customer.id, '2026-10-08T10:00', '2026-11-08T10:00', {
+     product: products[i % 3][0], plan: products[i % 3][1], email: '', source: '管理员手工',
+-    paidConfirmed: false, receiptConfirmed: false, costConfirmed: false
++    entitlementStatus: 'active', paidConfirmed: false, receiptConfirmed: false, costConfirmed: false
+   }));
+   const data = {
+     commerce: { version: 1, data: { customers, orders, tenants: [], operating: [], rentBatches: [], logs: [] } },
+@@ -310,12 +311,12 @@ test('人工订阅按已登记周期统计流失，不以财务确认或续费
+   orders[8].paidAmount = '';
+   data.commerce.data.orders.push(
+     order('QA-RENEWED-OTHER-ACCOUNT', 'manual-0', '2026-11-08T10:00', '2026-12-08T10:00', {
+-      product: 'Claude Max', plan: 'Max 5x', paidConfirmed: false, email: 'different@example.test'
++      product: 'Claude Max', plan: 'Max 5x', entitlementStatus: 'active', paidConfirmed: false, email: 'different@example.test'
+     }),
+     order('QA-RENEWED-NO-AMOUNT', 'manual-1', '2026-11-08T10:00', '2026-12-08T10:00', {
+-      paidAmount: '', paidConfirmed: false, email: ''
++      entitlementStatus: 'active', paidAmount: '', paidConfirmed: false, email: ''
+     }),
+-    order('QA-RENEWED-FUTURE', 'manual-2', '2026-11-11T10:00', '2026-12-11T10:00', { paidConfirmed: false }),
++    order('QA-RENEWED-FUTURE', 'manual-2', '2026-11-11T10:00', '2026-12-11T10:00', { entitlementStatus: 'active', paidConfirmed: false }),
+     { ...orders[3] },
+     ...['cancelled', 'failed', 'draft'].map((status, i) =>
+       order('QA-NOT-OPENED-' + status, `manual-${i + 4}`, '2026-11-01T10:00', '2026-12-01T10:00', { status })),
+diff --git a/test/order-card-materials.browser.mjs b/test/order-card-materials.browser.mjs
+index 0fa9aac2725de927c882a801c0e6463552904042..9ce0f8d6ceead3930215d309529c395102a2f330 100644
+--- a/test/order-card-materials.browser.mjs
++++ b/test/order-card-materials.browser.mjs
+@@ -41,8 +41,7 @@ async function setup(t) {
+     const before = writes.length;
+     const url = page.url();
+     const existing = await scope.locator('#commerce-id').inputValue();
+-    await scope.locator(completed ? 'button[form="commerce-order-form"][type="submit"]' :
+-      '[data-action="commerce-order-pending"]').click();
++    await scope.locator('button[form="commerce-order-form"][type="submit"]').click();
+     const dialog = page.locator('#confirm-dialog[open]');
+     if (completed) await dialog.getByText(/请确认充值已成功.*实际代付 20\.00 .*客户实收 100\.00 /).waitFor();
+     await dialog.locator('[data-action="confirm-accept"]').click();
+@@ -75,7 +74,7 @@ test('所有录单入口可手填和编辑卡号，卡序列号选填，切页
+     await serial.fill(serialValue);
+     if (product === 'GPT') {
+       await card.fill('1234');
+-      await main.locator('[data-action="commerce-order-pending"]').click();
++      await main.locator('button[form="commerce-order-form"][type="submit"]').click();
+       assert.equal(await page.locator('#confirm-dialog[open]').count(), 0);
+       assert.equal(writes.length, 0);
+       assert.ok((await form.locator('[data-commerce-field="proCardNumber"]').textContent()).includes('12 至 19 位'));
+diff --git a/test/order-completion.browser.mjs b/test/order-completion.browser.mjs
+index 906b8d9a9039a647afa6015bc49cebd61f9f51bd..b74ecc6994dc434a796d0e14b8820322d4048ac1 100644
+--- a/test/order-completion.browser.mjs
++++ b/test/order-completion.browser.mjs
+@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
+ import test from 'node:test';
+ import { pathToFileURL } from 'node:url';
+ import { applyOrderCompletion, readOrderCompletion, rechargePriceSnapshot } from '../server/order-completion.mjs';
+-import { interceptDesign, origin, settle, spacingSnapshot } from './helpers/offline-design.mjs';
++import { interceptDesign, origin, settle, spacingSnapshot, toggleDesignTheme } from './helpers/offline-design.mjs';
+ 
+ const playwright = process.env.ID_RECHARGE_QA_PLAYWRIGHT;
+ const { chromium } = await import(playwright ? pathToFileURL(playwright).href : 'playwright');
+@@ -21,6 +21,7 @@ function auto(id, owner) {
+     id, orderNo: 'SYN-' + id, version: 1, source: '线上代充', taskId: 'job-' + id, product: 'GPT', plan: 'Plus',
+     email: id + '@example.test', businessType: '续费', accountSource: '客户自有',
+     start: '2026-11-10T14:40', expiry: '2026-12-10T14:40', rechargeCompletedAt: now, createdAt: now,
++    entitlementStatus: 'active',
+     rechargeOwnerId: owner, createdById: owner, createdBy: '自动充值', customerId: '', notes: '',
+     saleAmount: price.saleAmount, saleCurrency: price.saleCurrency, rechargePriceSnapshot: price,
+     paidAmount: '101', paidCurrency: 'PHP', paidConfirmed: true, receiptConfirmed: false, payment: '银行卡',
+@@ -65,7 +66,7 @@ async function open(t, browser, model, actor, width, theme) {
+   page.on('pageerror', (error) => errors.push(error.message));
+   page.setDefaultTimeout(5000);
+   await page.goto(origin + '/#/' + route);
+-  if (theme === 'dark') await page.locator('#theme-toggle').click();
++  if (theme === 'dark') await toggleDesignTheme(page);
+   await page.locator('table[data-table="订单补全"]').waitFor();
+   return { page, errors, traffic, writes, drawer: page.locator('#drawer[open]') };
+ }
+@@ -147,6 +148,7 @@ test('员工桌面和窄屏可选客户、恢复草稿、核对冲突并写回
+     assert.equal(data.commerce.data.orders.length, 3);
+     const saved = data.commerce.data.orders[0];
+     assert.equal(saved.orderNo, 'SYN-own');
++    assert.equal(saved.entitlementStatus, 'active');
+     assert.equal(saved.paidAmount, '101');
+     assert.equal(saved.saleAmount, '140.00');
+     assert.equal(saved.customerId, 'known');
+@@ -181,7 +183,9 @@ test('管理员待归属，归属员工可快捷新增客户并随原单保存',
+   await checkLayout(employee.page, employee.drawer);
+   await employee.drawer.getByRole('button', { name: '保存补全', exact: true }).click();
+   await employee.page.getByRole('button', { name: '已补全', exact: true }).click();
+-  await employee.page.getByRole('cell', { name: 'SYN-unassigned', exact: true }).waitFor();
++  const completed = employee.page.locator('tr[data-row-id="unassigned"]');
++  await completed.getByRole('button', { name: '更多资料', exact: true }).click();
++  await completed.getByText('SYN-unassigned', { exact: true }).waitFor();
+   await employee.drawer.waitFor({ state: 'hidden' });
+   const saved = data.commerce.data.orders.find((row) => row.id === 'unassigned');
+   const customer = data.commerce.data.customers.find((row) => row.id === saved.customerId);
+diff --git a/test/order-customer-email-history.browser.mjs b/test/order-customer-email-history.browser.mjs
+index 530d8d7ca26bf831621c83d2611373d2c1afa0c3..51fd742fd289a199fd0cfe41fbaf041338926c47 100644
+--- a/test/order-customer-email-history.browser.mjs
++++ b/test/order-customer-email-history.browser.mjs
+@@ -131,7 +131,7 @@ test('订单按 GPT、Claude 隔离客户历史邮箱，支持切换、手填和
+   await page.goto(origin + '/#/workspace/order/gpt');
+   assert.equal(await email.inputValue(), 'draft-new@example.test', '返回保留手填草稿');
+ 
+-  for (const width of [1440, 390, 320]) for (const dark of [false, true]) {
++  for (const width of [1440, 1024, 768, 390, 320]) for (const dark of [false, true]) {
+     await page.setViewportSize({ width, height: 900 });
+     await page.evaluate(dark => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, dark);
+     await openHistory();
+diff --git a/test/order-entry.browser.mjs b/test/order-entry.browser.mjs
+index 65975023a6fd14666df92ab33697e779e7c90b01..ee10a947769ed66766744e475c4484b74c93fa17 100644
+--- a/test/order-entry.browser.mjs
++++ b/test/order-entry.browser.mjs
+@@ -16,7 +16,7 @@ test('自动订单证据缺失时可以补资料并保留原始证据', { timeou
+     source: '线上代充', product: 'GPT', plan: 'Plus', businessType: '续费', accountSource: '客户自有',
+     email: 'fixture@example.test', accountId: '', payment: '银行卡', paymentId: '', cardId: '',
+     paidAmount: '', paidCurrency: '', start: '', expiry: '', paidConfirmed: false,
+-    customerId: '', saleAmount: '', saleCurrency: 'CNY', notes: '', receiptConfirmed: false,
++    customerId: '', saleAmount: '100', saleCurrency: 'CNY', notes: '', receiptConfirmed: false, entitlementStatus: 'active',
+     costBasis: 'standard', issueFeeSnapshot: { cardId: '', applied: false, pending: true },
+     createdBy: '自动充值', createdById: 'employee-test', version: 1, refunds: [], bankReturns: [], corrections: []
+   };
+@@ -44,7 +44,8 @@ test('自动订单证据缺失时可以补资料并保留原始证据', { timeou
+   assert.equal(await form.locator('#commerce-email').getAttribute('readonly'), '');
+   await form.locator('#commerce-notes').fill('合成业务补充');
+   await form.locator('#commerce-correctionReason').fill('补充业务备注');
+-  await page.locator('#drawer[open] [data-action="commerce-order-pending"]').click();
++  assert.equal(await form.locator('#commerce-saleAmount').inputValue(), '', '定价参考不会预填为实际收款');
++  await page.locator('#drawer[open] button[form="commerce-order-form"][type="submit"]').click();
+   const response = page.waitForResponse((entry) => entry.request().method() === 'PUT' &&
+     new URL(entry.url()).pathname === '/api/local/commerce');
+   await page.locator('#confirm-dialog [data-action="confirm-accept"]').click();
+@@ -55,6 +56,8 @@ test('自动订单证据缺失时可以补资料并保留原始证据', { timeou
+     assert.equal(saved[field], prior[field], field);
+   assert.equal(saved.notes, '合成业务补充');
+   assert.equal(saved.paidConfirmed || saved.receiptConfirmed, false);
++  assert.equal(saved.saleAmount, prior.saleAmount);
++  assert.equal(saved.entitlementStatus, 'active');
+   assert.deepEqual(saved.issueFeeSnapshot, prior.issueFeeSnapshot);
+ 
+   await page.locator('#drawer[open]').waitFor({ state: 'hidden' });
+diff --git a/test/order-owner-persistence.test.mjs b/test/order-owner-persistence.test.mjs
+index 00d4e92fb8da2a0cf01eb8c8bdb19845ed0b623f..3099bc43302d4fd27dc35188a358680560385b37 100644
+--- a/test/order-owner-persistence.test.mjs
++++ b/test/order-owner-persistence.test.mjs
+@@ -61,17 +61,25 @@ test('HTTP 保存使用服务端实时人员目录，管理员代录不冒充员
+   const staff = (await call('auth/employees',{method:'POST',session:supervisor.session,body:staffData})).data.employee;
+   const administrator = await call('auth/login',{method:'POST',body:adminData});
+   const employee = await call('auth/login',{method:'POST',body:staffData});
+-  const command = { version:0, action:'新增独立订单', data:{customers:[],tenants:[],orders:[{
++  const command = { version:0, action:'新增独立订单', data:{customers:[{ id:'customer', name:'合成客户', active:true }],tenants:[],orders:[{
+     id:'http-order',version:1,product:'GPT',plan:'Plus',businessType:'续费',email:'synthetic@example.test',
+-    payment:'银行卡',paidConfirmed:false,ownerId:staff.id,owner:'伪造名称',createdById:staff.id,createdBy:staff.name
++    source:'管理员手工',customerId:'customer',start:'2026-11-11T10:00',expiry:'2026-12-11T10:00',
++    payment:'银行卡',paidAmount:'20',paidCurrency:'USD',saleAmount:'120',saleCurrency:'CNY',
++    paidConfirmed:true,receiptConfirmed:true,costBasis:'standard',
++    ownerId:staff.id,owner:'伪造名称',createdById:staff.id,createdBy:staff.name
+   }],operating:[],rentBatches:[],logs:[]} };
+   assert.equal((await call('commerce',{method:'PUT',session:employee.session,body:command})).status,403);
++  const pending = structuredClone(command);
++  pending.data.orders[0].receiptConfirmed = false;
++  assert.equal((await call('commerce',{method:'PUT',session:administrator.session,body:pending})).status,400);
++  assert.equal((await call('commerce',{session:administrator.session})).data.version,0);
+   const saved = await call('commerce',{method:'PUT',session:administrator.session,body:command});
+   assert.equal(saved.status,200);
+   assert.equal(saved.data.data.orders[0].ownerId,staff.id);
+   assert.equal(saved.data.data.orders[0].owner,staff.name);
+   assert.equal(saved.data.data.orders[0].createdById,administrator.data.actor.id);
+   assert.equal(saved.data.data.orders[0].createdBy,adminData.name);
++  assert.equal(saved.data.data.orders[0].entitlementStatus,'active');
+   await call('auth/employees/'+staff.id,{method:'PATCH',session:supervisor.session,body:{active:false,version:staff.version}});
+   const next = structuredClone(saved.data);
+   next.data.orders.push({...next.data.orders[0],id:'disabled-owner-order'});
+diff --git a/test/order-owner.browser.mjs b/test/order-owner.browser.mjs
+index eeeb22a106dfef616ad3ded4e9c799be761c0636..44b560023720ba844c3bd8764be7e8d9d044f686 100644
+--- a/test/order-owner.browser.mjs
++++ b/test/order-owner.browser.mjs
+@@ -83,17 +83,24 @@ test('管理员代录订单可指定员工，草稿、列表与实际录入人
+       }
+     }
+     await page.setViewportSize({width:1440,height:900});
++    const customer = fixture.commerce.data.customers.find(row => row.active !== false);
++    await page.locator('#commerce-customerId').evaluate((node, id) => {
++      node.value = id; node.dispatchEvent(new Event('change', { bubbles: true }));
++    }, customer.id);
++    await page.locator('#commerce-email').fill('owner@example.test');
++    await page.locator('#commerce-paidAmount').fill('20');
++    await page.locator('#commerce-saleAmount').fill('120');
+     enabled = false;
+     await page.locator('[data-action="commerce-order-owner-refresh"]').click();
+     await page.locator('#commerce-ownerId-error').waitFor();
+-    await page.locator('[data-action="commerce-order-pending"]').click();
++    await page.locator('button[form="commerce-order-form"][type="submit"]').click();
+     assert.equal(writes.length, 0, '失效归属不能被静默改成自己后保存');
+     assert.equal(await page.locator('#confirm-dialog[open]').count(), 0);
+     enabled = true;
+     await page.locator('[data-action="commerce-order-owner-refresh"]').click();
+     await page.locator('#commerce-ownerId option[value="staff"]:not([disabled])').waitFor({state:'attached'});
+     const response = page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname==='/api/local/commerce');
+-    await page.locator('[data-action="commerce-order-pending"]').click();
++    await page.locator('button[form="commerce-order-form"][type="submit"]').click();
+     await page.locator('#confirm-dialog [data-action="confirm-accept"]').click();
+     await response;
+     assert.equal(writes.length, 1);
+diff --git a/test/order-release-integrity.test.mjs b/test/order-release-integrity.test.mjs
+index d9b6b73febe1df934d3deab657c69c993ed7bec5..46e63f365e9059da0ec856a25c325653874f1abd 100644
+--- a/test/order-release-integrity.test.mjs
++++ b/test/order-release-integrity.test.mjs
+@@ -9,19 +9,21 @@ test('自动入单按来源任务去重，迟到回执只补缺项并保留人
+   const at = Date.parse('2026-11-07T02:00:00.000Z');
+   const row = { jobKey: 'receipt-fixture', checkedAt: at, needs: ['实扣金额待核对'] };
+   const evidence = {
+-    jobKey: row.jobKey, email: 'order@example.test', plan: 'Plus', employeeId: 'employee-fixture',
++    jobKey: row.jobKey, email: '', plan: '', employeeId: 'employee-fixture',
+     start: '', expiry: '', completedAt: '', paidAmount: '', paidCurrency: '',
+     paymentId: '4321', cardId: ''
+   };
+   const first = store.applyRechargeOrder({ since: at, row, order: buildRechargeOrder(evidence, {}, at) });
+   const original = store.load('commerce');
++  assert.equal(original.data.orders[0].entitlementStatus, 'active');
+   original.data.customers.push({ id: 'verified-customer', name: '已核对客户', active: true });
+   original.data.orders[0].customerId = 'verified-customer';
+   original.data.orders[0].notes = '人工补充的备注';
+   original.data.orders[0].version++;
+   store.saveBatch([{ domain: 'commerce', version: original.version, data: original.data, action: '更正订单' }]);
+   const verified = {
+-    ...evidence, start: '2026-11-07T10:00', expiry: '2026-12-07T10:00',
++    ...evidence, email: 'order@example.test', plan: 'Plus',
++    start: '2026-11-07T10:00', expiry: '2026-12-07T10:00',
+     completedAt: '2026-11-07T02:00:00.000Z', paidAmount: '99.00', paidCurrency: 'PHP'
+   };
+   const repeat = store.applyRechargeOrder({ since: at, row, order: buildRechargeOrder(verified, {}, at) });
+@@ -31,6 +33,9 @@ test('自动入单按来源任务去重，迟到回执只补缺项并保留人
+   assert.equal(orders[0].id, original.data.orders[0].id);
+   assert.equal(orders[0].createdById, 'employee-fixture');
+   assert.equal(orders[0].paidAmount, '99.00');
++  assert.equal(orders[0].entitlementStatus, 'active');
++  assert.equal(orders[0].email, 'order@example.test');
++  assert.equal(orders[0].plan, 'Plus');
+   assert.equal(orders[0].expiry, '2026-12-07T10:00');
+   assert.equal(orders[0].notes, '人工补充的备注');
+   assert.equal(orders[0].customerId, 'verified-customer');
+diff --git a/test/order-search-picker.browser.mjs b/test/order-search-picker.browser.mjs
+index 178e1cb05c8d085197253d31c1a5ea8971b9a6b9..45fc0e964b8f5e9970427a8e6800ee4c8f286d84 100644
+--- a/test/order-search-picker.browser.mjs
++++ b/test/order-search-picker.browser.mjs
+@@ -107,7 +107,7 @@ test('订单下拉框在展开后搜索，保留联动、草稿与快捷新增',
+         await page.keyboard.press('Escape');
+         if (product === 'claude') {
+           await page.locator('#commerce-tenantId-picker').click();
+-          await page.getByRole('searchbox', { name: '搜索租户' }).fill('没有匹配的合成租户');
++          await page.getByRole('searchbox', { name: '搜索用卡人' }).fill('没有匹配的合成用卡人');
+           await page.locator('#commerce-tenantId-popover').getByRole('status').waitFor();
+           await page.keyboard.press('Escape');
+         }
+diff --git a/test/order-submit-stay.browser.mjs b/test/order-submit-stay.browser.mjs
+index ca4684f80c8a15c248ccd8b9f49f1b5c22660863..7b86a8c2927136204c94c3d3def05cf08d5e2065 100644
+--- a/test/order-submit-stay.browser.mjs
++++ b/test/order-submit-stay.browser.mjs
+@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
+ import test from 'node:test';
+ import { readFile } from 'node:fs/promises';
+ import { pathToFileURL } from 'node:url';
+-import { automaticProvider, createAutomaticOrderSnapshot } from '../modules/finance/accounting.mjs';
++import { automaticProvider, calculateConfirmedNetReceipt, createAutomaticOrderSnapshot } from '../modules/finance/accounting.mjs';
++import { projectSubscriptions } from '../server/subscription-management.mjs';
+ import { interceptDesign, origin } from './helpers/offline-design.mjs';
+ 
+ const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+@@ -34,7 +35,16 @@ async function setup(browser, slug = 'gpt', width = 1440, seed) {
+     select.value = id; select.dispatchEvent(new Event('change', { bubbles: true }));
+   }, fixture.commerce.data.customers[0].id);
+   const submit = async () => {
+-    await page.locator('[data-action="commerce-order-pending"]').click();
++    const form = page.locator('#main #commerce-order-form');
++    const customer = form.locator('#commerce-customerId');
++    if (!await customer.inputValue()) await customer.evaluate((select, id) => {
++      select.value = id; select.dispatchEvent(new Event('change', { bubbles: true }));
++    }, fixture.commerce.data.customers[0].id);
++    for (const [id, value] of [['paidAmount', '20'], ['saleAmount', '100']]) {
++      const input = form.locator('#commerce-' + id);
++      if (!await input.inputValue()) await input.fill(value);
++    }
++    await page.locator('button[form="commerce-order-form"][type="submit"]').click();
+     await page.locator('#confirm-dialog[open] [data-action="confirm-accept"]').click();
+   };
+   const success = () => page.locator('#toast').filter({ hasText: '订单提交成功' }).waitFor();
+@@ -50,16 +60,37 @@ test('五类订单提交后留在录入页，刷新最近记录并可连续录
+   ];
+   for (const [slug, product, plan] of products) {
+     await t.test(product, async () => {
+-      const { context, page, writes, errors, traffic, submit, success } = await setup(browser, slug, product === 'Grok' ? 390 : 1440);
++      const { context, page, fixture, writes, errors, traffic, submit, success } = await setup(browser, slug, product === 'Grok' ? 390 : 1440);
+       try {
+         if (plan) await page.locator('#commerce-plan').selectOption(plan);
++        if (product !== 'GPT') {
++          await page.locator('#commerce-proMaterialMode').selectOption('manual_card');
++          await page.locator('#commerce-proCardNumber').fill('4000000000004242');
++        }
+         await page.locator('#commerce-email').fill('stay-' + slug + '@example.test');
+         await page.locator('#commerce-notes').fill('本次提交的草稿');
++        const now = Date.now(), day = 86_400_000;
++        const beijing = at => new Date(at + 28_800_000).toISOString().slice(0, 16);
++        await page.locator('#commerce-start').fill(beijing(now - 2 * day));
++        await page.locator('#commerce-expiry').fill(beijing(now + day));
++        await page.locator('#commerce-saleCurrency').selectOption('CNY');
++        await page.locator('#commerce-saleAmount').fill('100');
++        assert.equal(await page.locator('[data-action="commerce-order-pending"], #commerce-appleGoogleVerified').count(), 0);
+         const url = page.url();
+         await submit(); await success();
+         assert.equal(page.url(), url, '成功后不能自动跳到管理页面');
+         assert.equal(writes.length, 1);
+-        assert.equal(writes[0].data.orders[0].product, product);
++        const saved = writes[0].data.orders[0];
++        assert.equal(saved.product, product);
++        assert.equal(saved.entitlementStatus, 'active');
++        assert.equal(saved.paidConfirmed && saved.receiptConfirmed, true);
++        assert.equal(calculateConfirmedNetReceipt(saved), '100.0000');
++        const [subscription] = projectSubscriptions({ ...fixture, mailboxes: { data: null } }, now);
++        assert.equal(subscription.status, 'active');
++        assert.equal(subscription.series[0].confirmed, true);
++        const orderStatus = await page.evaluate(id => window.IDDesignAPI.modules.commerce.getOrderStatuses(id).subscription, saved.id);
++        assert.equal(orderStatus, '有效');
++        assert.equal(await page.evaluate(() => window.IDDesignAPI.modules.commerce.renewalReminderCount()), 1);
+         assert.equal(await page.locator('#main #commerce-email').inputValue(), '', '只清理本次已保存草稿');
+         assert.equal(await page.locator('#main #commerce-notes').inputValue(), '');
+         const recent = page.locator('#commerce-entry-records');
+@@ -84,19 +115,17 @@ test('五类订单提交后留在录入页，刷新最近记录并可连续录
+ test('续费提交保留当前页，已完成提醒只能主动返回续费管理', { timeout: 20_000 }, async t => {
+   const browser = await chromium.launch();
+   t.after(() => browser.close());
+-  const { context, page, writes, submit, success, errors, traffic } = await setup(browser, 'renew/stay-renewal', 1440, fixture => {
++  const { context, page, writes, errors, traffic } = await setup(browser, 'renew/stay-renewal', 1440, fixture => {
+     fixture.commerce.data.orders.push({
+       id: 'stay-renewal', orderNo: 'QA-RENEW-STAY', product: 'GPT', plan: 'Plus',
+       businessType: '新购', email: 'renewal@example.test', customerId: fixture.commerce.data.customers[0].id,
+       ownerId: actor.id, owner: actor.name, start: '2026-09-01T10:00', expiry: '2026-10-01T10:00',
+       payment: '银行卡', paidAmount: '20', paidCurrency: 'USD', saleAmount: '100', saleCurrency: 'CNY',
+-      paidConfirmed: true, version: 1, refunds: [], corrections: [], bankReturns: []
++      paidConfirmed: true, receiptConfirmed: true, entitlementStatus: 'active', version: 1, refunds: [], corrections: [], bankReturns: []
+     });
+   });
+   t.after(() => context.close());
+   const url = page.url();
+-  await submit(); await success();
+-  assert.equal(page.url(), url);
+   await page.locator('#commerce-order-form').waitFor();
+   await page.locator('#commerce-paidAmount').fill('20');
+   await page.locator('#commerce-saleAmount').fill('100');
+@@ -106,12 +135,12 @@ test('续费提交保留当前页，已完成提醒只能主动返回续费管
+   await page.locator('#confirm-dialog[open] [data-action="confirm-accept"]').click();
+   await page.locator('#main').getByText('续费提醒已变化', { exact: true }).waitFor();
+   assert.equal(page.url(), url);
+-  assert.equal(writes.length, 2);
+-  const renewed = writes[1].data.orders[0];
++  assert.equal(writes.length, 1);
++  const renewed = writes[0].data.orders[0];
+   assert.equal(renewed.paidConfirmed, true);
+   assert.equal(renewed.receiptConfirmed, true);
+   assert.equal(renewed.costConfirmed, true);
+-  assert(writes[1].data.logs.some(row => row.type === '关联续费订单' &&
++  assert(writes[0].data.logs.some(row => row.type === '关联续费订单' &&
+     row.entityId === 'stay-renewal' && row.relatedOrderId === renewed.id));
+   await page.getByRole('button', { name: '返回续费管理', exact: true }).click();
+   assert.equal(new URL(page.url()).hash, '#/workspace/renewals');
+diff --git a/test/personal-subscriptions.browser.mjs b/test/personal-subscriptions.browser.mjs
+index 01c12e1de9f5679527ef5107f21be34f7877e149..d20df0833bde8dcc39bdea9585309d144e70c8e1 100644
+--- a/test/personal-subscriptions.browser.mjs
++++ b/test/personal-subscriptions.browser.mjs
+@@ -152,7 +152,7 @@ test('Gemini 从谷歌邮箱登记并交付，Apple 扣款与库存同批保存
+   assert.equal(await page.locator('#commerce-proCardSerial').isVisible(), false);
+   await page.locator('#commerce-appleStoreRegion').selectOption('MY');
+   await page.waitForFunction(id => document.querySelector('#commerce-appleIdId')?.value === id, wallet.id);
+-  await page.locator('#commerce-appleGoogleVerified').check();
++  assert.equal(await page.locator('#commerce-appleGoogleVerified').count(), 0);
+   await page.locator('#commerce-paidAmount').fill('15.00');
+   await page.locator('#commerce-saleAmount').fill('120');
+   await fillSubscriptionPeriod(page);
+@@ -191,20 +191,14 @@ test('Gemini 从谷歌邮箱登记并交付，Apple 扣款与库存同批保存
+   await balanceError.waitFor();
+   assert.equal(await balanceError.textContent(), '苹果 ID 余额不足');
+   assert.equal(await page.locator('#confirm-dialog[open]').count(), 0);
+-  await page.locator('#commerce-paidAmount').fill('');
+-  await page.getByRole('button', { name: '保存待核对', exact: true }).click();
+-  assert.equal((await confirm(page, 'commerce')).status(), 200);
+-  const pending = fixture.commerce.data.orders.find(row => row.id !== prior.id);
+-  assert.equal(pending.previousOrderId, prior.id);
+-  assert.equal(pending.billingReceipt, undefined);
+-  assert.equal(pending.paidConfirmed, false);
+-  assert.equal(pending.receiptConfirmed, false);
+-  assert.equal(pending.entitlementStatus, 'pending');
++  assert.equal(await page.getByRole('button', { name: '保存待核对', exact: true }).count(), 0);
++  assert.equal(fixture.commerce.data.orders.length, 1);
+   assert.equal(fixture.appleBalance.data.wallets[0].balance, '15.0000');
+   await go(page, 'workspace/renewals');
+   await page.locator('#commerce-renewal-product').selectOption('Gemini');
+   await page.locator('#main [data-action="commerce-renewal-open"][data-id="' + prior.id + '"]').waitFor();
+-  assert.equal(await page.locator('#main [data-action="commerce-renewal-open"][data-id="' + pending.id + '"]').count(), 0);
++  await go(page, 'workspace/order/gemini');
++  assert.equal(await page.locator('#commerce-paidAmount').inputValue(), '20.00');
+   assert.deepEqual(errors, []);
+   assert.deepEqual(requests.external, []);
+ });
+diff --git a/test/recharge-order-sync.test.mjs b/test/recharge-order-sync.test.mjs
+index ab9eeb58a88ec94397a79dee4689146be0e9c70f..179251479e40aa9c16acaeeaa5bfa8c6e936743a 100644
+--- a/test/recharge-order-sync.test.mjs
++++ b/test/recharge-order-sync.test.mjs
+@@ -132,6 +132,61 @@ test('accounting transport reads stock and rejects checkout and CDK creation rou
+   assert.deepEqual(attempts, [['/api/admin/cdks', 'GET'], ['/api/admin/cdks/returns/stock', 'GET']]);
+ });
+ 
++test('后台按终态入单，账单与卡池不可用时保留成功并等待原任务回执补资料', async () => {
++  const start = Date.parse('2026-10-31T15:00:00.000Z');
++  let time = now, restored = false;
++  const records = new Map(), writes = [];
++  const store = {
++    featureDocument: () => ({ version: 1, data: { since: start, rows: [...records.values()] } }),
++    rememberRechargeSessions(ids) {
++      for (const jobKey of ids) if (!records.has(jobKey)) records.set(jobKey, { jobKey });
++      return { since: start, rows: [...records.values()] };
++    },
++    load: () => ({ data: {} }),
++    applyRechargeOrder(input) {
++      writes.push(input);
++      const row = { ...input.row, orderNo: 'OD-LOCAL-0001' };
++      records.set(row.jobKey, row);
++      return row;
++    }
++  };
++  const client = {
++    async listCodes() { if (!restored) throw new Error('模拟码池不可用'); return []; },
++    async get(path) {
++      if (path.startsWith('/api/admin/sessions')) return { total: 3, items: [
++        { job_key: 'task-a', status: 'success' }, { job_key: 'task-b', status: 'failed' },
++        { job_key: 'task-c', status: 'running' }
++      ] };
++      if (path === '/api/admin/task-logs/task-a') return {
++        task: restored ? { ...session, gptApiOrderId: 'provider-a', gptApiRaw: JSON.stringify({
++          orderId: 'provider-a', status: 'succeeded', targetEmail: 'account@example.test', planCode: 'plus',
++          completedAt, payment: { amount: '123', currency: 'PHP' }
++        }) } : session
++      };
++      if (!restored) throw new Error('模拟辅助资料不可用');
++      return { records: [], total: 0, cards: [] };
++    }
++  };
++  const sync = createRechargeOrderSync({ store, client, background: true, clock: () => time });
++  await sync.run({ apply: true });
++  assert.deepEqual([...records.keys()], ['task-a']);
++  assert.equal(writes.length, 1);
++  assert.equal(writes[0].order.entitlementStatus, 'active');
++  assert.equal(writes[0].order.paidConfirmed, false);
++  assert.equal(writes[0].order.receiptConfirmed, false);
++  assert.equal(writes[0].order.email, '');
++  restored = true;
++  await sync.run({ apply: true });
++  assert.equal(writes.length, 1);
++  time += 15 * 60_000;
++  const retry = await sync.run({ apply: true });
++  assert.equal(retry.rows[0].orderNo, 'OD-LOCAL-0001');
++  assert.equal(writes[1].order.taskId, writes[0].order.taskId);
++  assert.equal(writes[1].order.entitlementStatus, 'active');
++  assert.equal(writes[1].order.email, 'account@example.test');
++  assert.equal(writes[1].order.paidAmount, '123');
++});
++
+ test('Apple renewals enforce original binding and first-use card fees use actual history', () => {
+   const inventory = { mailboxes: [
+     { type: 'apple', id: 'apple-1', status: '正常' }, { type: 'apple', id: 'apple-2', status: '正常' }
+diff --git a/test/renewal-workbench.browser.mjs b/test/renewal-workbench.browser.mjs
+index 7f92ffbda5da024ac420e139ec1c98582a6ac3e8..7005e58d81ce2300c8ef7ff39ff989cc9dc0ea1d 100644
+--- a/test/renewal-workbench.browser.mjs
++++ b/test/renewal-workbench.browser.mjs
+@@ -42,7 +42,8 @@ test('renewal workbench persists decisions, creates a new order and projects cus
+     const order = (id, customerId, expiry, extra = {}) => ({
+       id, orderNo: id, customerId, expiry, email: id + '@example.test',
+       product: 'GPT', plan: 'Plus', businessType: '续费', start: '2026-10-07T16:00',
+-      paidConfirmed: true, payment: '银行卡', paidAmount: '20', paidCurrency: 'USD',
++      paidConfirmed: true, receiptConfirmed: true, entitlementStatus: 'active',
++      payment: '银行卡', paidAmount: '20', paidCurrency: 'USD',
+       paymentId: '', cardId: '', saleAmount: '180', saleCurrency: 'CNY', version: 1,
+       ...extra
+     });
+@@ -107,14 +108,7 @@ test('renewal workbench persists decisions, creates a new order and projects cus
+     await period('2026-10-13T14:35', '2026-11-13T14:35');
+     await period('2028-01-31T14:35', '2028-02-29T14:35');
+     await period('2026-11-06T15:59', '2026-12-06T15:59');
+-    await page.getByRole('button', { name: '保留待补全' }).click();
+-    await confirm.getByRole('button', { name: '确认保存' }).click();
+-    await page.locator('#toast').filter({ hasText: '订单提交成功' }).waitFor();
+-    assert(new URL(page.url()).hash.startsWith('#/workspace/order/renew/'));
+-    await page.getByRole('button', { name: '返回续费管理', exact: true }).click();
+-    await form.waitFor({ state: 'hidden' });
+-    await row('QA-EXPIRED').getByRole('button', { name: '续费', exact: true }).click();
+-    await period('2026-11-06T15:59', '2026-12-06T15:59');
++    assert.equal(await page.getByRole('button', { name: '保留待补全' }).count(), 0);
+     assert.equal(await form.locator('#commerce-cardId').inputValue(), '');
+     await form.locator('#commerce-paidAmount').fill('20');
+     await form.locator('#commerce-saleAmount').fill('180');
+diff --git a/test/subscription-management.test.mjs b/test/subscription-management.test.mjs
+index 597cc3b52e025ea4b9a522364d447a47a93b1277..238af24a00a96cc63c00af3d4e745e7bafa6825f 100644
+--- a/test/subscription-management.test.mjs
++++ b/test/subscription-management.test.mjs
+@@ -77,6 +77,30 @@ test('Claude 已开通历史独立进入订阅，不生成订单；付款与成
+   assert.equal(data.commerce.data.orders.length, 1);
+ });
+ 
++test('已确认手工旧单直接有效，新的待开通续费不覆盖仍有效的原单', () => {
++  const original = makeOrder('confirmed-manual', 'GPT', { source: '管理员手工', receiptConfirmed: true });
++  const pending = makeOrder('pending-renewal', 'GPT', { source: '管理员手工', entitlementStatus: 'pending',
++    start: '2026-11-08 10:00', expiry: '2026-12-08 10:00' });
++  const [row] = projectSubscriptions(fixtures([original, pending]), now);
++  assert.equal(row.status, 'active');
++  assert.equal(row.series[0].orderNo, original.orderNo);
++  assert.deepEqual(row.history.map(item => [item.orderNo, item.status]), [
++    [pending.orderNo, 'pending'], [original.orderNo, 'active']
++  ]);
++});
++
++test('成功代充缺客户和订阅周期时显示已开通，后续仅凭实际日期显示有效', () => {
++  const automatic = makeOrder('successful-task', 'GPT', { source: '线上代充', taskId: 'synthetic-job',
++    entitlementStatus: 'active', paidConfirmed: false, customerId: '', start: '', expiry: '' });
++  const [row] = projectSubscriptions(fixtures([automatic]), now);
++  assert.equal(row.status, 'opened');
++  assert.equal(row.history[0].confirmed, true);
++  assert.equal(row.conflict, false);
++  assert.equal(row.ownerEligible, false);
++  const [withPeriod] = projectSubscriptions(fixtures([{ ...automatic, start: '2026-11-01 10:00', expiry: '2026-12-01 10:00' }]), now);
++  assert.equal(withPeriod.status, 'active');
++});
++
+ test('Grok 的 X 账号允许没有邮箱，同一账号不同系列可按各自状态筛选', async () => {
+   const common = { email: '', xHandle: '@sample', loginMethod: 'x', entitlementStatus: 'active' };
+   const data = fixtures([
+diff --git a/test/subscription-transitions.browser.mjs b/test/subscription-transitions.browser.mjs
+index 5d38b625a2a2e8a4ed17b7d8e9327118222aa035..ca01bdafb09f1a47cf712bfdc83098fcb20f2978 100644
+--- a/test/subscription-transitions.browser.mjs
++++ b/test/subscription-transitions.browser.mjs
+@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
+ import test from 'node:test';
+ import { mkdir, writeFile } from 'node:fs/promises';
+ import { pathToFileURL } from 'node:url';
+-import { interceptDesign, origin, root, settle } from './helpers/offline-design.mjs';
++import { interceptDesign, origin, root, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
+ 
+ const subscription = 'subscriptions/claude';
+ const recharge = 'online-recharge/chatgpt';
+@@ -94,7 +94,7 @@ test('订阅与银行卡池切换保留几何框架、清除敏感资料并隔
+         JSON.stringify({ key, value, observed: [...new Set(frames.map(frame => frame[key]))] }));
+       try {
+         await page.goto(origin + '/#/' + subscription); await ready();
+-        if (theme === 'dark') await page.locator('#theme-toggle').click();
++        if (theme === 'dark') await toggleDesignTheme(page);
+         await settle(page);
+         const original = await panelHeight();
+         const oldPanel = await page.locator(panelSelector).elementHandle();
+diff --git a/test/tenant-renewal-reminders.browser.mjs b/test/tenant-renewal-reminders.browser.mjs
+index 2a768fad7a42101296515ae1269c5ea4f3718681..d424914cdc865d7b7e5a263bfc1d37afe331109f 100644
+--- a/test/tenant-renewal-reminders.browser.mjs
++++ b/test/tenant-renewal-reminders.browser.mjs
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { pathToFileURL } from 'node:url';
+ import test from 'node:test';
+ import { prepareTenantRenewalWrite, tenantRenewalHandledAction } from '../server/tenant-renewal-reminders.mjs';
+-import { interceptDesign, origin, settle } from './helpers/offline-design.mjs';
++import { interceptDesign, origin, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
+ 
+ test('租户续费提醒、联系人、独立设置、保存失败和新周期', { timeout: 75_000 }, async t => {
+   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+@@ -18,7 +18,8 @@ test('租户续费提醒、联系人、独立设置、保存失败和新周期',
+   let at = new Date('2026-11-10T12:00:00Z');
+   const order = (id, extra = {}) => ({
+     id, orderNo: 'QA-' + id, product: 'Claude Pro', plan: 'Pro', businessType: '续费',
+-    email: 'shared@example.test', customerId: 'first', tenantId: 'a', paidConfirmed: true,
++    email: 'shared@example.test', customerId: 'first', tenantId: 'a', source: '管理员手工',
++    paidConfirmed: true, receiptConfirmed: true,
+     start: '2026-11-01T20:00', expiry: '2026-11-13T20:00', version: 1, ...extra
+   });
+   let snapshot = { version: 1, data: {
+@@ -175,7 +176,7 @@ test('租户续费提醒、联系人、独立设置、保存失败和新周期',
+   await pending.getByText(shared, { exact: true }).waitFor();
+   await pending.getByText('2026-11-20 20:00', { exact: true }).waitFor();
+   await page.setViewportSize({ width: 390, height: 850 });
+-  await page.locator('#theme-toggle').click();
++  await toggleDesignTheme(page);
+   await settle(page);
+   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+   await details.getByRole('button', { name: '详情', exact: true }).click();
+diff --git a/test/tenant-renewal-reminders.test.mjs b/test/tenant-renewal-reminders.test.mjs
+index 124c5d05e515d586e1b0c85f3cd9dfca979627ae..e38eb3f0c5044e32a90d1dca310f6267e4954635 100644
+--- a/test/tenant-renewal-reminders.test.mjs
++++ b/test/tenant-renewal-reminders.test.mjs
+@@ -11,7 +11,8 @@ const actor = { id: 'operator', name: '处理管理员', role: 'admin' };
+ const cycleEnd = Date.parse('2026-11-13T12:00:00Z');
+ const order = (id, extra = {}) => ({
+   id, tenantId: 'tenant', product: 'Claude Pro', email: 'same@example.test',
+-  start: '2026-11-01T09:00', expiry: '2026-11-13T20:00', paidConfirmed: true, ...extra
++  start: '2026-11-01T09:00', expiry: '2026-11-13T20:00', source: '管理员手工',
++  paidConfirmed: true, receiptConfirmed: true, ...extra
+ });
+ const seed = () => ({
+   customers: [], tenants: [{ id: 'tenant' }, { id: 'other' }],
+@@ -96,6 +97,7 @@ test('复用客户与订单保存接口和版本号', async () => {
+   let snapshot = { version: 1, data: seed() };
+   const store = {
+     load: () => snapshot,
++    featureDocument: () => ({ data: null }),
+     saveBatch(entries, options) {
+       const [entry] = entries;
+       assert.equal(entries.length, 1);
