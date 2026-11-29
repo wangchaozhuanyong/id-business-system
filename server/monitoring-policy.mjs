@@ -20,7 +20,7 @@ export const monitorRules = Object.freeze({
   sensitive_reads: rule('敏感资料读取量异常', '安全', 'P1', 'security', { failures: 2 }),
   channel_change: rule('监控接收人或规则已变更', '安全', 'P1', 'security', { oneShot: true }),
   recharge_runtime: rule('代充执行器不可用', '代充', 'P1', 'operations', { failures: 3 }),
-  recharge_approval: rule('有一笔充值等待确认付款', '代充', 'P1', 'recharge', { oneShot: true }),
+  recharge_approval: rule('有一笔充值等待确认付款', '代充', 'P1', 'operations', { oneShot: true }),
   recharge_review: rule('代充付款待核实', '代充', 'P1', 'recharge'),
   recharge_stuck: rule('代充任务长时间未结束', '代充', 'P1', 'recharge', { failures: 2 }),
   recharge_burst: rule('代充明确失败集中出现', '代充', 'P1', 'recharge'),
