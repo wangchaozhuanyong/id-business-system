@@ -1,0 +1,1884 @@
+diff --git a/docs/DESIGN_SPEC.md b/docs/DESIGN_SPEC.md
+index ad4e34d539a4a10fe0bc1de07410abac7e6bf632..04f3cd8a8cfa7377fe796aa9748dd4c17cf2d17b 100644
+--- a/docs/DESIGN_SPEC.md
++++ b/docs/DESIGN_SPEC.md
+@@ -80,7 +80,7 @@
+ 
+ 左侧导航一次只展开一个分组。点击分组时收起之前展开的分组，再次点击已展开的分组可收起。进入二级页面时展开该页所在分组。左侧导航滚动与主内容区分开管理，同页搜索、分页和刷新保留当前展开状态与滚动位置。
+ 
+-鼠标移入左侧一级或二级导航项时，当前项轻微放大并加亮底色，周围项目保持位置。键盘焦点保留底色和焦点框。音效默认静音，员工可在当前会话开启。订单保存结果与新收到的代充成功、失败或付款待核对事件播放短提示音；导航、悬停、筛选、复制和普通点击保持静音。业务结果同时使用文字提示。
++鼠标移入左侧一级或二级导航项时，当前项轻微放大并加亮底色，周围项目保持位置。键盘焦点保留底色和焦点框。音效默认静音，员工可在当前会话开启，开启时播放一声试听。开启后，鼠标移入可操作按钮、链接和导航项时播放轻音，同一控件内部移动不重复触发，快速移动按250ms限流。订单保存结果与新收到的代充成功、失败或付款待核对事件继续播放短提示音，悬停轻音不占用结果提示的限流间隔。业务结果同时使用文字提示。
+ 
+ ### 2.1 紧凑布局与标题
+ 
+@@ -481,5 +481,5 @@ GPT 订单列表首行右侧说明来源颜色，线上代充使用浅蓝行和
+ - 编辑控件采用柔和填色和轻边线，常规40px、列表工具栏36px、手机至少44px；8px控件圆角。蓝色聚焦边界与光圈，错误、只读和禁用状态独立表达。
+ - 标签置顶，说明紧跟标签，长内容换行，错误留在控件下。订单客户先于套餐/业务类型，邮箱与归属人同排；原控件ID、条件字段和草稿不变。金额区保留可访问标签，数字作为主要层级。
+ - 标题、筛选、刷新、提交各有主次；六个订单入口保持完整，合并为分段导航。表格主资料、来源、时间、原币种分层，金额右对齐；保留全部列设置与详情路径。
+-- 填色控件保留轻顶边和侧边，以1px下边线标识可编辑区域；常态下边线、聚焦及交互强调边界至少3:1，普通文字至少4.5:1。真实控件测量存入候选报告。
++- 按用户后续修订，填色控件四周使用同色的1px轻边线，不单独加深底边；金额、币种及嵌入充值控件保持一致。聚焦及交互强调边界至少3:1，普通文字至少4.5:1。常态边框按用户确认的浅色设计验收；真实控件测量存入候选报告。
+ - 本轮视觉及离线证据见 `docs/design/site-visual-v2-20261113/`。同一合成资料对照；不把效果图视为真实业务验收。用户后续已授权本窗口改动提交、推送、合并 main、正式部署和只清理本次已合并临时资源，发布回执另行保存。
+diff --git a/docs/ENGINEERING_RULES.md b/docs/ENGINEERING_RULES.md
+index 10b2706cbdf72bf9dfcf3d09640ed7eb554e29a2..b04b2c8c5d01e4981004e36abaf16197d8e66162 100644
+--- a/docs/ENGINEERING_RULES.md
++++ b/docs/ENGINEERING_RULES.md
+@@ -15,6 +15,7 @@
+ | 正文使用共享内距，字段标签在控件上方，紧凑备注行和只读属性列表按明确变体布局；不以缩小点击区掩盖溢出 | `.panel-body`、`.form-panel`、共享表单行 | 320/390/768/900/901/1024/1440px；按需补宽屏 |
+ | 列表使用公共分页与菜单；默认20条，可选10/50条 | `IDPagination`、`openActionMenu()` | 首末页、空结果、长资料、详情；空表说明按可视表格宽度呈现 |
+ | 手机导航始终可达；切页保留阅读与侧栏位置；普通页不长期保留 DOM | `go()`、`navigate()`、`activePageRegion()` | 滚动后打开/关闭菜单、切页返回、快速连续切换 |
++| 页签只给选中项保留 Tab 停靠点；方向键、Home/End 跟随焦点并跳过禁用项 | `prototype.js` 共享页签处理；跨路由同组页签声明 `data-tab-route` | 主页面和抽屉、横向滚动、重绘后及跨路由焦点恢复；保留原操作与面板关联 |
+ | 真实成功才反馈成功；局部提交、局部读取各有一个反馈归属 | `notify()`、`beginActionFeedback()`、`beginRegionRead()` | 失败保留内容，取消不执行，重复点击不重复提交 |
+ 
+ 不得为追求测试通过隐藏业务控件、删断言或只覆盖截图所在页面。可见布局断言排除默认收起的说明内容，同时单独验证它确实收起并可打开。
+@@ -67,6 +68,8 @@
+ - 列表不得在每行内反复全量扫描同一客户、订单、邮箱或账号集合。复用当前快照派生索引；重复标识的歧义判断、原顺序和业务约束必须保留。
+ - 索引在快照替换/本地修改时失效；后端派生索引只在本次计算内使用，不跨请求缓存不同用户数据。
+ - 优先测实际输入、切页、列表与查询复杂度；不能用延长刷新间隔、假加载或隐藏功能掩盖卡顿。
++- 订单完整性检查复用当前快照的客户索引；快照替换与本地修改后失效，不在分页前逐订单扫描完整客户集合。万条资料检查同时记录实际重绘耗时和扫描次数。
++- 业务脚本按明确依赖加载。首次展示可访问的加载状态，失败提供重试，缺失模块不能回退成示例业务资料；同一模块只初始化一次。连续导航和身份清理后，迟到模块不得抢回页面或重新读取旧身份资料。
+ - 绑定的监听、观察器、未完成读取与一次性计时器必须有离页/身份清理入口；持续切页要检查请求数和 DOM/监听是否稳定。
+ - 大数据验证至少覆盖1000/10000条合成资料。测试机耗时不能冒充线上速度或真实用户 INP。
+ 
+diff --git a/frontend/commerce-prototype.js b/frontend/commerce-prototype.js
+index add47eb7201e86bc4a52d76939bb10c7c40eea9c..483963a0985a1b6c6e652cecaae0e4164f2a14b9 100644
+--- a/frontend/commerce-prototype.js
++++ b/frontend/commerce-prototype.js
+@@ -1296,9 +1296,10 @@
+     };
+   }
+   function completenessReasons(order) {
+-    if (automaticGptOrder(order)) return rechargeOrderCompletion(order, customers.find(row => row.id === order.customerId)).missing;
++    const customerIndex = readContactIndexes().customers;
++    if (automaticGptOrder(order)) return rechargeOrderCompletion(order, customerIndex.get(order.customerId)).missing;
+     const reasons = [];
+-    const missing = manualOrderDetailsMissing(order, customers, orderEvaluationTime());
++    const missing = manualOrderDetailsMissing(order, customerIndex, orderEvaluationTime());
+     if (!order.customerId || missing?.customer) reasons.push('客户待补充');
+     if (!amountValid(order.saleAmount || '')) reasons.push('售卖金额待补充');
+     if (!amountValid(order.paidAmount || '') || !order.paidCurrency) reasons.push('代付金额或币种待核对');
+@@ -11420,12 +11421,15 @@
+   document.addEventListener?.('visibilitychange', refreshTimeDependentView);
+   document.addEventListener?.('focusout', () => queueMicrotask(refreshTimeDependentView));
+   document.addEventListener?.('close', refreshTimeDependentView, true);
+-  window.addEventListener?.('DOMContentLoaded', () => {
++  const initializeCommerce = () => {
++    if (A.pageSessionActive?.() === false) return;
+     if (localData?.authRequired && S.actor?.role === 'employee') return;
+     loadLocalCommerce();
+     updateRenewalReminder();
+     scheduleCommerceDeadline();
+-  }, { once: true });
++  };
++  if (!document.readyState || document.readyState === 'loading') window.addEventListener?.('DOMContentLoaded', initializeCommerce, { once: true });
++  else queueMicrotask(initializeCommerce);
+   document.addEventListener?.('toggle', (event) => {
+     const popup = event.target;
+     if (!popup.matches?.('.commerce-picker-popover')) return;
+@@ -11690,6 +11694,7 @@
+       if (!updated) return false;
+     }
+   });
++  if (window.IDFinance) A.modules.commerce.installFinance(window.IDFinance);
+   // Quote updates change only the displayed estimate, including while an amount is being edited.
+   localData?.subscribeChanges?.(scopes => {
+     if (!scopes.includes('finance-rates')) return;
+diff --git a/frontend/finance-collection.js b/frontend/finance-collection.js
+index 21381305f3c6bbdf039d3edaa4ac4b492f0e4432..72ead028312e59aea264128a1b8bd501051fa7cf 100644
+--- a/frontend/finance-collection.js
++++ b/frontend/finance-collection.js
+@@ -197,7 +197,6 @@
+   }
+   function switchTab(tab) {
+     preserveDraft();
+-    clearTimeout(searchTimer);
+     const v = view(), { query, currency, status, mode, from, to, page, pageSize, total } = v;
+     (v.tabs ||= {})[v.tab] = { query, currency, status, mode, from, to, page, pageSize, total };
+     Object.assign(v, { query: '', currency: '', status: '', mode: '', from: '', to: '', page: 1, pageSize: defaultPageSize, total: 0 },
+diff --git a/frontend/index.html b/frontend/index.html
+index 2b766a2d891b5c9a7f17149e0d136c6727a3960e..c54dfa618547a3bd57ef37a3903bf68f0a43f2e8 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -13,13 +13,13 @@
+     <title>AI订阅管理系统 · 设计预览</title>
+     <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png" />
+     <link rel="apple-touch-icon" sizes="180x180" href="/brand/apple-touch-icon.png" />
+-    <link rel="stylesheet" href="./prototype.css?v=20261113-visual-v2" />
++    <link rel="stylesheet" href="./prototype.css?v=20261113-audit-fixes" />
+     <link rel="stylesheet" href="./pagination.css?v=20261110-entry-card-mail" />
+     <link rel="stylesheet" href="./recharge-integration.css?v=20261112-table-action-width" />
+     <link rel="stylesheet" href="./recharge-activity.css" />
+     <link rel="stylesheet" href="./bitbrowser-addresses.css?v=20261112-table-action-width" />
+     <link rel="stylesheet" href="./title-help.css?v=20261113-visual-v2" />
+-    <link rel="stylesheet" href="./overview-prototype.css?v=20261112-overview-toolbar" />
++    <link rel="stylesheet" href="./overview-prototype.css?v=20261113-audit-fixes" />
+     <link rel="stylesheet" href="./data-center.css" />
+     <link rel="stylesheet" href="./sheets-status.css" />
+     <link rel="stylesheet" href="./design-charts.css?v=20261112-trend-tooltip" />
+@@ -28,30 +28,25 @@
+     <script src="/title-help.js?v=20261110-order-workspace-viewport" defer></script>
+     <script src="./pagination.js?v=20261111-monitoring-orders-toolbar" defer></script>
+     <script src="./design-charts.js?v=20261112-trend-tooltip" defer></script>
+-    <script src="./interaction-preferences.js?v=20261112-result-sound" defer></script>
++    <script src="./interaction-preferences.js?v=20261113-hover-sound" defer></script>
+     <script src="./search-input.js" defer></script>
+-    <script src="./prototype.js?v=20261113-visual-v2" defer></script>
++    <script src="./prototype.js?v=20261113-audit-fixes" defer></script>
+     <script src="./mailbox-delivery.js" defer></script>
+     <script src="./inventory-prototype.js?v=20261113-visual-v2" defer></script>
+     <script src="./apple-relay-prototype.js?v=20261113-mailbox-customer" defer></script>
+     <script type="module" src="./apple-funding.mjs?v=20261113-mailbox-customer"></script>
+     <script src="./apple-balance-prototype.js?v=20261113-mailbox-customer" defer></script>
+-    <script type="module" src="./order-opening.mjs?v=20261112-renewal-proof"></script>
++    <script type="module" src="./order-opening.mjs?v=20261113-audit-fixes"></script>
+     <script type="module" src="./list-order.mjs?v=20261112-table-order"></script>
+-    <script src="./commerce-prototype.js?v=20261113-visual-v2" defer></script>
+-    <script src="./customer-query.js" defer></script>
+-    <script src="./claude-google-subscriptions.js?v=20261112-expiry-duration" defer></script>
+-    <script src="./subscription-management.js?v=20261112-renewal-proof" defer></script>
+     <script src="./employee-statistics.js?v=20261112-employee-dashboard" defer></script>
+-    <script src="./order-completion.js?v=20261112-order-submission" defer></script>
+     <script src="./order-operations.js?v=20261112-order-workflow-release" defer></script>
+-    <script src="./operations-prototype.js?v=20261113-mailbox-customer" defer></script>
++    <script src="./operations-prototype.js?v=20261113-audit-fixes" defer></script>
+     <script src="./sheets-status.js" defer></script>
+     <script src="./data-center.js" defer></script>
+     <script src="./bitbrowser-addresses.js?v=20261111-ui-closure" defer></script>
+     <script src="./overview-prototype.js?v=20261112-overview-toolbar" defer></script>
+-    <script src="./finance-collection.js?v=20261111-free-fx-backup" defer></script>
+-    <script src="./system-monitoring.js?v=20261112-order-workflow-release" defer></script>
++    <script src="./finance-collection.js?v=20261113-audit-fixes" defer></script>
++    <script src="./system-monitoring.js?v=20261113-audit-fixes" defer></script>
+     <script src="./recharge-activity.js?v=20261112-result-sound" defer></script>
+     <script src="./change-sync.js?v=20261112-recharge-activity" defer></script>
+   </head>
+@@ -107,7 +102,7 @@
+             </button>
+           </div>
+         </header>
+-        <main id="main" tabindex="-1" aria-labelledby="page-title-heading"></main>
++        <main id="main" tabindex="-1" aria-labelledby="page-title-heading"><div class="panel design-state-panel" data-bootstrap-state role="status" aria-busy="true">正在加载工作台…</div></main>
+         <footer class="workspace-footer">
+           <span>AI订阅管理系统</span
+           ><span>北京时间（UTC+8） · 页面设计预览 · 所有资料均为虚构示例</span>
+diff --git a/frontend/interaction-preferences.js b/frontend/interaction-preferences.js
+index a067ed90da0fc25b232ff12780ad3848879f758b..4e7e7883bcbb6c3858f25e79bfbe8b653aae108e 100644
+--- a/frontend/interaction-preferences.js
++++ b/frontend/interaction-preferences.js
+@@ -8,10 +8,13 @@
+   const volumeInput = document.getElementById('sound-volume');
+   const label = root.querySelector('[data-sound-label]');
+   const status = document.getElementById('sound-state');
+-  let enabled = false, volume = 0.15, context, lastPlayed = -Infinity, activation = 0;
+-  const enabledMessage = '订单保存和代充结果会播放轻音，刷新或退出后恢复静音。';
++  let enabled = false, volume = 0.15, context, activation = 0;
++  let lastPlayed = -Infinity, lastHoverPlayed = -Infinity;
++  let hoveredControl = null;
++  const enabledMessage = '按钮和导航悬停、订单保存及代充结果会播放轻音，刷新或退出后恢复静音。';
+   const mutedMessage = '音量为 0，当前静音。';
+   const sounds = {
++    hover: { frequency: 540, duration: 0.04 },
+     success: { frequency: 740, duration: 0.075 },
+     error: { frequency: 310, duration: 0.065 }
+   };
+@@ -25,6 +28,7 @@
+   function disable(message = '默认静音，仅在本次会话开启。') {
+     activation++;
+     enabled = false;
++    hoveredControl = null;
+     void context?.suspend().catch(() => {});
+     sync(message);
+   }
+@@ -33,8 +37,12 @@
+     if (!sound || !enabled || !volume || document.hidden || context?.state !== 'running') return false;
+     const { frequency, duration } = sound;
+     const now = performance.now();
+-    if (now - lastPlayed < 250) return false;
+-    lastPlayed = now;
++    const isHover = kind === 'hover';
++    // A hover tone must not suppress an order or recharge result.
++    const previous = isHover ? Math.max(lastPlayed, lastHoverPlayed) : lastPlayed;
++    if (now - previous < 250) return false;
++    if (isHover) lastHoverPlayed = now;
++    else lastPlayed = now;
+     try {
+       const oscillator = context.createOscillator(), gain = context.createGain();
+       const start = context.currentTime;
+@@ -65,13 +73,25 @@
+       if (context.state !== 'running') throw new Error('suspended');
+       enabled = true;
+       lastPlayed = -Infinity;
++      lastHoverPlayed = -Infinity;
+       sync(volume ? enabledMessage : mutedMessage);
++      play('hover');
+     } catch { if (version === activation) disable('当前浏览器无法开启音效，页面操作不受影响。'); }
+   });
+   volumeInput.addEventListener('input', () => {
+     volume = Math.max(0, Math.min(30, Number(volumeInput.value) || 0)) / 100;
+     sync(!volume ? mutedMessage : enabled ? enabledMessage : '默认静音，仅在本次会话开启。');
+   });
++  document.addEventListener('pointermove', event => {
++    if (!event.isTrusted || event.pointerType !== 'mouse') return;
++    const control = event.target.closest?.('button, a[href], summary, [role="button"], [role="tab"]');
++    if (control === hoveredControl) return;
++    hoveredControl = control;
++    if (!control || root.contains(control) || control.matches(':disabled') ||
++        control.closest('[aria-disabled="true"], [inert]')) return;
++    play('hover');
++  });
++  document.addEventListener('pointerleave', () => { hoveredControl = null; });
+   window.addEventListener('pagehide', () => disable());
+   function position() {
+     const box = root.getBoundingClientRect();
+diff --git a/frontend/operations-prototype.js b/frontend/operations-prototype.js
+index 74376247d6f655ad9424bea51d9358b68a4fb6f4..02b35b8aee68999c07a99eae1fba04edeef85b66 100644
+--- a/frontend/operations-prototype.js
++++ b/frontend/operations-prototype.js
+@@ -1764,16 +1764,6 @@
+     if (sections.length) {
+       const saved = getDraft(`tool-section:${name}`).panel;
+       selectToolSection(sections.some(([id]) => id === saved) ? saved : sections[0][0]);
+-      drawer.querySelector('[role="tablist"]:not(.monitor-navigation)')?.addEventListener('keydown', (event) => {
+-        const tabs = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+-        event.preventDefault();
+-        const index = tabs.indexOf(document.activeElement);
+-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+-          : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+-        tabs[next].click();
+-        tabs[next].focus();
+-      });
+     }
+   }
+   function selectToolSection(id) {
+@@ -4354,17 +4344,6 @@
+         'settings/audit'
+       ].includes(route) || Object.hasOwn(pluginPages, route),
+     afterRender() {
+-      const settingsTabs = $('.dropdown-settings [role="tablist"]');
+-      settingsTabs?.addEventListener('keydown', event => {
+-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+-        const tabs = [...settingsTabs.querySelectorAll('[role="tab"]')];
+-        const index = tabs.indexOf(event.target);
+-        if (index < 0) return;
+-        event.preventDefault();
+-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+-          : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+-        tabs[next].click();
+-      });
+       if (state.route === bitLoginRoute) {
+         const host = $('#bit-addresses-host', integrationRoot());
+         if (host && isAdmin()) api.modules.bitbrowserAddresses?.mount(host);
+diff --git a/frontend/order-opening.mjs b/frontend/order-opening.mjs
+index 93431d48f85948432c7f659250334a425683e939..3f7be739a3f1b9d2e3096e6d82cd49136d87d756 100644
+--- a/frontend/order-opening.mjs
++++ b/frontend/order-opening.mjs
+@@ -141,7 +141,7 @@ export function manualOrderDetailsMissing(order, customers, now = Date.now()) {
+   const historicalSale = ['Claude Pro', 'Claude Max'].includes(order.product) &&
+     order.source === '历史入库' && order.businessType === '成品交付' && order.accountId;
+   return {
+-    customer: !customers.some(row => row.id === order.customerId),
++    customer: !(customers instanceof Map ? customers.has(order.customerId) : customers.some(row => row.id === order.customerId)),
+     account: orderNeedsAccount(order),
+     period: !(subscriptionTime(order.expiry) > subscriptionTime(order.start)),
+     end: order.subscriptionEnded === true && !Number.isFinite(orderTerminationTime(order, now)),
+diff --git a/frontend/overview-prototype.css b/frontend/overview-prototype.css
+index 07772c2bfcdc3736db655afbe1fc01814afca710..a5253cad06c3caa55cbbd29136d679d0bcd8ea38 100644
+--- a/frontend/overview-prototype.css
++++ b/frontend/overview-prototype.css
+@@ -69,7 +69,8 @@
+   .overview-status-full { display: none; }
+   .overview-status-short { display: inline; }
+ }
+-@container overview-toolbar (max-width: 679px) {
++/* Use the compact controls before the two full groups can collide. */
++@container overview-toolbar (max-width: 999px) {
+   .overview-toolbar { gap: 4px; min-height: 44px; }
+   .overview-actions { gap: 4px; }
+   .overview-period > strong, .overview-timezone, .overview-toolbar .overview-previous-compact,
+diff --git a/frontend/prototype.css b/frontend/prototype.css
+index 9d1b472ec031352eb805c4e7ed2c1cbdba4316e3..ecae155abbbbe152d9a5be9e9b0760ae65b367ce 100644
+--- a/frontend/prototype.css
++++ b/frontend/prototype.css
+@@ -2816,12 +2816,13 @@ dialog::backdrop {
+   }
+ }
+ .mailbox-pool-table {
+-  table-layout: fixed;
++  table-layout: auto;
+   min-width: 1450px;
+ }
+ .mailbox-column-check { width: 42px; }
+ .mailbox-column-identity { width: 210px; }
+-.mailbox-column-actions { width: 330px; }
++.mailbox-column-actions { width: auto; }
++.mailbox-pool-table :is(th, td):last-child { width: 1px; }
+ .mailbox-column-meta { width: 100px; }
+ .mailbox-column-source { width: 90px; }
+ .mailbox-column-code { width: 200px; }
+@@ -2848,7 +2849,7 @@ dialog::backdrop {
+   text-overflow: ellipsis;
+ }
+ .mailbox-row-actions {
+-  display: flex;
++  display: inline-flex;
+   align-items: center;
+   justify-content: flex-end;
+   gap: 8px;
+@@ -5459,7 +5460,7 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
+   margin-bottom: 0;
+ }
+ .mailbox-query-controls {
+-  align-items: center;
++  align-items: flex-end;
+   gap: 8px 16px;
+   padding: var(--toolbar-padding-block) 0;
+   margin: 0;
+@@ -6392,7 +6393,7 @@ body { -webkit-font-smoothing: antialiased; }
+ .text-button { font-size: 13px; font-weight: 500; }
+ input:not([type='checkbox']):not([type='radio']):not([type='range']):where(:not([type='file']):not([type='hidden'])),
+ select, textarea, .commerce-search-picker > .commerce-picker-trigger {
+-  min-height: 40px; border: 1px solid var(--line); border-bottom-color: var(--control-border); border-radius: var(--radius-control);
++  min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-control);
+   background-color: var(--surface-soft); color: var(--text); box-shadow: none;
+   padding: 9px 12px; font-size: 14px; line-height: 20px;
+   transition: border-color var(--motion-fast), box-shadow var(--motion-fast), background-color var(--motion-fast);
+@@ -6408,7 +6409,7 @@ select:focus,textarea:focus,.commerce-search-picker > .commerce-picker-trigger:f
+ input[readonly]:not([type='checkbox']):not([type='radio']),textarea[readonly] { background-color: var(--surface); color: var(--secondary); }
+ input:disabled:not([type='checkbox']):not([type='radio']),select:disabled,textarea:disabled { background-color: var(--surface-soft); color: var(--muted); opacity: .7; cursor: not-allowed; }
+ input[aria-invalid='true']:not([type='checkbox']):not([type='radio']),select[aria-invalid='true'],textarea[aria-invalid='true'] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 10%, transparent); }
+-select,.id-pagination select[data-pagination-size] { appearance: none; padding-right: 32px; border-bottom-color: var(--control-border); background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235f6d82' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
++select,.id-pagination select[data-pagination-size] { appearance: none; padding-right: 32px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235f6d82' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
+ html[data-theme='dark'] select,html[data-theme='dark'] .id-pagination select[data-pagination-size] { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23b9c4d4' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
+ select[multiple] { background-image: none; }
+ input:is([type='checkbox'],[type='radio']) { accent-color: var(--primary); }
+@@ -6435,7 +6436,7 @@ input:is([type='checkbox'],[type='radio']) { accent-color: var(--primary); }
+ .commerce-picker-trigger .icon { width: 14px; height: 14px; color: var(--secondary); }
+ .commerce-email-history { gap: 0; background: var(--surface-soft); border-radius: var(--radius-control); }
+ .commerce-email-history > input { border-radius: var(--radius-control) 0 0 var(--radius-control) !important; border-right: 0 !important; }
+-.commerce-email-history > .commerce-picker-trigger { border-radius: 0 var(--radius-control) var(--radius-control) 0; min-height: 40px; background: transparent; border-color: var(--line); border-bottom-color: var(--control-border); font-size: 12px; }
++.commerce-email-history > .commerce-picker-trigger { border-radius: 0 var(--radius-control) var(--radius-control) 0; min-height: 40px; background: transparent; border-color: var(--line); font-size: 12px; }
+ .system-monitor-connection-state { margin-left: 0; }
+ /* Primary entry navigation shares one quiet segmented surface. */
+ .order-submission-navigation { gap: 4px; padding: 4px; border-radius: 10px; background: var(--surface-soft); border: 1px solid var(--line); }
+@@ -6471,8 +6472,8 @@ input:is([type='checkbox'],[type='radio']) { accent-color: var(--primary); }
+ .order-submission-entry .order-financial-heading .button { border: 0; background: transparent; min-height: 24px; padding: 0; color: var(--primary); font-size: 12px; }
+ .order-submission-entry .order-financial-group .field { margin: 0; row-gap: 2px; }
+ .order-submission-entry .order-financial-group .field > label { font-size: 11px; }
+-.order-submission-entry .order-financial-group select { min-height: 32px; padding: 5px 28px 5px 0; border: 0; background-color: transparent; font-size: 12px; }
+-.order-submission-entry .order-financial-group [inputmode='decimal'] { font-size: 26px; line-height: 32px; min-height: 40px; background: transparent; border: 1px solid transparent; padding: 3px 0; font-weight: 500; letter-spacing: -.5px; }
++.order-submission-entry .order-financial-group select { min-height: 32px; padding: 5px 28px 5px 8px; border: 1px solid var(--line); background-color: var(--surface); font-size: 12px; }
++.order-submission-entry .order-financial-group [inputmode='decimal'] { font-size: 26px; line-height: 32px; min-height: 40px; background: var(--surface); border: 1px solid var(--line); padding: 3px 8px; font-weight: 500; letter-spacing: -.5px; }
+ .order-submission-entry .order-financial-group [inputmode='decimal']:focus { padding-left: 8px; border-color: var(--primary); background: var(--surface); }
+ .order-submission-entry .order-financial-group .order-amount-input { gap: 8px; }
+ .order-submission-entry .order-financial-group .order-amount-input > .button { background: transparent; border: 0; }
+@@ -6516,6 +6517,7 @@ td { color: var(--text); border-color: var(--line); }
+ }
+ @media (max-width: 900px) {
+   .topbar-page-title h1 { font-size: 16px; }
++  .sidebar-navigation :is(.nav-heading, .nav-child) { min-height: 44px; }
+   .button,.button.compact,.field-row .button { min-height: 44px; }
+   input:not([type='checkbox']):not([type='radio']):not([type='range']):where(:not([type='file']):not([type='hidden'])),select,textarea,
+   :is(.toolbar,.content-toolbar,.list-controls,.id-pagination,.entry-record-actions,.entry-date-range) :is(input:not([type='checkbox']):not([type='radio']),select),
+@@ -6544,28 +6546,39 @@ td { color: var(--text); border-color: var(--line); }
+ 
+ /* Dense entry form: one integrated currency/amount region, with labels retained for assistive technology. */
+ .order-submission-entry .order-financial-groups--amounts .order-financial-group {
+-  grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 32px 44px 24px; padding: 12px 18px; gap: 4px 8px;
++  container: order-amount / inline-size;
++  grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 32px minmax(44px,auto) minmax(24px,auto); padding: 12px 18px; gap: 4px 8px;
+ }
+ .order-submission-entry .order-financial-groups--amounts .order-financial-heading { display: contents; }
+-.order-submission-entry .order-financial-heading > .title-with-help { grid-area: 1 / 1; }
++.order-submission-entry .order-financial-heading > .title-with-help { grid-area: 1 / 1; white-space: nowrap; }
+ .order-submission-entry .order-financial-heading > .order-financial-actions { grid-area: 3 / 1 / auto / -1; justify-content: flex-end; }
+ #commerce-order-form .order-financial-groups--amounts [data-commerce-field$='Currency'] { grid-area: 1 / 2; display: block; }
+ #commerce-order-form .order-financial-groups--amounts [data-commerce-field$='Amount'] { grid-area: 2 / 1 / auto / -1; display: block; }
+ .order-financial-groups--amounts [data-commerce-field] > label {
+   position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+ }
+-#commerce-order-form .order-financial-groups--amounts select { max-width: 230px; min-height: 32px; font-size: 12px; border-bottom: 1px solid var(--control-border); }
+-#commerce-order-form .order-financial-groups--amounts input { font-size: 26px; line-height: 32px; min-height: 44px; background: transparent; border-color: transparent; border-bottom-color: var(--control-border); padding: 3px 0; font-weight: 500; letter-spacing: -.5px; }
+-#commerce-order-form .order-financial-groups--amounts input:focus { padding-left: 8px; border-color: var(--primary); background: var(--surface); }
++#commerce-order-form .order-financial-groups--amounts select { max-width: 230px; min-height: 32px; font-size: 12px; }
++#commerce-order-form .order-financial-groups--amounts input { font-size: 26px; line-height: 32px; min-height: 44px; background: var(--surface); border-color: var(--line); padding: 3px 8px; font-weight: 500; letter-spacing: -.5px; }
++#commerce-order-form .order-financial-groups--amounts input::placeholder { font-size: 14px; letter-spacing: normal; }
++#commerce-order-form .order-financial-groups--amounts :is(input,select):hover { border-color: var(--control-border); }
++#commerce-order-form .order-financial-groups--amounts :is(input,select):focus { border-color: var(--primary); background-color: var(--surface); }
++#commerce-order-form .order-financial-groups--amounts :is(input,select)[aria-invalid='true'] { border-color: var(--danger); }
+ #commerce-order-form .order-financial-groups--amounts .order-amount-picker > .button { background: transparent; border: 0; }
+ #commerce-order-form .commerce-email-history > .commerce-picker-trigger { flex: none; min-width: 96px; width: auto; }
+ .order-submission-entry .form-section + .form-section { margin-top: 16px; padding-top: 16px; }
+ .order-submission-entry .entry-record-list td { padding-block: 6px; }
+ .entry-records .panel-heading { min-height: 60px; }
+ @media (max-width: 900px) {
+-  .order-submission-entry .order-financial-groups--amounts .order-financial-group { grid-template-rows: 44px 44px 44px; }
++  .order-submission-entry .order-financial-groups--amounts .order-financial-group { grid-template-rows: 44px minmax(44px,auto) minmax(44px,auto); }
+   #commerce-order-form .order-financial-groups--amounts select { min-height: 44px; max-width: 180px; }
+ }
++@container order-amount (max-width: 310px) {
++  .order-submission-entry .order-financial-heading > .title-with-help { grid-column: 1 / -1; }
++  #commerce-order-form .order-financial-groups--amounts [data-commerce-field$='Currency'] { grid-area: 2 / 1 / auto / -1; }
++  #commerce-order-form .order-financial-groups--amounts [data-commerce-field$='Amount'] { grid-area: 3 / 1 / auto / -1; }
++  .order-submission-entry .order-financial-heading > .order-financial-actions { grid-row: 4; }
++  #commerce-order-form .order-financial-groups--amounts select { width: 100%; max-width: none; }
++}
+ 
+ @media (min-width: 901px) {
+   #commerce-order-form .field { row-gap: 4px; }
+diff --git a/frontend/prototype.js b/frontend/prototype.js
+index 8cb396e892283de03024c8d801f4080b6d97532b..fcf80055ef966efb8abbff0bda963b68911582f8 100644
+--- a/frontend/prototype.js
++++ b/frontend/prototype.js
+@@ -797,11 +797,62 @@ function revealActiveTab(tabs) {
+   else if (bounds.right > container.right) tabs.scrollLeft += bounds.right - container.right;
+ }
+ function restoreTabScroll(root, previous = new Map()) {
++  normalizeTabs(root);
+   $$('.tabs', root).forEach((tabs, index) => {
+     tabs.scrollLeft = previous.get(tabScrollKey(tabs, index)) || 0;
+     revealActiveTab(tabs);
+   });
+ }
++let pendingTabFocus;
++function enabledTabs(list) {
++  return $$('[role="tab"]', list).filter(tab => tab.closest('[role="tablist"]') === list &&
++    !tab.disabled && tab.getAttribute('aria-disabled') !== 'true' && !tab.closest('[inert]') && tab.checkVisibility());
++}
++function normalizeTabs(root = document) {
++  const lists = $$('[role="tablist"]', root);
++  for (const list of lists) {
++    const tabs = enabledTabs(list);
++    const active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true') || tabs[0];
++    for (const tab of $$('[role="tab"]', list)) tab.tabIndex = tab === active ? 0 : -1;
++  }
++  if (!pendingTabFocus) return;
++  const { route, host, key, index } = pendingTabFocus;
++  if (state.route !== route || (host === 'drawer' && !$('#drawer').open)) {
++    pendingTabFocus = undefined;
++    return;
++  }
++  const list = $$('[role="tablist"]', document.getElementById(host)).find((list, i) => tabScrollKey(list, i) === key);
++  const tab = list && enabledTabs(list)[index];
++  if (tab?.getAttribute('aria-selected') === 'true') {
++    tab.focus({ preventScroll: true });
++    revealActiveTab(list);
++    pendingTabFocus = undefined;
++  }
++}
++document.addEventListener('keydown', event => {
++  if (['Tab', 'Escape'].includes(event.key)) pendingTabFocus = undefined;
++  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
++  const tab = event.target.closest?.('[role="tab"]'), list = tab?.closest('[role="tablist"]');
++  if (!list) return;
++  const vertical = list.getAttribute('aria-orientation') === 'vertical';
++  const forward = vertical ? 'ArrowDown' : 'ArrowRight', backward = vertical ? 'ArrowUp' : 'ArrowLeft';
++  if (![forward, backward, 'Home', 'End'].includes(event.key)) return;
++  const tabs = enabledTabs(list), index = tabs.indexOf(tab);
++  if (index < 0) return;
++  event.preventDefault();
++  const direction = !vertical && getComputedStyle(list).direction === 'rtl' ? -1 : 1;
++  const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
++    (index + (event.key === forward ? direction : -direction) + tabs.length) % tabs.length;
++  const host = list.closest('#drawer') ? 'drawer' : 'main';
++  const lists = $$('[role="tablist"]', document.getElementById(host));
++  pendingTabFocus = { route: tabs[next].dataset.tabRoute || state.route, host, key: tabScrollKey(list, lists.indexOf(list)), index: next };
++  tabs[next].click();
++  requestAnimationFrame(() => normalizeTabs());
++});
++document.addEventListener('click', event => {
++  if (event.target.closest?.('[role="tab"]')) requestAnimationFrame(() => normalizeTabs());
++});
++document.addEventListener('pointerdown', () => { pendingTabFocus = undefined; }, { passive: true });
+ function normalizeDrawerActions(drawer) {
+   const body = $('.drawer-body', drawer);
+   if (!body) return;
+@@ -910,7 +961,7 @@ function websiteMonitorTabs(active) {
+     ['ops-website-visits', '访问记录与 IP'], ['ops-website-check', '网站检测']
+   ] : [['ops-website-check', '网站检测']];
+   return `<div class="tabs monitor-navigation" role="tablist" aria-label="网站监控功能">${views.map(([key, label]) =>
+-    `<button type="button" id="tab-${key}" class="tab${active === key ? ' active' : ''}" role="tab" aria-selected="${active === key}" tabindex="${active === key ? 0 : -1}"${active === key ? ` aria-controls="${key.startsWith('ops-') ? key : 'system-monitor-view-content'}"` : ''} data-action="system-monitor-view" data-view="${key}">${label}</button>`).join('')}</div>`;
++    `<button type="button" id="tab-${key}" class="tab${active === key ? ' active' : ''}" role="tab" aria-selected="${active === key}" tabindex="${active === key ? 0 : -1}"${active === key ? ` aria-controls="${key.startsWith('ops-') ? key : 'system-monitor-view-content'}"` : ''} data-action="system-monitor-view" data-view="${key}" data-tab-route="${key.startsWith('ops-') ? 'plugins/websites' : 'monitor'}">${label}</button>`).join('')}</div>`;
+ }
+ function compactListToolbars(region) {
+   const simple = /^(workspace\/(customer-loss|renewals|extractions)|customers\/(list|tenants)|orders\/(gpt|claude|statistics)|settings\/(accounts|login-logs|exchange-rates))$/.test(state.route);
+@@ -1691,6 +1742,8 @@ function activePageRegion() {
+   return $('#main > [data-page-region]:not([hidden])') || $('#main');
+ }
+ function clearPageRegions() {
++  businessPages.stopped = true;
++  pendingTabFocus = undefined;
+   window.IDSearchInput?.clear();
+   mountedPage?.module?.deactivate?.(mountedPage.region);
+   for (const module of window.IDDesignModules) module.clearPageState?.();
+@@ -1730,6 +1783,7 @@ function render() {
+   restoreMobileEntryFooter();
+   const renderVersion = ++layoutRenderVersion;
+   const main = $('#main');
++  main.querySelector('[data-bootstrap-state]')?.remove();
+   const sameRoute = main.dataset.layoutRoute === state.route;
+   const tabScroll = sameRoute ? captureTabScroll(activePageRegion()) : new Map();
+   const entryFormScroll = sameRoute
+@@ -1749,11 +1803,20 @@ function render() {
+     ? pendingPageScroll.top : window.scrollY;
+   let content;
+   const allowed = permittedRoute(state.route);
+-  const extension = allowed && window.IDDesignModules.find((module) => module.matches(state.route));
++  const loadingModule = allowed && businessPageRoute(state.route) && businessPages.phase !== 'ready';
++  const extension = allowed && !loadingModule && window.IDDesignModules.find((module) => module.matches(state.route));
+   if (!allowed)
+     content =
+       header('访问受限', '') +
+       `<section class="panel">${empty('当前账号无权打开此页面', '可从左侧导航查看已授权的库存与订单。')}</section>`;
++  else if (loadingModule) {
++    const label = navigation.flatMap(group => group[2]).find(item => item[1] === state.route)?.[0] || '业务页面';
++    const failed = businessPages.phase === 'error';
++    content = header(label, '') + `<section class="panel design-state-panel" data-page-module-state="${failed ? 'error' : 'loading'}" aria-busy="${!failed}">${
++      empty(failed ? '页面加载失败' : '正在加载页面', failed ? '请检查网络后重新加载。' : '导航仍可使用，请稍候。')}${
++      failed ? `<div class="design-state-actions">${button('重新加载页面', 'page-module-retry')}</div>` : ''}</section>`;
++    if (businessPages.phase === 'idle') void loadBusinessPages();
++  }
+   else if (extension) content = extension.render();
+   else if (
+     (state.route.startsWith('mailboxes/') && !state.route.endsWith('microsoft')) ||
+@@ -1804,7 +1867,7 @@ function render() {
+   region.hidden = false;
+   region.inert = false;
+   mountedPage = { region, module: extension, retained: retain };
+-  main.dataset.layoutRoute = state.route;
++  main.dataset.layoutRoute = loadingModule ? state.route + ':loading' : state.route;
+   mountPageContext(region);
+   renderSidebar(!sameRoute);
+   stabilizeDesignTables();
+@@ -1893,7 +1956,8 @@ function navigate(event) {
+   }
+   if (
+     !navigation.some((group) => group[2].some((item) => item[1] === next)) &&
+-    !window.IDDesignModules.some((module) => module.matches(next))
++    !window.IDDesignModules.some((module) => module.matches(next)) &&
++    next !== 'customers/new/tenant' && !/^(orders\/(detail|claude\/rentals)|workspace\/(order\/renew|extractions))\/.+/.test(next)
+   ) {
+     location.hash = '/mailboxes/google';
+     return;
+@@ -2806,6 +2870,11 @@ document.addEventListener('click', async (event) => {
+   if (!node || node.disabled) return;
+   const action = node.dataset.action,
+     id = node.dataset.id;
++  if (action === 'page-module-retry') {
++    void loadBusinessPages();
++    render();
++    return;
++  }
+   if (action === 'table-mobile-toggle') {
+     const row = node.closest('tr');
+     const expanded = row.dataset.mobileExpanded !== 'true';
+@@ -3563,6 +3632,7 @@ window.IDDesignAPI = {
+   finishRegionRead,
+   activePageRegion,
+   clearPageRegions,
++  pageSessionActive: () => !businessPages.stopped,
+   restorePendingPageScroll,
+   revealActiveTab,
+   $,
+@@ -3647,6 +3717,55 @@ window.IDDesignAPI = {
+       designFormatUnits(roundedDivision(designUnits(amount) * 100000000n, designUnits(rate, 8)))
+   }
+ };
++// Business views share one legacy domain module. Load this group only when a
++// route needs it; failures remain retryable without discarding the app shell.
++const businessPages = { phase: 'idle', promise: null, stopped: false };
++const businessPageScripts = [
++  ['commerce', './commerce-prototype.js?v=20261113-audit-fixes'],
++  ['customer-query', './customer-query.js'],
++  ['claude-google-subscriptions', './claude-google-subscriptions.js?v=20261112-expiry-duration'],
++  ['subscription-management', './subscription-management.js?v=20261112-renewal-proof'],
++  ['order-completion', './order-completion.js?v=20261112-order-submission']
++];
++function businessPageRoute(route) {
++  return route === 'overview' || /^(orders|customers|subscriptions|accounts|mailboxes)\//.test(route) ||
++    /^workspace\/(order(?:\/|$)|order-completion$|customer-query$|renewals$|customer-loss$|(?:mail|account)-(?:submit|extract)$|extractions(?:\/|$))/.test(route) ||
++    ['settings/costs', 'settings/mail-types', 'settings/payment-countries',
++      'data-management/claude-google-subscriptions', 'online-recharge/chatgpt'].includes(route);
++}
++function loadBusinessPages() {
++  if (businessPages.stopped) return Promise.resolve(false);
++  if (businessPages.phase === 'ready') return Promise.resolve(true);
++  if (businessPages.promise) return businessPages.promise;
++  businessPages.phase = 'loading';
++  businessPages.promise = (async () => {
++    try {
++      for (const [id, source] of businessPageScripts) {
++        if (businessPages.stopped) return false;
++        if (window.IDDesignModules.some(module => module.id === id)) continue;
++        await new Promise((resolve, reject) => {
++          const script = document.createElement('script');
++          script.src = new URL(source, document.baseURI).href;
++          script.onload = () => {
++            if (window.IDDesignModules.some(module => module.id === id)) resolve();
++            else { script.remove(); reject(new Error('页面模块未就绪')); }
++          };
++          script.onerror = () => { script.remove(); reject(new Error('页面文件读取失败')); };
++          document.head.append(script);
++        });
++      }
++      businessPages.phase = 'ready';
++      return true;
++    } catch {
++      businessPages.phase = 'error';
++      return false;
++    } finally {
++      businessPages.promise = null;
++      if (!businessPages.stopped && businessPageRoute(state.route)) render();
++    }
++  })();
++  return businessPages.promise;
++}
+ window.addEventListener(
+   'DOMContentLoaded',
+   () => {
+diff --git a/frontend/system-monitoring.js b/frontend/system-monitoring.js
+index d4a0a8d6208a343176da745d9df7831329be3e2a..f0c450b6143ddd9cd108c0ab568af431f732d6ad 100644
+--- a/frontend/system-monitoring.js
++++ b/frontend/system-monitoring.js
+@@ -523,16 +523,6 @@
+     A.state.drafts.set(listViewKey + tab, { ...list(tab), page, pageSize });
+     void load();
+   });
+-  document.addEventListener('keydown', event => {
+-    const nav = event.target.closest('.monitor-navigation');
+-    if (!nav || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+-    event.preventDefault();
+-    const tabs = [...nav.querySelectorAll('[role="tab"]')], index = tabs.indexOf(event.target);
+-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+-      (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+-    tabs[next].click();
+-    requestAnimationFrame(() => document.querySelector('.monitor-navigation [aria-selected="true"]')?.focus({ preventScroll: true }));
+-  });
+   window.IDDesignModules.push({
+     id: namespace, matches: route => ['monitor', settingsRoute].includes(route), render, onClick, onChange, onSubmit,
+     afterRender({ routeChanged } = {}) {
+diff --git a/modules/finance/browser.mjs b/modules/finance/browser.mjs
+index 742261077e7f7f61a30f918419065d0522990858..44d1caa9152383349b6e27997ff858079368a278 100644
+--- a/modules/finance/browser.mjs
++++ b/modules/finance/browser.mjs
+@@ -16,7 +16,9 @@ async function requestAutomaticSnapshot(orderId, version) {
+ }
+ 
+ const enabled = document.querySelector('meta[name="id-finance-auto-quote"]')?.content === 'enabled';
+-window.IDDesignAPI.modules.commerce.installFinance({
++window.IDFinance = Object.freeze({
+   ...finance,
+   requestAutomaticSnapshot: enabled ? requestAutomaticSnapshot : undefined
+ });
++
++window.IDDesignAPI.modules.commerce?.installFinance(window.IDFinance);
+diff --git a/modules/recharge/codexdaichong/shell.css b/modules/recharge/codexdaichong/shell.css
+index 0f259e4d840be5c24f4b956664054cf4bd3a28e2..ee9e090596ee019828ca6c814cbc4c91f3e12619 100644
+--- a/modules/recharge/codexdaichong/shell.css
++++ b/modules/recharge/codexdaichong/shell.css
+@@ -2230,7 +2230,7 @@ body[data-recharge-workspace][data-recharge-view='redeem'] .tab-nav {
+ /* Visual v2: gateway-owned presentation only; executor markup and behaviour stay pinned. */
+ :root { --input-bg: var(--surface-soft); }
+ body[data-recharge-view] :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea) {
+-  background-color: var(--input-bg); border: 1px solid var(--border); border-bottom-color: var(--control-border); border-radius: 8px;
++  background-color: var(--input-bg); border: 1px solid var(--border); border-radius: 8px;
+   color: var(--text-main); font-variant-numeric: tabular-nums; box-shadow: none;
+ }
+ body[data-recharge-view] :is(input, select, textarea):focus {
+diff --git a/test/bitbrowser-address-refresh.browser.mjs b/test/bitbrowser-address-refresh.browser.mjs
+index 197513cb652d146d58e130d2158091b21b35099d..14a38bc25c3a04d23f15212b62f6f7256155141c 100644
+--- a/test/bitbrowser-address-refresh.browser.mjs
++++ b/test/bitbrowser-address-refresh.browser.mjs
+@@ -65,9 +65,9 @@ test('地址保存后的版本通知不丢失刷新，不重复写入或覆盖
+           state.invalidations--;
+           state.version++;
+           const version = String(state.version);
++          const previousChanges = await page.evaluate(() => window.IDChangeSync.status().changes);
+           await page.evaluate(version => window.emitAddressVersion(version), version);
+-          await page.waitForFunction(version =>
+-            window.IDLocalData.pendingChangeVersions(['bitbrowser-addresses'])['bitbrowser-addresses'] === version, version);
++          await page.waitForFunction(previous => window.IDChangeSync.status().changes > previous, previousChanges);
+         }
+         return state.failRead
+           ? route.fulfill({ status: 503, json: { error: '合成读取失败' } })
+diff --git a/test/check-ui-contract.mjs b/test/check-ui-contract.mjs
+index 3eb21bf5376053793d317fb9250a9bf0e61ac437..57de0eee5f54ab27c20bb7b1a447b57abf387fa1 100644
+--- a/test/check-ui-contract.mjs
++++ b/test/check-ui-contract.mjs
+@@ -15,7 +15,7 @@ const units = ['local-data-read-cache', 'change-sync-client', 'change-sync-feed'
+   'mailbox-updates', 'mailbox-query-content', 'relay-mail-updates', 'recharge-events', 'recharge-activity'];
+ const browsers = ['search-input', 'ui-idle-contract', 'change-sync', 'performance-read-index', 'system-monitoring',
+   'shared-layout', 'page-lifecycle', 'order-completion', 'mobile-navigation-layout', 'design-list-boundaries', 'global-pagination',
+-  'recharge-layout-transitions', 'mailbox-updates'];
++  'recharge-layout-transitions', 'mailbox-updates', 'finance-collection', 'design-audit-regressions'];
+ const groups = [
+   ['unit', ['--test', ...frontend, ...units.map(name => `test/${name}.test.mjs`)]],
+   ['browser', ['--test', '--test-concurrency=1', ...browsers.map(name => `test/${name}.browser.mjs`)]],
+diff --git a/test/customer-options-late-response.browser.mjs b/test/customer-options-late-response.browser.mjs
+index 1da3b7fcb620da4e6d75bc9b2c27a2ee38656405..a0a9c790c8f73a2f3d2d8b34d37610559d75ca8a 100644
+--- a/test/customer-options-late-response.browser.mjs
++++ b/test/customer-options-late-response.browser.mjs
+@@ -12,11 +12,11 @@ test('下拉设置晚到保存不重绘新表单，跨页签草稿及失败重
+   const traffic = await interceptDesign(context, { localFixtures: snapshots, skipRechargeAssets: true });
+   const release = Promise.withResolvers(), acknowledged = Promise.withResolvers();
+   t.after(() => release.resolve());
+-  let delayFirst = true, failNext = false;
++  let delayFirst = true, failuresRemaining = 0;
+   await context.route('**/api/local/settings', async route => {
+     if (route.request().method() !== 'PUT') return route.fulfill({ json: snapshots.settings });
+-    if (failNext) {
+-      failNext = false;
++    if (failuresRemaining > 0) {
++      failuresRemaining--;
+       return route.fulfill({ status: 503, json: { error: '合成保存失败' } });
+     }
+     const body = route.request().postDataJSON();
+@@ -69,7 +69,7 @@ test('下拉设置晚到保存不重绘新表单，跨页签草稿及失败重
+   assert(snapshots.settings.data.customerSources.includes('晚到后新增来源'));
+   await tab('标签设置');
+   assert.equal(await tagForm.locator('[name="ops-customer-tags-version"]').inputValue(), '2', '保存其他配置后保留该页签草稿并更新文档版本');
+-  failNext = true;
++  failuresRemaining = 2; // Initial attempt and the idempotent automatic retry.
+   await save('标签');
+   await page.getByText('本机设置未保存，请重试', { exact: true }).waitFor();
+   assert(await tagForm.getByRole('button', { name: '移除标签 保留重试标签', exact: true }).isVisible());
+diff --git a/test/design-tokens.test.mjs b/test/design-tokens.test.mjs
+index c5e8518d846fa91a837f70f978035e6beb96b488..90dd191af3b593a3ba76ce652c378953806fe83c 100644
+--- a/test/design-tokens.test.mjs
++++ b/test/design-tokens.test.mjs
+@@ -20,7 +20,7 @@ for (const [theme, colors] of Object.entries(themes)) test(theme + ' 基础色
+   for (const tone of ['primary', 'success', 'violet', 'cyan', 'warning', 'danger']) pairs.push([tone, tone + '-soft']);
+   for (const bg of ['primary', 'primary-hover', 'primary-active']) pairs.push(['on-primary', bg]);
+   for (const [fg, bg] of pairs) assert(ratio(fg, bg) >= 4.5, theme + ': ' + fg + '/' + bg + ' = ' + ratio(fg, bg).toFixed(2));
+-  // Resting filled controls use this token on the bottom boundary; other edges stay light.
++  // Hovered controls use this token on all four edges.
+   assert(ratio('control-border', 'surface') >= 3);
+   assert(ratio('control-border', 'surface-soft') >= 3);
+ });
+diff --git a/test/direct-action-menus.browser.mjs b/test/direct-action-menus.browser.mjs
+index e0e57068e674ad542b2bc9305ae9f4165b9ab771..f8f94d94d8ea18c9c82fee23745191143b688bda 100644
+--- a/test/direct-action-menus.browser.mjs
++++ b/test/direct-action-menus.browser.mjs
+@@ -94,7 +94,8 @@ test('库存、订单、运营和员工的更多操作直接下拉，不出现
+   assert.deepEqual(writes, []);
+   assert.deepEqual(errors, []);
+ 
+-  // Staff preview and existing base-page fallbacks have no local business API.
++  // Staff preview has no business API. A missing business module must show a
++  // retry state instead of quietly substituting the base page's sample rows.
+   const preview = await browser.newContext({ viewport: { width: 390, height: 900 } });
+   await interceptDesign(preview);
+   await preview.route(/\/(?:inventory|commerce)-prototype\.js(?:\?|$)/,
+@@ -114,16 +115,9 @@ test('库存、订单、运营和员工的更多操作直接下拉，不出现
+   await staff.click();
+   assert.equal(await previewMenu.locator('button:not(:disabled)').count(), 0, '原有权限禁用条件不变');
+   await demo.keyboard.press('Escape');
+-  for (const [route, action, expected] of [
+-    ['mailboxes/google', 'mail-more', 'mail-transition']
+-  ]) {
+-    await demo.evaluate(route => window.IDDesignAPI.go(route), route);
+-    await demo.locator(`#main[data-layout-route="${route}"]`).waitFor();
+-    await demo.locator(`[data-action="${action}"]`).first().click();
+-    assert.equal(await demo.locator('#drawer').isVisible(), false);
+-    assert(await previewMenu.locator(`[data-action="${expected}"]`).first().isVisible());
+-    assert.equal(await previewMenu.locator(':scope > :not(button)').count(), 0);
+-    await demo.keyboard.press('Escape');
+-  }
++  await demo.evaluate(() => window.IDDesignAPI.go('mailboxes/google'));
++  await demo.locator('[data-page-module-state="error"]').waitFor();
++  assert.equal(await demo.locator('#main [data-action="mail-more"]').count(), 0);
++  assert.equal(await demo.getByRole('button', { name: '重新加载页面', exact: true }).count(), 1);
+   assert.deepEqual(errors, []);
+ });
+diff --git a/test/dropdown-settings.browser.mjs b/test/dropdown-settings.browser.mjs
+index 6e08b2ec86c8623350211420797af073677a9d42..067068dfc4b8d079f5d916db30b0cd39eebe3691 100644
+--- a/test/dropdown-settings.browser.mjs
++++ b/test/dropdown-settings.browser.mjs
+@@ -36,12 +36,12 @@ test('下拉设置三页签在深浅主题和宽窄屏保持对齐，可键盘
+           const labels = [...panel.querySelectorAll('.field')].filter(node => node.checkVisibility()).map(field => {
+             const label = field.querySelector(':scope > label')?.getBoundingClientRect();
+             const control = field.querySelector(':scope > .field-control')?.getBoundingClientRect();
+-            return !label || !control || label.right <= control.left + 1;
++            return !label || !control || label.bottom <= control.top + 1 && Math.abs(label.left - control.left) <= 1;
+           });
+-          return { x: rect.x, width: rect.width, tabsSameLine: tabs.every(tab => Math.abs(tab.y - tabs[0].y) < 1), labelsLeft: labels.every(Boolean), nestedPanels: panel.querySelectorAll('.panel').length };
++          return { x: rect.x, width: rect.width, tabsSameLine: tabs.every(tab => Math.abs(tab.y - tabs[0].y) < 1), labelsAbove: labels.every(Boolean), nestedPanels: panel.querySelectorAll('.panel').length };
+         });
+         assert(geometry.tabsSameLine, '三个导航页签应在同一行');
+-        assert(geometry.labelsLeft, '表单标签位于控件左侧');
++        assert(geometry.labelsAbove, '表单标签位于控件上方并对齐');
+         assert.equal(geometry.nestedPanels, 0, '设置内容不再嵌套面板外框');
+         measurements.push({ width, theme, key, ...geometry, separatorChecks: spacing.separators.measurements });
+         if (width === 1440 || (width === 390 && key === 'sources'))
+diff --git a/test/finance-collection.browser.mjs b/test/finance-collection.browser.mjs
+index c9a4c337c1e308e9d781f339fc2aaaf33e2a23bc..8f89d6dc024bb18ea28d4ec8c2310e7aa38f3dc8 100644
+--- a/test/finance-collection.browser.mjs
++++ b/test/finance-collection.browser.mjs
+@@ -231,9 +231,10 @@ test('汇率四栏目、设置草稿、版本冲突、采集记录与事件更
+     const fieldsAligned = await page.locator('#fx-settings-form .field').evaluateAll(fields => fields.every(field => {
+       const label = field.querySelector(':scope > label'), control = field.querySelector(':scope > .field-control');
+       if (!label || !control) return true;
+-      return label.getBoundingClientRect().right <= control.getBoundingClientRect().left + 1;
++      const l = label.getBoundingClientRect(), c = control.getBoundingClientRect();
++      return l.bottom <= c.top + 1 && Math.abs(l.left - c.left) <= 1;
+     }));
+-    assert(fieldsAligned, '窄屏字段标签仍在控件左侧');
++    assert(fieldsAligned, '字段标签位于控件上方并对齐');
+     const overviewAligned = await page.locator('.fx-overview > div').evaluateAll(cards => {
+       const textTop = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().top; };
+       return cards.every((card, i) => !cards.slice(0, i).some(previous =>
+diff --git a/test/inventory-workspace.browser.mjs b/test/inventory-workspace.browser.mjs
+index ef0e7642225dfc05d59765e97472d0156da73d85..ee4b4d49431dc055e9fac75256224402c99066f2 100644
+--- a/test/inventory-workspace.browser.mjs
++++ b/test/inventory-workspace.browser.mjs
+@@ -80,7 +80,7 @@ test('账号与邮箱提交提取工作台：旧路由、双模块、草稿、
+       assert(Math.abs(geometry.leftTitle.top - geometry.rightTitle.top) < 1, '实际标题文字对齐');
+       assert(geometry.right.left >= geometry.left.right + 19);
+     } else assert(geometry.right.top >= geometry.left.bottom + 19);
+-    for (const { label, control } of geometry.fields) assert(label.right <= control.left + 1, '字段标签保持在左侧');
++    for (const { label, control } of geometry.fields) assert(label.bottom <= control.top + 1 && Math.abs(label.left - control.left) <= 1, '字段标签在控件上方并对齐');
+     const importRows = await page.locator('.inventory-import-records > li').evaluateAll(rows => rows.map(row => {
+       const bounds = row.getBoundingClientRect(), action = row.querySelector('button').getBoundingClientRect();
+       const fields = [...row.children].map(field => field.getBoundingClientRect());
+diff --git a/test/mobile-navigation-layout.browser.mjs b/test/mobile-navigation-layout.browser.mjs
+index f81b1b49d74af31e9a5e1872c24d5d575c2aa632..2c9ef4d4a97c82650d6a6e209a3f5d6af92eff36 100644
+--- a/test/mobile-navigation-layout.browser.mjs
++++ b/test/mobile-navigation-layout.browser.mjs
+@@ -54,6 +54,12 @@ test('mobile navigation remains reachable without losing the long-page reading p
+         await sidebar.getByRole('button', { name: '账号管理', exact: true }).click();
+         assert.deepEqual(await expanded(), ['账号管理']);
+         assert.equal(await sidebar.locator('.nav-children').count(), 1);
++        const navigationTargets = await sidebar.locator('.nav-heading, .nav-child').evaluateAll(nodes =>
++          nodes.filter(node => node.checkVisibility()).map(node => ({
++            label: node.textContent.trim(), height: node.getBoundingClientRect().height
++          })));
++        assert(navigationTargets.every(target => target.height >= 44),
++          '手机两级导航的触控高度至少为44px：' + JSON.stringify(navigationTargets));
+         await sidebar.getByRole('button', { name: '快速操作', exact: true }).click();
+         assert.deepEqual(await expanded(), ['快速操作']);
+         assert.equal(await page.evaluate(() => scrollY), before, '切换展开分组不应改变阅读位置');
+@@ -69,7 +75,8 @@ test('mobile navigation remains reachable without losing the long-page reading p
+         assert.equal(await page.evaluate(() => scrollY), before, '手机侧栏切页返回未恢复阅读位置');
+         assert.equal(await page.locator('#nav-toggle').getAttribute('aria-expanded'), 'false');
+         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+-        results.push({ width, theme: dark ? 'dark' : 'light', before, after: await page.evaluate(() => scrollY), headerTop: header.y });
++        results.push({ width, theme: dark ? 'dark' : 'light', before, after: await page.evaluate(() => scrollY),
++          headerTop: header.y, minimumNavigationHeight: Math.min(...navigationTargets.map(target => target.height)) });
+         if (output) await page.screenshot({ path: join(output, `mobile-navigation-${width}-${dark ? 'dark' : 'light'}.png`) });
+       } finally { await page.close(); }
+     });
+diff --git a/test/order-search-picker.browser.mjs b/test/order-search-picker.browser.mjs
+index cfe85f1fd3c184c09dcbb689dde4bc99c2dcdd87..626ce776ebf2fce48937ac3c130d6bc3a939f1ed 100644
+--- a/test/order-search-picker.browser.mjs
++++ b/test/order-search-picker.browser.mjs
+@@ -159,7 +159,9 @@ test('订单下拉框在展开后搜索，保留联动、草稿与快捷新增',
+         payment: box(field('payment')), type: box(field('cardTypeId')), tail: box(field('paymentId')),
+         labelsFit: ['customerId', 'cardId'].every(key => {
+           const label = field(key).querySelector('.commerce-picker-label');
+-          return label.scrollWidth <= label.clientWidth + 1 && label.scrollHeight <= label.clientHeight + 1;
++          const trigger = label.closest('button');
++          return label.clientWidth > 0 && label.scrollHeight <= label.clientHeight + 1 &&
++            (label.scrollWidth <= label.clientWidth + 1 || (getComputedStyle(label).textOverflow === 'ellipsis' && trigger.title === label.textContent));
+         }),
+         actionsFit: [select, ...controls.querySelectorAll('button:not([hidden])')].every(el =>
+           box(el).left >= box(controls).left && box(el).right <= box(controls).right + 1),
+@@ -167,25 +169,30 @@ test('订单下拉框在展开后搜索，保留联动、草稿与快捷新增',
+         clientWidth: node.closest('.drawer-body').clientWidth
+       };
+     });
+-    assert(geometry.customer.width >= geometry.width - 1, JSON.stringify(geometry));
++    assert(geometry.customer.width > 0 && geometry.customer.right <= geometry.width + geometry.customer.left + 1);
+     assert(geometry.email.top >= geometry.customer.bottom);
+-    assert(geometry.email.width >= geometry.width - 1, '邮箱账号单独一行占满宽度');
+-    assert(geometry.owner.top >= geometry.email.bottom - 1, '归属人位于邮箱账号下方独立成行');
+-    assert(geometry.owner.width >= geometry.width - 1, '归属人通栏显示完整操作者资料');
+-    assert(geometry.labelsFit && geometry.actionsFit && geometry.scrollWidth <= geometry.clientWidth + 1);
+-    if (width >= 753) {
+-      assert.equal(geometry.payment.top, geometry.type.top);
+-      assert.equal(geometry.card.top, geometry.tail.top);
+-      assert(geometry.card.top >= geometry.type.bottom);
++    if (Math.abs(geometry.owner.top - geometry.email.top) <= 1) {
++      assert(geometry.owner.left >= geometry.email.right + 8, '邮箱和归属人同排时互不遮挡');
+     } else {
+-      assert(geometry.type.top >= geometry.payment.bottom);
+-      assert(geometry.card.top >= geometry.type.bottom);
+-      assert(geometry.tail.top >= geometry.card.bottom);
++      assert(geometry.owner.top >= geometry.email.bottom - 1, '窄屏归属人位于邮箱下方');
++      assert(geometry.email.width >= geometry.width - 1 && geometry.owner.width >= geometry.width - 1);
++    }
++    assert(geometry.labelsFit && geometry.actionsFit && geometry.scrollWidth <= geometry.clientWidth + 1);
++    for (const [first, second] of [[geometry.payment, geometry.type], [geometry.card, geometry.tail]]) {
++      if (Math.abs(first.top - second.top) <= 1) assert(second.left >= first.right + 8, '同行控件之间保留间距');
++      else assert(second.top >= first.bottom - 1, '换行后的控件不得重叠');
+     }
++    assert(geometry.card.top >= geometry.type.bottom - 1, '卡号区域位于付款设置下方');
+     const readout = form.locator('[data-commerce-field="email"] .order-value-readout');
+     await readout.waitFor();
+     assert.equal(await readout.textContent(), longEmail);
+-    if (width <= 390)
++    const croppedType = await form.locator('#commerce-cardTypeId').evaluate(select => {
++      const style = getComputedStyle(select), context = document.createElement('canvas').getContext('2d');
++      context.font = style.font;
++      return context.measureText(select.selectedOptions[0].textContent).width > select.clientWidth -
++        parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - parseFloat(style.fontSize);
++    });
++    if (croppedType)
+       assert.equal(await form.locator('[data-commerce-field="cardTypeId"] .order-value-readout').textContent(), cardTypeName);
+   }
+   await drawer.locator('#commerce-email').fill('a@b.co');
+diff --git a/test/order-submission-navigation.browser.mjs b/test/order-submission-navigation.browser.mjs
+index b9bba69d336e19cdf2cf03c65e40b2e540991edf..900043650cf1087caa02133d325eceab776e5ff7 100644
+--- a/test/order-submission-navigation.browser.mjs
++++ b/test/order-submission-navigation.browser.mjs
+@@ -19,6 +19,7 @@ async function measureNavigation(nav) {
+     const standalone = node.parentElement.querySelector('#completion-list, #customer-query-search')?.closest('.panel');
+     return {
+       navigation: box(node),
++      inset: parseFloat(getComputedStyle(node).paddingLeft) + parseFloat(getComputedStyle(node).borderLeftWidth),
+       form: box(form),
+       records: records?.checkVisibility() ? box(records) : null,
+       mobileSwitchVisible: columns?.querySelector('.order-entry-mobile-switch')?.checkVisibility(),
+@@ -33,16 +34,18 @@ async function measureNavigation(nav) {
+ }
+ 
+ async function assertNavigationLayout(nav, width, standalonePage = false) {
+-  const { navigation, form, records, mobileSwitchVisible, standalone, buttons } = await measureNavigation(nav);
++  const { navigation, inset, form, records, mobileSwitchVisible, standalone, buttons } = await measureNavigation(nav);
+   const panel = standalonePage ? standalone : form;
+   assert(panel, '业务按钮应与对应面板同宽');
+   assert.equal(buttons.length, links.length);
+-  assert(Math.abs(buttons[0].box.left - panel.left) <= 1);
+-  assert(Math.abs(buttons.at(-1).box.right - panel.right) <= 1);
++  assert(Math.abs(navigation.left - panel.left) <= 1);
++  assert(Math.abs(navigation.right - panel.right) <= 1);
++  assert(Math.abs(buttons[0].box.left - navigation.left - inset) <= 1);
++  assert(Math.abs(buttons.at(-1).box.right - navigation.right + inset) <= 1);
+   const rowCount = new Set(buttons.map(({ box }) => Math.round(box.top))).size;
+   assert.equal(rowCount, width <= 540 ? 2 : 1);
+   assert(buttons.every(({ box, label }) =>
+-    Math.abs(box.width - buttons[0].box.width) <= 1 && box.height >= (width <= 900 ? 44 : 52) &&
++    Math.abs(box.width - buttons[0].box.width) <= 1 && box.height >= (width <= 900 ? 44 : 36) &&
+     label.left > box.left && label.right < box.right
+   ), '业务按钮等宽，文字在按钮内完整可见');
+   if (standalonePage) {
+diff --git a/test/order-submit-stay.browser.mjs b/test/order-submit-stay.browser.mjs
+index 74f3228c81ba3487e1c4c49879bdf4ec025f7da7..4a97a6a0e02e52b9c267a5931b4569caa77e499b 100644
+--- a/test/order-submit-stay.browser.mjs
++++ b/test/order-submit-stay.browser.mjs
+@@ -137,6 +137,7 @@ test('五类订单提交后留在录入页，刷新最近记录并可连续录
+         if (product === 'GPT') assert.equal(await cardType.inputValue(), '', '手动选未填写后返回草稿仍保留');
+         await page.setViewportSize({ width: 1440, height: 900 });
+         await page.goto(origin + '/#/customers/list');
++        await page.locator('#commerce-search').fill(fixture.commerce.data.customers.find(row => row.id === saved.customerId).name);
+         const customer = page.locator(`#main tr[data-row-id="${saved.customerId}"]`);
+         const drawer = page.locator('#drawer[open]');
+         await customer.locator('[data-action="commerce-contact-orders"]').click();
+diff --git a/test/personal-subscriptions.browser.mjs b/test/personal-subscriptions.browser.mjs
+index 618e8536371291390f0cf2a91e3ba657fe4fbc72..aa1025332f378e9b7d191c5ac4bd947e94085177 100644
+--- a/test/personal-subscriptions.browser.mjs
++++ b/test/personal-subscriptions.browser.mjs
+@@ -117,6 +117,14 @@ async function confirm(page, write) {
+   return response;
+ }
+ 
++async function saveOrder(page, write, selector = 'button[form="commerce-order-form"][type="submit"]') {
++  const response = page.waitForResponse(entry => entry.request().method() === 'PUT' && new URL(entry.url()).pathname === '/api/local/' + write);
++  await page.locator(selector).click();
++  const saved = await response;
++  assert.equal(await page.locator('#confirm-dialog[open]').count(), 0, '订单一次点击保存，不再增加二次确认');
++  return saved;
++}
++
+ async function fillSubscriptionPeriod(page, start = -3, expiry = 3) {
+   await page.locator('#commerce-start').fill(priorTime(start));
+   await page.locator('#commerce-expiry').fill(priorTime(expiry));
+@@ -132,7 +140,6 @@ test('Gemini 从谷歌邮箱登记并交付，Apple 扣款与库存同批保存
+   const editor = page.locator('#drawer #inventory-asset-form');
+   await editor.waitFor();
+   assert.equal(await editor.locator('#inventory-sourceMailboxId').inputValue(), mailbox.id);
+-  await editor.locator('#inventory-source-confirmed').check();
+   await page.locator('#drawer button[form="inventory-asset-form"][type="submit"]').click();
+   assert.equal((await confirm(page, 'inventory')).status(), 200);
+   const stock = fixture.inventory.data.accounts.find(row => row.type === 'gemini');
+@@ -154,14 +161,13 @@ test('Gemini 从谷歌邮箱登记并交付，Apple 扣款与库存同批保存
+   await page.locator('#commerce-payment').selectOption('苹果内购');
+   assert.equal(await page.locator('#commerce-proCardSerial').isVisible(), false);
+   await page.locator('#commerce-appleStoreRegion').selectOption('MY');
+-  await page.waitForFunction(id => document.querySelector('#commerce-appleIdId')?.value === id, wallet.id);
++  await page.locator('#commerce-appleIdId option[value="' + wallet.id + '"]').waitFor({ state: 'attached' });
++  await pick(page, 'appleIdId', wallet.id);
+   assert.equal(await page.locator('#commerce-appleGoogleVerified').count(), 0);
+   await page.locator('#commerce-paidAmount').fill('15.00');
+   await page.locator('#commerce-saleAmount').fill('120');
+   await fillSubscriptionPeriod(page);
+-  await page.locator('button[form="commerce-order-form"][type="submit"]').click();
+-  await page.locator('#confirm-dialog[open]').getByText(/请确认成品已交付.*实际代付 15\.00 .*客户实收 120\.00 /).waitFor();
+-  assert.equal((await confirm(page, 'batch')).status(), 200);
++  assert.equal((await saveOrder(page, 'batch')).status(), 200);
+   const prior = fixture.commerce.data.orders[0];
+   assert.equal(prior.accountId, stock.id);
+   assert.equal(prior.paidConfirmed, true);
+@@ -199,14 +205,14 @@ test('Gemini 从谷歌邮箱登记并交付，Apple 扣款与库存同批保存
+   assert.equal(fixture.appleBalance.data.wallets[0].balance, '15.0000');
+   await go(page, 'workspace/renewals');
+   await page.locator('#commerce-renewal-product').selectOption('Gemini');
++  await page.locator('#main [data-action="commerce-renewal-select"][data-id="' + prior.id + '"]').click();
+   await page.locator('#main [data-action="commerce-renewal-open"][data-id="' + prior.id + '"]').waitFor();
+   await go(page, 'workspace/order/gemini');
+   assert.equal(await page.locator('#commerce-paidAmount').inputValue(), '20.00');
+   await page.locator('#commerce-paidAmount').fill('10.00');
+   const newExpiry = new Date(Date.parse(prior.expiry + '+08:00') + 31 * 86_400_000 + 28_800_000).toISOString().slice(0, 16);
+   await page.locator('#commerce-expiry').fill(newExpiry);
+-  await page.locator('button[form="commerce-order-form"][type="submit"]').click();
+-  assert.equal((await confirm(page, 'batch')).status(), 200);
++  assert.equal((await saveOrder(page, 'batch')).status(), 200);
+   const renewed = fixture.commerce.data.orders.find(row => row.id !== prior.id);
+   assert.equal(renewed.previousOrderId, prior.id);
+   assert.equal(renewed.accountId, stock.id);
+@@ -235,10 +241,11 @@ test('Grok 手机录单保留 X 标识、卡序列号、草稿和失败重试',
+   assert.equal(await page.locator('#commerce-loginMethod').inputValue(), 'email');
+   assert.equal(await page.locator('#commerce-xHandle').inputValue(), '', '改填邮箱后清除前一个手填 X 账号');
+   await page.locator('#commerce-plan').selectOption('X Premium');
++  await page.locator('#commerce-email').fill('invalid address');
+   await page.locator('button[form="commerce-order-form"][type="submit"]').click();
+-  assert.match(await page.locator('#commerce-email-error').innerText(), /邮箱账号.*X @账号/);
+-  assert(await page.locator('#commerce-email').evaluate(node => document.activeElement === node), '缺失 X 标识时定位可见的账号输入框');
+-  assert.deepEqual(accepted, [], '不完整账号不提交');
++  assert.match(await page.locator('#commerce-email-error').innerText(), /请填写有效邮箱/);
++  assert(await page.locator('#commerce-email').evaluate(node => document.activeElement === node), '账号格式无效时定位可见输入框');
++  assert.deepEqual(accepted, [], '非法账号不提交');
+   await page.locator('#commerce-email').fill('@fixture_grok');
+   await page.locator('#commerce-plan').selectOption('The X Subscription Premium');
+   assert.equal(await page.locator('#commerce-payment option[value="苹果内购"]').count(), 0);
+@@ -263,19 +270,10 @@ test('Grok 手机录单保留 X 标识、卡序列号、草稿和失败重试',
+   assert.deepEqual((await separatorSnapshot(page)).findings, []);
+   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+   failOnce('commerce');
+-  const save = page.locator('button[form="commerce-order-form"][type="submit"]');
+-  await save.click();
+-  const dialog = page.locator('#confirm-dialog[open]');
+-  await dialog.getByText(/请确认充值已成功.*实际代付 9\.99 .*客户实收 120\.00 /).waitFor();
+-  assert.ok(await dialog.evaluate(node => {
+-    const box = node.getBoundingClientRect();
+-    return box.left >= 0 && box.right <= innerWidth && node.scrollWidth <= node.clientWidth + 1;
+-  }));
+-  assert.equal((await confirm(page, 'commerce')).status(), 409);
++  assert.equal((await saveOrder(page, 'commerce')).status(), 409);
+   assert.equal(fixture.commerce.data.orders.length, 0);
+   assert.equal(await page.locator('#commerce-proCardSerial').inputValue(), '00042-G');
+-  await save.click();
+-  assert.equal((await confirm(page, 'commerce')).status(), 200);
++  assert.equal((await saveOrder(page, 'commerce')).status(), 200);
+   const [order] = fixture.commerce.data.orders;
+   assert.equal(order.email, '');
+   assert.equal(order.xHandle, '@fixture_grok');
+@@ -318,8 +316,7 @@ test('Grok 编辑和续费沿用已登记账号资料，移除录入控件不清
+   const form = page.locator('#drawer[open] #commerce-order-form');
+   assert.equal(await form.locator('[data-commerce-field="loginMethod"], [data-commerce-field="xHandle"], [data-commerce-field="xLinkState"]').count(), 0);
+   await form.locator('#commerce-notes').fill('保留原账号关联');
+-  await page.locator('#drawer button[form="commerce-order-form"][type="submit"]').click();
+-  assert.equal((await confirm(page, 'commerce')).status(), 200);
++  assert.equal((await saveOrder(page, 'commerce', '#drawer button[form="commerce-order-form"][type="submit"]')).status(), 200);
+   const updated = fixture.commerce.data.orders.find(row => row.id === prior.id);
+   for (const [key, value] of Object.entries(identity)) assert.equal(updated[key], value, key);
+   await page.locator('#drawer[open]').waitFor({ state: 'hidden' });
+@@ -357,8 +354,7 @@ test('Grok 移除切换前订单录入项后，编辑旧单保留原关联及续
+   const form = page.locator('#drawer[open] #commerce-order-form');
+   assert.equal(await form.locator('[data-commerce-field="previousSubscriptionOrderId"], [data-commerce-field="previousAutoRenew"]').count(), 0);
+   await form.locator('#commerce-notes').fill('仅补充说明，保留历史切换关联');
+-  await page.locator('#drawer button[form="commerce-order-form"][type="submit"]').click();
+-  assert.equal((await confirm(page, 'commerce')).status(), 200);
++  assert.equal((await saveOrder(page, 'commerce', '#drawer button[form="commerce-order-form"][type="submit"]')).status(), 200);
+   const saved = fixture.commerce.data.orders.find(row => row.id === switched.id);
+   assert.equal(saved.previousSubscriptionOrderId, source.id);
+   assert.equal(saved.previousAutoRenew, 'off');
+@@ -391,8 +387,7 @@ test('旧 Gemini 首次开通单可更正并保留原账单资料', { timeout: 2
+   assert.equal(await form.locator('#commerce-businessType').isEditable(), false);
+   assert.equal(await form.locator(removedFields).count(), 0);
+   await form.locator('#commerce-notes').fill('补记说明');
+-  await page.locator('#drawer button[form="commerce-order-form"][type="submit"]').click();
+-  const response = await confirm(page, 'commerce');
++  const response = await saveOrder(page, 'commerce', '#drawer button[form="commerce-order-form"][type="submit"]');
+   assert.equal(response.status(), 200, (await response.json()).error);
+   const saved = fixture.commerce.data.orders.find(row => row.id === legacy.id);
+   assert.equal(saved.notes, '补记说明');
+diff --git a/test/sidebar-interaction.browser.mjs b/test/sidebar-interaction.browser.mjs
+index eae18005eda988916a7764a5f67e134ea8e0b1f2..37de2f4bd650e931225ba7182581287c4d9aa34f 100644
+--- a/test/sidebar-interaction.browser.mjs
++++ b/test/sidebar-interaction.browser.mjs
+@@ -64,12 +64,12 @@ async function soundSettings(page) {
+   return panel;
+ }
+ 
+-test('sidebar stays silent and opt-in outcomes use real browser audio', { timeout: 50_000 }, async t => {
++test('opt-in interaction feedback uses real browser audio', { timeout: 50_000 }, async t => {
+   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+   const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
+   t.after(() => browser.close());
+ 
+-  await t.test('desktop navigation stays silent, outcomes respect rate limit and volume', async () => {
++  await t.test('desktop hover and outcomes respect opt-in, rate limits and volume', async () => {
+     const { page, context } = await observeAudio(browser, { viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
+     try {
+       const first = page.locator('#sidebar .nav-heading').first();
+@@ -89,47 +89,75 @@ test('sidebar stays silent and opt-in outcomes use real browser audio', { timeou
+       const panel = await soundSettings(page);
+       await panel.getByLabel('开启轻音效').check();
+       await page.locator('#interaction-preferences[data-enabled="true"]').waitFor({ state: 'attached' });
+-      assert.match(await panel.locator('#sound-state').textContent(), /订单保存和代充结果/);
++      assert.match(await panel.locator('#sound-state').textContent(), /按钮和导航悬停/);
++      await waitForTone(page, 1);
++      await page.waitForFunction(() => window.audioFeedback.tones[0]?.peak > 0.005);
+       await page.keyboard.press('Escape');
+       await panel.waitFor({ state: 'hidden' });
+ 
++      await waitForCooldown(page);
+       await first.hover();
++      await waitForTone(page, 2);
++      await waitForCooldown(page);
+       await first.locator('.icon').first().hover();
+       await first.locator('.nav-text').hover();
+       await page.evaluate(() => window.IDDesignAPI.render());
+       await settle(page);
+-      assert.equal(await countTones(page), 0, '悬停和重绘保持静音');
++      assert.equal(await countTones(page), 2, '同一导航项内部移动和重绘不重复播放');
++      await waitForCooldown(page);
+       await second.hover();
++      await waitForTone(page, 3);
+       await second.click();
+       const child = page.locator('#sidebar .nav-children a').first();
+       await child.waitFor();
++      await waitForCooldown(page);
++      const beforeChild = await countTones(page);
+       await child.hover();
++      await waitForTone(page, beforeChild + 1);
+       await page.waitForFunction(() => {
+         const item = document.querySelector('#sidebar .nav-child:hover');
+         return item && getComputedStyle(item).transform !== 'none';
+       });
+ 
++      const beforeRapid = await countTones(page);
+       for (let index = 0; index < 12; index++) await (index % 2 ? first : second).hover();
+-      assert.equal(await countTones(page), 0);
++      const rapidTones = await page.evaluate(start => window.audioFeedback.tones.slice(start - 1), beforeRapid);
++      assert(rapidTones.every((tone, index) => index === 0 || tone.at - rapidTones[index - 1].at >= 249),
++        '快速划过多个控件时保持悬停音限流');
++
++      const pageButton = page.getByRole('button', { name: '近 30 天', exact: true });
++      await waitForCooldown(page);
++      const beforeButton = await countTones(page);
++      await pageButton.hover();
++      await waitForTone(page, beforeButton + 1);
++      const beforeResult = await countTones(page);
+       await page.evaluate(() => {
+         for (let index = 0; index < 12; index++) window.IDInteractionSound.play('success');
+       });
+-      await page.waitForFunction(() => window.audioFeedback.tones[0]?.peak > 0.005);
+-      assert.equal(await countTones(page), 1, '重复结果受限流约束');
++      assert.equal(await countTones(page), beforeResult + 1, '悬停不抑制结果提示，重复结果继续限流');
+       await waitForCooldown(page);
+       await page.evaluate(() => window.IDInteractionSound.play('error'));
+-      await waitForTone(page, 2);
++      await waitForTone(page, beforeResult + 2);
++
++      await pageButton.evaluate(node => { node.disabled = true; });
++      await page.mouse.move(1435, 895);
++      await waitForCooldown(page);
++      const beforeDisabled = await countTones(page);
++      await pageButton.hover();
++      assert.equal(await countTones(page), beforeDisabled, '禁用按钮不触发悬停音');
++      await pageButton.evaluate(node => { node.disabled = false; });
+ 
+       await toggleDesignTheme(page);
+       await page.locator('#nav-toggle').click();
+       await page.locator('body.is-collapsed').waitFor();
++      await waitForCooldown(page);
+       const beforeCollapsed = await countTones(page);
+       await first.hover();
+       await page.waitForFunction(() => {
+         const item = document.querySelector('#sidebar .nav-heading');
+         return item.matches(':hover') && new DOMMatrixReadOnly(getComputedStyle(item).transform).a > 1.02;
+       });
+-      assert.equal(await countTones(page), beforeCollapsed);
++      assert.equal(await countTones(page), beforeCollapsed + 1, '深色主题和收起导航也可播放悬停音');
+ 
+       await page.emulateMedia({ reducedMotion: 'reduce' });
+       await second.hover();
+@@ -139,6 +167,8 @@ test('sidebar stays silent and opt-in outcomes use real browser audio', { timeou
+       assert.match(await reopened.locator('#sound-state').textContent(), /音量为 0/);
+       await page.keyboard.press('Escape');
+       const beforeMute = await countTones(page);
++      await waitForCooldown(page);
++      await first.hover();
+       await page.evaluate(() => window.IDInteractionSound.play('success'));
+       assert.equal(await countTones(page), beforeMute);
+ 
+@@ -148,6 +178,7 @@ test('sidebar stays silent and opt-in outcomes use real browser audio', { timeou
+       await panel.getByLabel('开启轻音效').uncheck();
+       await page.keyboard.press('Escape');
+       const beforeOff = await countTones(page);
++      await second.hover();
+       await page.evaluate(() => window.IDInteractionSound.play('error'));
+       assert.equal(await countTones(page), beforeOff);
+       await page.reload();
+@@ -164,6 +195,7 @@ test('sidebar stays silent and opt-in outcomes use real browser audio', { timeou
+       const panel = await soundSettings(page);
+       await panel.getByLabel('开启轻音效').tap();
+       await page.locator('#interaction-preferences[data-enabled="true"]').waitFor({ state: 'attached' });
++      await waitForTone(page, 1);
+       await page.keyboard.press('Escape');
+       const tools = page.locator('#mobile-tools-panel');
+       if (await tools.evaluate(node => node.matches(':popover-open'))) await page.locator('#mobile-tools-toggle').tap();
+@@ -171,7 +203,7 @@ test('sidebar stays silent and opt-in outcomes use real browser audio', { timeou
+       const group = page.locator('#sidebar [data-group="账号管理"]');
+       await group.tap();
+       await page.locator('#sidebar .nav-child').first().waitFor();
+-      assert.equal(await countTones(page), 0);
++      assert.equal(await countTones(page), 1, '触屏导航保留开启试听，不模拟鼠标悬停音');
+       assert.equal(await motion(group), 'none');
+       assert(await group.evaluate(node => node.getBoundingClientRect().height >= 44));
+     } finally { await context.close(); }
+diff --git a/test/site-visual-v2-border.browser.mjs b/test/site-visual-v2-border.browser.mjs
+index f0f91a09a88bd64182c1a2917abf556e78af4110..5293f89d79b5a3c9029e6d5651a51014062fa2cd 100644
+--- a/test/site-visual-v2-border.browser.mjs
++++ b/test/site-visual-v2-border.browser.mjs
+@@ -1,6 +1,6 @@
+ // Measure actual resting control boundaries, including the hosted recharge surface.
+ import assert from 'node:assert/strict';
+-import { writeFile } from 'node:fs/promises';
++import { mkdir, writeFile } from 'node:fs/promises';
+ import { chromium } from 'playwright';
+ import { interceptDesign, origin, root, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
+ import { fixture, actor } from './helpers/site-visual-v2-fixtures.mjs';
+@@ -10,6 +10,8 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 1000
+ const requests = await interceptDesign(context, { localFixtures: fixture, actor });
+ const page = await context.newPage();
+ const scenes = [];
++const output = process.env.ID_LAYOUT_QA_OUTPUT || root + '/.runtime/control-borders';
++await mkdir(output, { recursive: true });
+ const routes = ['workspace/order/gpt', 'accounts/gpt', 'orders/gpt', 'customers/new',
+   'settings/costs', 'settings/monitoring', 'recharge/start', 'online-recharge/chatgpt'];
+ function measure(scope) {
+@@ -30,31 +32,39 @@ function measure(scope) {
+     "input:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='range']):not([type='file']),select,textarea,.commerce-search-picker > .commerce-picker-trigger"
+   )].filter(node => node.checkVisibility() && !node.disabled).map(node => {
+     const style = getComputedStyle(node);
+-    return { id: node.id, tag: node.tagName, bottomWidth: parseFloat(style.borderBottomWidth),
++    return { id: node.id, tag: node.tagName, borders: ['Top','Right','Bottom','Left'].map(side => style[`border${side}`]), bottomWidth: parseFloat(style.borderBottomWidth),
+       border: style.borderBottomColor, background: background(node),
+       ratio: contrast(style.borderBottomColor, background(node)) };
+   });
+ }
+ try {
+-  for (const route of routes) {
++  for (const width of [1440, 320]) for (const route of routes) {
++    await page.setViewportSize({ width, height: 1000 });
+     await page.goto(origin + '/#/' + route);
+     await page.locator(`#main[data-layout-route="${route}"]`).waitFor();
+     for (const theme of ['light', 'dark']) {
+       if (await page.evaluate(() => document.documentElement.dataset.theme) !== theme) await toggleDesignTheme(page);
+       await settle(page);
+-      scenes.push({ route, theme, controls: await page.evaluate(measure, '#main') });
++      scenes.push({ route, width, theme, controls: await page.evaluate(measure, '#main') });
+       for (const frame of page.frames().slice(1)) {
+         const owner = await frame.frameElement();
+         if (!(await owner.isVisible()) || !frame.url().startsWith(origin)) continue;
+         await frame.waitForLoadState();
+-        scenes.push({ route, theme, frame: new URL(frame.url()).pathname, controls: await frame.evaluate(measure, 'body') });
++        scenes.push({ route, width, theme, frame: new URL(frame.url()).pathname, controls: await frame.evaluate(measure, 'body') });
+       }
+     }
+   }
+ } finally { await browser.close(); }
+-const failures = scenes.flatMap(scene => scene.controls.filter(control => control.ratio < 3 || control.bottomWidth < 1)
++// User-approved resting controls use one light boundary on all four edges.
++// Joined email controls intentionally omit the internal seam only.
++const failures = scenes.flatMap(scene => scene.controls.filter(control => {
++  return control.borders.some((border, side) => {
++    if (control.id === 'commerce-email' && side === 1) return !border.startsWith('0px ');
++    return !border.startsWith('1px solid rgb(') || border !== control.borders[0];
++  });
++})
+   .map(control => ({ route: scene.route, theme: scene.theme, frame: scene.frame, ...control })));
+-await writeFile(root + '/docs/design/site-visual-v2-20261113/control-borders.json', JSON.stringify({ scenes, failures }, null, 2));
++await writeFile(output + '/control-borders.json', JSON.stringify({ scenes, failures }, null, 2));
+ assert.deepEqual(requests.external, []);
+ assert.deepEqual(requests.unavailable, []);
+ assert.deepEqual(failures, []);
+diff --git a/test/site-visual-v2-surfaces.browser.mjs b/test/site-visual-v2-surfaces.browser.mjs
+index 1e8fa72f92b9fad0f6bc116c4a21a4223e03ef58..a25f4c12321a7319676034d7d98bfd93373e888d 100644
+--- a/test/site-visual-v2-surfaces.browser.mjs
++++ b/test/site-visual-v2-surfaces.browser.mjs
+@@ -6,7 +6,7 @@ import path from 'node:path';
+ import {chromium} from 'playwright';
+ import {root, origin, interceptDesign, settle, separatorSnapshot, toggleDesignTheme} from './helpers/offline-design.mjs';
+ import {fixture, actor, clock} from './helpers/site-visual-v2-fixtures.mjs';
+-const output=path.join(root,'docs/design/site-visual-v2-20261113/surfaces');
++const output=process.env.ID_LAYOUT_QA_OUTPUT || path.join(root,'docs/design/site-visual-v2-20261113/surfaces');
+ await mkdir(output,{recursive:true});
+ const browser=await chromium.launch();
+ const controlsOnly=process.argv.includes('--controls-only');
+@@ -90,10 +90,17 @@ try {
+       const idle=getComputedStyle(document.getElementById('qa-empty'));
+       const label=getComputedStyle(document.querySelector('label[for="qa-normal"]'));
+       const panel=getComputedStyle(document.querySelector('#drawer'));
+-      return {text:ratio(normal.color,normal.backgroundColor),label:ratio(label.color,panel.backgroundColor),focus:ratio(normal.borderColor,normal.backgroundColor),restingBorder:ratio(idle.borderBottomColor,idle.backgroundColor)};
++      return {
++        text:ratio(normal.color,normal.backgroundColor),
++        label:ratio(label.color,panel.backgroundColor),
++        focus:ratio(normal.borderColor,normal.backgroundColor),
++        restingBorders:['Top','Right','Bottom','Left'].map(side => idle[`border${side}`])
++      };
+     });
+     evidence.contrast.push({width,theme,...contrast});
+-    assert(contrast.text>=4.5 && contrast.label>=4.5 && contrast.focus>=3 && contrast.restingBorder>=3,JSON.stringify(contrast));
++    assert(contrast.text>=4.5 && contrast.label>=4.5 && contrast.focus>=3,JSON.stringify(contrast));
++    assert(contrast.restingBorders.every(border => border === contrast.restingBorders[0] && border.startsWith('1px solid rgb(')),
++      'Idle controls must have four visible, matching borders: ' + JSON.stringify(contrast.restingBorders));
+     await page.screenshot({path:path.join(output,`controls-focused-${width}-${theme}.png`),animations:'disabled'});
+     const before=await input.boundingBox();
+     await page.locator('#drawer .field-title-help summary').first().click();
+diff --git a/test/table-action-width.browser.mjs b/test/table-action-width.browser.mjs
+index f1ea0c33b35854054321faea58ccd2eb8a9b3a7b..7ca70b85a94514a0d36f227d625510e776bebdce 100644
+--- a/test/table-action-width.browser.mjs
++++ b/test/table-action-width.browser.mjs
+@@ -137,17 +137,24 @@ test('action columns shrink to the widest visible group and keep controls usable
+       const pool = page.locator('.mailbox-pool-table');
+       const more = pool.getByRole('button', { name: '更多操作：' + active.email, exact: true });
+       await more.waitFor();
+-      const all = await assertFits(pool, tableCell, 'mixed mailbox pool');
+-      assert.deepEqual(all.controls.toSorted((left, right) => left - right), [1, 2]);
++      // The mailbox table reserves minimum widths for all metadata columns;
++      // extra width may be distributed, but no action may escape its cell.
++      const poolActions = async () => {
++        const result = await geometry(pool, 'thead th:last-child, tbody td:last-child');
++        assert(result.contained && result.pageFits && result.width >= result.required - 1, JSON.stringify(result));
++        return result;
++      };
++      const all = await poolActions();
++      assert.deepEqual(all.controls.toSorted((left, right) => left - right), [1, 4]);
+       await more.click();
+       const menu = page.getByRole('menu', { name: '邮箱操作', exact: true });
+       await menu.waitFor();
+-      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['更新授权', '重置查询码', '停用']);
+-      assert.equal((await geometry(pool)).width, all.width);
++      assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['仅复制当前码', '重置查询码', '停用']);
++      assert.equal((await geometry(pool, 'thead th:last-child, tbody td:last-child')).width, all.width);
+       await more.press('Escape');
+       await page.locator('#ops-mailbox-pool-search').fill(pending.email);
+       await more.waitFor({ state: 'detached' });
+-      const filtered = await assertFits(pool, tableCell, 'mailbox pending authorization');
++      const filtered = await poolActions();
+       assert.deepEqual(filtered.controls, [1]);
+       assert(filtered.width < all.width);
+     } finally { await context.close(); }
+diff --git a/docs/audits/2026-11-13-design-audit/CHANGES.md b/docs/audits/2026-11-13-design-audit/CHANGES.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..eeff171b7578874c6eae04ae300721438f05d889
+--- /dev/null
++++ b/docs/audits/2026-11-13-design-audit/CHANGES.md
+@@ -0,0 +1,45 @@
++**修改文件与证据索引**
++
++源码、共享规范与测试共32个文件；审查报告另列在本目录。未提交、推送或部署。
++
++- [docs/DESIGN_SPEC.md](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/DESIGN_SPEC.md)
++- [docs/ENGINEERING_RULES.md](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/ENGINEERING_RULES.md)
++- [frontend/commerce-prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/commerce-prototype.js)
++- [frontend/finance-collection.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/finance-collection.js)
++- [frontend/index.html](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/index.html)
++- [frontend/interaction-preferences.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/interaction-preferences.js)
++- [frontend/operations-prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/operations-prototype.js)
++- [frontend/order-opening.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/order-opening.mjs)
++- [frontend/overview-prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/overview-prototype.css)
++- [frontend/prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.css)
++- [frontend/prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.js)
++- [frontend/system-monitoring.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/system-monitoring.js)
++- [modules/finance/browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/modules/finance/browser.mjs)
++- [modules/recharge/codexdaichong/shell.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/modules/recharge/codexdaichong/shell.css)
++- [test/bitbrowser-address-refresh.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/bitbrowser-address-refresh.browser.mjs)
++- [test/check-ui-contract.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/check-ui-contract.mjs)
++- [test/customer-options-late-response.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/customer-options-late-response.browser.mjs)
++- [test/design-tokens.test.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/design-tokens.test.mjs)
++- [test/direct-action-menus.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/direct-action-menus.browser.mjs)
++- [test/dropdown-settings.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/dropdown-settings.browser.mjs)
++- [test/finance-collection.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/finance-collection.browser.mjs)
++- [test/inventory-workspace.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/inventory-workspace.browser.mjs)
++- [test/mobile-navigation-layout.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/mobile-navigation-layout.browser.mjs)
++- [test/order-search-picker.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/order-search-picker.browser.mjs)
++- [test/order-submission-navigation.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/order-submission-navigation.browser.mjs)
++- [test/order-submit-stay.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/order-submit-stay.browser.mjs)
++- [test/personal-subscriptions.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/personal-subscriptions.browser.mjs)
++- [test/sidebar-interaction.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/sidebar-interaction.browser.mjs)
++- [test/site-visual-v2-border.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/site-visual-v2-border.browser.mjs)
++- [test/site-visual-v2-surfaces.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/site-visual-v2-surfaces.browser.mjs)
++- [test/table-action-width.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/table-action-width.browser.mjs)
++- [test/design-audit-regressions.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/design-audit-regressions.browser.mjs)
++
++**主要执行命令**
++
++- `node test/check-ui-contract.mjs unit` 与 `node test/check-ui-contract.mjs browser spacing mailbox tabs feedback`，失败项修正后最终执行 `node test/check-ui-contract.mjs unit browser`，六组汇总通过。
++- `node --test --test-concurrency=1` 执行41个专项；旧回退测试更新后及最后受影响流程复验见 `original-requests.log` 的43项通过。
++- `AUDIT_PERF_DATA_ONLY=1 node .runtime/design-audit-fixes-20261113/performance.mjs`，首屏8组记录、24组列表重绘采样。
++- 修改的JS/MJS执行 `node --check`；执行 `git diff --check`。
++
++所有浏览器检查设置离线拦截和项目内输出路径。统计、日志及限制见[修复报告](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/audits/2026-11-13-design-audit/FIXES.md)。
+diff --git a/docs/audits/2026-11-13-design-audit/FIXES.md b/docs/audits/2026-11-13-design-audit/FIXES.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dbc32e275a34803e9a65045c2a62bcdc8cb3998
+--- /dev/null
++++ b/docs/audits/2026-11-13-design-audit/FIXES.md
+@@ -0,0 +1,61 @@
++**本轮修复已完成，本地验证通过**
++
++2026-11-13。首次审查的8项问题及复验新增的邮箱池操作区问题D09均已修复并完成本地验证。此前要求的四周统一边框、鼠标悬停音效及手机导航修复也已复验。工作到此停止。
++
++工作区：`/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113`，基线`0a033adf14eee1a2594d1cd80058af1b703ab6f2`。修改保留在独立工作区，没有覆盖主工作目录中的已有改动。状态为**代码完成、本地验证完成**；没有提交、推送或部署。
++
++**修复清单**
++
++| 编号 | 修复及验证 | 主要文件 |
++|---|---|---|
++| D01 | 删除失效计时器引用，恢复汇率四栏目、历史记录及返回流程。 | [frontend/finance-collection.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/finance-collection.js) |
++| D02 | 总览在工具栏容器不足1000px时使用已有紧凑控件，保留区间详情和自定义日期入口；20个主题/宽度场景验证真实命中与点击。 | [frontend/overview-prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/overview-prototype.css) |
++| D03 | 复用可失效客户索引；完整性判断支持Map，保留重复标识的首条语义。万条订单的客户全表扫描次数降为0，并验证删除/恢复客户后的快照更新。 | [frontend/commerce-prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/commerce-prototype.js) |
++| D04 | 订单及4个相关业务脚本按路由加载；初始状态、失败重试、一次初始化、离页响应隔离及身份清理后的迟到脚本隔离均通过。财务浏览器模块支持先于订单模块就绪。 | [frontend/prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.js) |
++| D05 | 统一方向键、Home/End、单一Tab停靠点与重绘后焦点；移除3处重复处理。监控跨路由页签显式声明目标路由，恢复对应焦点。 | [frontend/prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.js) |
++| D06 | 邮箱查询控件在共同底边对齐，消除13px错位；公共查询、工具、抽屉及手机变体通过回归。 | [frontend/prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.css) |
++| D07 | 金额组按实际容器宽度调整，窄容器将币种放到独立一行；标题不逐字折行，长金额说明按内容增高，保留44px输入与触控高度。 | [frontend/prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.css) |
++| D08 | 更新与现行置顶标签、分段导航、单次录单保存、分页、版本通知及重试合同冲突的测试；保留实际写回、原关联、草稿、权限与防重断言。门禁新增汇率、真实点击、加载和大数据回归。 | [test/check-ui-contract.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/check-ui-contract.mjs) |
++| D09 | 补测发现邮箱池操作列固定330px但按钮需要342px；改为按内容分配列宽，混合记录与仅待授权记录均验证按钮不被裁切、菜单可操作。 | [frontend/prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.css) |
++
++四周边框继续使用同色的1px轻边线，没有恢复深色底边；金额、币种和充值嵌入控件保持一致。音效保留主动开启、音量、限流、结果反馈优先、禁用项跳过和会话关闭行为。
++
++**实际验证**
++
++| 检查 | 最终结果 | 证据 |
++|---|---|---|
++| `node test/check-ui-contract.mjs` 分组执行并复验 | 六组通过；318项单元、74项浏览器检查 | [门禁结果](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/ui-contract/result.json) |
++| 间距专项 | 2452个场景，0失败 | [间距日志](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/ui-contract/spacing.log) |
++| 邮箱查询专项 | 64个场景，2主题×8宽度 | [查询日志](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/ui-contract/mailbox.log) |
++| 页签布局专项 | 2996个场景、2425次页签栏观测 | [页签日志](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/ui-contract/tabs.log) |
++| 41个扩展专项 | 296项已验证通过：整批295通过；唯一旧回退断言修正后复验通过 | [整批原始日志](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/specialists.log)、[最终复验](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/original-requests.log) |
++| 边框、音效及受影响录单专项 | 最后43项全部通过；212次控件边框观测、94个视觉状态场景，无脚本异常/缺失资源/外部请求 | [最终43项](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/original-requests.log)、[边框](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/original-requests/control-borders.json)、[视觉状态](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/original-requests/checks.json) |
++| 新增问题定向回归 | 实际命中、窄屏金额、页签焦点、慢脚本、重试、迟到脚本、万条数据及索引失效通过 | [新增测试](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/design-audit-regressions.browser.mjs) |
++| 静态检查 | 修改的JS/MJS语法检查、`git diff --check`通过 | [交付清单](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/audits/2026-11-13-design-audit/CHANGES.md) |
++
++以上数字按各组计数，存在交叉覆盖，不能相加当作唯一用例总数。保留了首次失败日志与最终复验记录，没有覆盖失败证据或把未执行的真实业务流程记为通过。
++
++**性能对照**
++
++在其他本轮浏览器检查结束后，使用同一离线基准与1000/10000条合成资料重新采样。
++
++| 项目 | 修复前 | 修复后 |
++|---|---|---|
++| 万条订单同步重绘，3次 | 183.8–382.3ms，中位数220.3ms | 70.8–103.0ms，中位数71.2ms |
++| 入口直接引用JS/CSS | 41个，2,295,865字节 | 36个，1,514,577字节 |
++| 上述资源逐文件gzip合计 | 603,259字节 | 398,033字节 |
++| 订单脚本人为延迟2秒 | 设置页导航与表单均约2394ms后才出现 | 导航约115ms就绪；依赖订单配置的表单约2175ms出现，期间显示真实加载状态 |
++
++[修复后性能原始数据](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-fixes-20261113/performance.json)。入口字节数只统计直接引用；业务页仍会按需下载对应文件，不代表全站总代码体积减少。原审查把费用设置的订单脚本称为“无关”不够准确：费用规则确实依赖订单配置；本轮保留了这个真实依赖，避免用空配置冒充已加载。独立登录日志页不再提前请求订单模块。
++
++万条数据仍存在约70ms及以上同步计算，录单近期记录本机约116–138ms；这是后续细拆大模块及派生结果复用的实测依据，不宣称所有长任务消失，也不把本机数据写成线上Core Web Vitals达标。首次审查的360次切页未发现无界增长；本轮另通过页面保留、清理和迟到读取门禁，没有把旧360次数据冒充本轮重测。
++
++**检查范围与边界**
++
++首次审查覆盖53个导航入口、848个导航场景及48次可见嵌入文档，并检查独立入口、图表、表单、长内容、加载/失败/空状态、浮层、草稿、权限表现和性能。完整初始证据仍在[审查报告](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/audits/2026-11-13-design-audit/REPORT.md)及[入口覆盖表](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/audits/2026-11-13-design-audit/coverage.csv)。本轮按问题所属共享层修复，并执行上述全站门禁与专项复验。
++
++使用web-repair-router、design-acceptance、code-reviewer技能以及Playwright/Chromium真实DOM、键盘、音频信号和性能采样。全部资料为合成数据、请求离线拦截；没有启动网站监听、Docker或数据库，没有生产写入、真实付款或外部通知。
++
++浏览器音效信号已验证，用户设备扬声器及系统静音状态未实测；Safari/iOS/Android真机、线上网络和真实用户性能未验证。本地检查不是生产验收。
++
++完整文件清单见[修改文件与证据索引](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/audits/2026-11-13-design-audit/CHANGES.md)。
+diff --git a/docs/audits/2026-11-13-design-audit/REPORT.md b/docs/audits/2026-11-13-design-audit/REPORT.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..15e22eddffc592143ca1e3ceddb9e7d233c585d9
+--- /dev/null
++++ b/docs/audits/2026-11-13-design-audit/REPORT.md
+@@ -0,0 +1,188 @@
++**ID 业务管理系统 · 全站设计、交互与前端性能审查**
++
++**修复状态更新：** 原8项问题及后续补测D09已修复并完成本地验证。最新结果见[修复与验收报告](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/audits/2026-11-13-design-audit/FIXES.md)。下文保留首次审查时的证据和修复前数据。
++
++审查日期 2026-11-13。前面的统一边框、动态音效和手机导航修复已完成本地验证。本轮继续补齐充值嵌入页的底边样式、边框规范和专项断言，然后审查全站。
++
++首次确认 8 项待处理问题，其中 1 项 P1、5 项 P2、2 项 P3。优先处理汇率栏目切换故障，其次处理真实点击遮挡、长列表计算和首屏加载。现有页面体系可以渐进修正，当前证据不支持整站推倒重写。
++
++本节保留首次审查过程。当前修复、验证和发布状态以上方链接的修复与验收报告为准。
++
++**审查基准与方法**
++
++- 基准为 `origin/main` 的 `0a033adf14eee1a2594d1cd80058af1b703ab6f2` 加本聊天的本地修复，工作区为 `/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113`。主工作目录中其他任务的未提交改动没有并入此审查。
++- 使用 web-repair-router、design-acceptance、code-reviewer 技能，并用 Playwright/Chromium 的真实 DOM、键盘、点击命中、音频信号和性能采样验证。源码定位与动态复现相互核对。
++- 53 个导航入口 × 4 种宽度 × 2 个主题 × 2 套资料，共 848 个导航场景。扫描 16,558 次主区域控件观测及 48 次可见嵌入文档；没有整页横向溢出、脚本异常、缺失资源或外部网络请求。导航可打开不等于所有按钮可用，D01、D02 由深入交互检查发现。
++- 两套资料的变化范围是 commerce/inventory 的订单、客户和库存。其他来源使用各自专项 fixture 或缺失响应状态；不能据此宣称每个模块的有数据与空数据业务分支都已全面通过。
++- 扩展检查覆盖 41 个现有浏览器测试文件。另做真实方向键、控件命中、1,000/10,000条数据、慢脚本、360次切页和失败诊断。
++- 入口包括主站、登录/初始设置、公开邮箱查询、比特独立登录及充值嵌入界面。订单编辑/续费、抽屉、说明浮层、更多操作、分页、工具、图表及充值套餐弹层由专项覆盖。
++- 全部业务使用隔离合成资料和请求拦截。没有启动网站监听、数据库或 Docker；没有真实付款、外部通知或生产写入。没有提交、推送或部署。
++
++完整入口清单见 [53个入口覆盖表](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/audits/2026-11-13-design-audit/coverage.csv)。原始导航记录见 [848个场景记录](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/navigation-audit.json)。
++
++**首次发现的问题（修复前）**
++
++| 编号 | 优先级 | 问题 |
++|---|---|---|
++| D01 | P1 | 汇率采集页的栏目切换中断 |
++| D02 | P2 | 总览上期对比被日期按钮遮挡 |
++| D03 | P2 | 订单列表存在跨集合重复扫描，万条数据阻塞主线程 |
++| D04 | P2 | 首屏依赖全站业务脚本，慢资源造成空内容等待 |
++| D05 | P2 | 同类页签的键盘行为不一致 |
++| D06 | P3 | 邮箱查询抽屉的输入框与操作按钮错位 |
++| D07 | P3 | 窄屏金额区标题和提示文字被挤压 |
++| D08 | P2 | 专项测试与当前设计和交互规则脱节 |
++
++**D01 · 汇率采集页的栏目切换中断**
++
++点击采集记录、采集设置或运行状态，switchTab 访问未声明的 searchTimer；浏览器报 searchTimer is not defined，页面仍显示原汇率表。
++
++定位于 [finance-collection.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/finance-collection.js:200)。删除已失效的旧计时器清理，沿用统一搜索生命周期；补各栏目真实点击、返回和失败重试回归。
++
++证据见 [diagnose-finance.log](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/diagnose-finance.log)。 建议回归同时覆盖“历史报价”“设置变更记录”等复用 switchTab 的入口；当前缺陷是界面切换故障，未据此推断后台汇率采集作业失败。
++
++**D02 · 总览上期对比被日期按钮遮挡**
++
++768、800、900、1024、1100px 下，上期对比中心命中其他日期按钮，真实点击被拦截；768px 命中近30天。整页 scrollWidth 仍正常。
++
++定位于 [overview-prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/overview-prototype.css:22)。按工具栏实际内容宽度折行或切换紧凑模式，给周期文字和操作组合理的最小宽度；断点验收加入命中检测与真实点击。
++
++证据见 [overview-hit-targets.json](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/overview-hit-targets.json)。 对照截图见 [768px 总览截图](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/screenshots/target-overview-768.png)。1280px 的同项可点击，901px 进入另一紧凑状态；说明需要按实际容器宽度验证断点。
++
++**D03 · 订单列表存在跨集合重复扫描，万条数据阻塞主线程**
++
++每笔订单完整性检查都扫描 customers，发生在分页之前。万条订单和客户时，只显示20行也需184–382ms同步渲染，1000条为27–39ms。
++
++定位于 [order-opening.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/order-opening.mjs:144)。基于当前已提交快照建立客户标识索引，复用订单分类与完整性结果；版本变更失效，保持原权限及业务判断。
++
++证据见 [performance.json](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/performance.json)。 调用链为 [commerce-prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/commerce-prototype.js:6327) → completenessReasons → manualOrderDetailsMissing，每行的 customers.some/find 形成 O(订单数×客户数) 扫描。[8次重绘CPU采样](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/order-profile.json)中 manualOrderDetailsMissing 约369ms自耗时。索引应保存当前快照的存在性/匹配语义，不能改变历史订单核验规则。
++
++**D04 · 首屏依赖全站业务脚本，慢资源造成空内容等待**
++
++入口直接引用41个JS/CSS资源，原始2295865字节、逐文件gzip合计603259字节。设置页初次覆盖统计中92.6%的脚本字符未执行。延迟订单脚本2秒时，设置页导航和表单约2394ms才出现。
++
++定位于 [index.html](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/index.html:17)。提前呈现可访问的应用外壳与真实加载/失败入口，逐步按路由加载业务模块并明确共享依赖；保持一次初始化和迟到响应隔离。
++
++证据见 [performance.json](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/performance.json)。 [prototype.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.js:3650)在 DOMContentLoaded 后首次 navigate，前面的 deferred 业务文件成为首屏依赖。服务器已有 [gzip与ETag实现](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/server/preview.mjs:105)，无需把问题误诊为完全没有压缩。上述gzip为源码逐文件压缩合计，不是线上传输实测；未执行比例仅针对设置页首屏，不能据此删除代码。
++
++**D05 · 同类页签的键盘行为不一致**
++
++登录日志、邮箱库存、账号库存、全部订阅和苹果ID订阅的role=tab页签，按ArrowRight后焦点仍在原项；下拉设置能正确切换。多个非选中项仍为tabIndex=0。
++
++定位于 [subscription-management.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/subscription-management.js:186)。复用统一页签控制器，统一方向键、选中项tabIndex、焦点和面板关系；路由导航与页内页签分别采用合适语义。
++
++证据见 [targeted.json](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/targeted.json)。 页签方向键、选中项进入 Tab 顺序及面板关系的参照见 [WAI-ARIA Tabs Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/)。本轮未把本来就是导航链接的控件强行套用页签交互。
++
++**D06 · 邮箱查询抽屉的输入框与操作按钮错位**
++
++1440px下返回封数输入框top=193px，查询邮件按钮top=180px，同高36px却相差13px。置顶标签后旧工具栏仍按整个字段居中。
++
++定位于 [prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.css:5461)。在共享查询工具栏内按控件基线对齐，窄容器允许整组换行；回归独立查询、工具抽屉和邮箱行查询。
++
++证据见 [diagnose-mailbox.log](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/diagnose-mailbox.log)。 [抽屉截图](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/screenshots/mailbox-query-drawer.png)显示左右控件基线不同。既有标题说明和查询功能仍可使用。
++
++**D07 · 窄屏金额区标题和提示文字被挤压**
++
++320px录单页，代付标题逐字折行。金额输入约166px宽，仍使用26px字号及左右内距，长提示文字在控件边缘受挤压。四边颜色一致并未消除该布局问题。
++
++定位于 [prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.css:6548)。给标题和说明保留内容所需宽度，币种在不足时独立换行；按容器调整空值提示排版，保持44px触控与完整金额查看。
++
++证据见 [screenshots/target-workspace-order-gpt-320.png](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/screenshots/target-workspace-order-gpt-320.png)。 这是局部排版瑕疵，未发现因此无法录入金额。短标题、较长币种、空值提示、已填长金额应分别验收，不能只缩小字号使截图勉强通过。
++
++**D08 · 专项测试与当前设计和交互规则脱节**
++
++扩展41个测试文件合计296项，266通过、30失败。失败包含真实汇率故障与查询错位，也包含旧左标签、旧导航贴边、旧确认框、未分页查找、瞬时通知等待和一次503重试假设。统一门禁70项通过未覆盖汇率栏目切换故障。
++
++定位于 [check-ui-contract.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/check-ui-contract.mjs:17)。按最新规范逐项更新断言与fixture，保留业务保护；将汇率切页、工具栏真实命中、大数据主线程耗时纳入门禁，避免只统计截图数量。
++
++证据见 [specialists.log](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/specialists.log)。 原始失败数含父测试和连带失败，不代表30个独立网站故障。具体分类见下表。
++
++**扩展专项失败的分类**
++
++| 类型 | 原始失败统计 | 复核结论 |
++|---|---:|---|
++| 汇率栏目 | 1 | 确认实际缺陷 D01，独立复现 ReferenceError |
++| 邮箱查询抽屉 | 1 | 确认实际错位 D06，量测13px |
++| 下拉设置、库存工作台、订单选择器 | 3 | 仍断言标签必须在左侧，与置顶标签规范冲突 |
++| 订单分段导航 | 5，含父测试 | 仍要求第一按钮距面板左边≤1px；当前设计为有4px内距的分段导航 |
++| 提交后客户关联订单 | 6，含父测试 | 核心提交、草稿保留已执行；后续在第一页查第29位客户失败。诊断显示总29条，第一页仅20条，目标audit-customer-0不在本页 |
++| Gemini/Grok历史专项 | 5 | 旧来源确认控件、旧字段说明和二次确认框假设，与已批准的一次确认提交及控件收纳存在冲突；原专项后续断言未全部重新执行，不能记作通过 |
++| 邮箱池操作列 | 2，含父测试 | 测量器仍找table-actions单元格，当前邮箱卡片结构不提供这些单元格；不能用空测量宣称操作溢出 |
++| 设置失败重试 | 1 | fixture只失败一次，现有相同操作编号会自动重试一次。诊断改为两次503后，失败保留草稿、手动重试及晚到响应整条用例通过；产品代码未改 |
++| 地址版本通知 | 6，含父测试与后续浏览器关闭 | 原fixture等候瞬时pending版本，事件已处理后pending为空而继续等待。诊断移除此瞬时条件，保留版本事件及全部业务断言，6项通过；10条地址正确显示，仅1次生成写入，3次读取 |
++
++原始日志为 [第一批210项](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/specialists.log)、[第二批86项](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/extended.log)。诊断证据为 [设置重试](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/diagnose-settings.log)、[地址刷新](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/diagnose-address.log)、[客户分页定位](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/diagnose-order-records.log)。诊断副本没有替换原测试，也没有把原始失败计数改成通过。
++
++**性能与生命周期数据**
++
++本地 Chromium，正常CPU与4倍减速各3次首屏样本；慢脚本实验是人为延迟一个文件2秒，并非真实带宽模拟。没有线上网络、服务端查询、低端真机与真实用户分位数数据。
++
++| 检查 | 结果 | 判断 |
++|---|---|---|
++| 首屏 DOMContentLoaded 中位数 | 正常约195ms；4倍CPU减速约535ms | 本机实验值，不是线上LCP或INP |
++| 4倍CPU减速 | 两次出现64/69ms长任务 | 存在初始化主线程成本 |
++| 无关订单脚本延迟2秒 | 设置页表单/导航从约141ms延后至2394ms；期间main为空 | 确认加载耦合及空白等待 |
++| 初始直接引用资源 | JS约2.04MB，CSS约251KB；合计约2.30MB；逐文件gzip约603KB | 可按路由拆分，保留已有压缩与缓存 |
++| 1,000条订单 | 同步重绘27–39ms | 本机可用，但不能外推低端设备 |
++| 10,000条订单 | 同步重绘184–382ms，仍仅20行DOM | D03，优先消除跨集合扫描 |
++| 10,000条账号 | 同步重绘约41–44ms | 现有读取索引有效，不建议同一轮重写库存架构 |
++| 10,000条客户 | 同步重绘约69–80ms | 有优化空间，优先级低于订单 |
++| 10,000条录单最近记录 | 同步重绘约155–177ms | 检查反复排序、客户映射及共享衍生结果 |
++| 60轮×6路由切换 | 暖态DOM729个、监听113个，10/30/60轮一致 | 未复现DOM或监听无界增长 |
++| 暖态堆内存 | 10轮3.66MB、30轮4.01MB、60轮4.15MB | 有暖机增长，不足以认定泄漏或长期稳定 |
++
++不能把这些实验值称为真实用户 Core Web Vitals 达标。现场指标还需要真实设备、网络和用户样本。[Web Vitals 说明](https://web.dev/articles/vitals)
++
++**全站检查维度与现状**
++
++| 范围 | 已查内容 | 结论或边界 |
++|---|---|---|
++| 色彩、主题、边框 | 深浅主题、主表单、金额/币种、嵌入控件、焦点/错误/只读/禁用 | 已有边框修复通过；正常浅色边线按用户选择保留；没有恢复黑色底边 |
++| 布局、留白、叠层 | 整页与容器边界、分隔线、抽屉、说明浮层、真实控件命中 | 全页溢出检查通过；D02、D06、D07须处理 |
++| 响应式 | 全导航320/390/768/1440；专项补900/901/1024/1920/2480等宽度 | 手机导航44px与阅读位置通过；中间断点仍有D02 |
++| 表格、长内容与分页 | 首末页、空结果、长资料、更多菜单、操作列、复制与详情 | 共享长名单门禁通过；专项旧选择器需更新，不能以门禁代替每个详情操作 |
++| 加载与切换 | 初次、局部刷新、慢响应、失败保留、连续切换、嵌入文档保留 | 充值/订阅逐帧专项通过；首屏空白D04、汇率切换D01 |
++| 搜索、输入法、草稿 | 中文组合、防抖、迟到结果、切页返回、在途保存后继续输入 | 共享与定向用例通过；特殊旧专项按失败分类保留 |
++| 反馈与防重 | 加载/成功/失败、取消、重复点击、保存成功后刷新失败 | 离线回执和定向用例通过；未执行真实支付/通知/多账号HTTP并发 |
++| 键盘与语义 | 53路由可见主要按钮、链接及表单控件可访问名称；页签方向键；说明Escape | 本轮名称检查无空名；D05存在；未宣称完整WCAG合规 |
++| 音效与动效 | 真实AudioContext信号、启用试听、按钮/导航悬停、限流、静音、关闭、刷新、触屏 | 主文档音效恢复并通过；不把信号检测当作已听到用户设备扬声器，独立页/嵌入页内部音效未作全局贯通承诺 |
++| 图表与统计 | 悬停、键盘、触屏、零值、长姓名、数据表替代、筛选 | 总览和员工图表专项通过；主线程衍生计算见D03 |
++| 独立入口 | 登录、初始设置、公开邮箱查询、比特登录、嵌入套餐弹层 | 多主题/宽度与加载错误专项通过；Safari/iOS/Android真机仍未验证 |
++| 生命周期与请求 | 全导航静置、版本通知、身份清理、迟到读取、DOM/监听计数 | 共享门禁和360次切页通过；真实代理/SSE/IMAP长连接另验 |
++| 文档与质量门禁 | 最新规范与实际页面、旧测试、共享样式覆盖 | D08，CSS集中化建议见下文 |
++
++文字和交互目标按具体语境判断。常规文字参照4.5:1；大文字及禁用/装饰存在不同条件。桌面20px说明按钮还需看周围间距，不能机械判定小于24px就违规。[文字对比度](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html)、[目标尺寸与间距例外](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)
++
++导航扫描曾把CSS color(srgb)的0–1色值误按0–255解析，已更正并剔除误报；没有把这些候选列为设计缺陷。横向可滚动页签和员工统计筛选也与真正控件遮挡分开，未当成全页溢出。
++
++**建议的修复与重构顺序**
++
++1. 先做小范围功能修复。消除汇率未定义变量，补全实际栏目点击和失败反馈；修正总览遮挡、查询基线和窄屏金额区。它们不需要重写架构。
++2. 优先重构订单读取计算。将客户存在性、订单分类、待补全计数和近期记录排序变为当前快照的可失效派生结果，避免在每次渲染和每行内全量扫描。保留重复标识、版本、权限和原财务规则。
++3. 收敛共享页签和工具栏。页签只维护一套键盘、焦点、选中状态和面板关系；工具栏按内容宽度适配。验收需实际命中、文本边界和900/901断点，不只比较父容器尺寸。
++4. 分批整理共享CSS。prototype.css现有6602行、59个媒体查询，表单基础规则、手机规则、视觉v2规则和金额区例外反复覆盖。之前手机导航高度、嵌入底边遗漏和当前13px错位都说明跨层回归容易漏。按控件/工具栏/金额区逐组建立唯一有效规则，保持已批准外观，不在同一轮全站替换框架。
++5. 在量测基础上拆分加载。commerce-prototype.js约674KB/11702行，另有库存约293KB、运营约241KB。先理清共享依赖和路由注册，再逐步按需加载；补资源失败和重新进入，防止初始化重复或新草稿被晚到模块覆盖。
++6. 最后统一验收入口。更新与现行设计相矛盾的断言，补静态未定义标识检查、真实点击命中和数据量性能案例。诊断修订应保留原业务断言，不靠删除失败用例获取绿色结果。
++
++常见问题是颜色、间距、文字和触控尺寸不统一；较难反复修好的问题通常来自容器宽度与窗口断点混用、CSS优先级叠加、跨页状态归属不清、按行重复扫描、入口加载耦合，以及测试长期停留在旧规范。本轮已把这些类别分别落实到复现证据、检查结果或待验边界，没有把风险列表全部当成已发生故障。
++
++**已有修复、文件及验收记录**
++
++本聊天已有修复的文件为 [prototype.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/prototype.css)、[shell.css](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/modules/recharge/codexdaichong/shell.css)、[interaction-preferences.js](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/interaction-preferences.js)、[index.html](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/frontend/index.html)、[DESIGN_SPEC.md](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/docs/DESIGN_SPEC.md)、[design-tokens.test.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/design-tokens.test.mjs)、[mobile-navigation-layout.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/mobile-navigation-layout.browser.mjs)、[sidebar-interaction.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/sidebar-interaction.browser.mjs)、[site-visual-v2-border.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/site-visual-v2-border.browser.mjs)、[site-visual-v2-surfaces.browser.mjs](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/test/site-visual-v2-surfaces.browser.mjs)。本轮新增审查报告、覆盖表与证据；未修改D01–D08对应的产品行为。
++
++| 验收 | 实际结果 |
++|---|---|
++| 统一页面契约门禁 | unit/browser/spacing/mailbox/tabs/feedback六组记录均通过；补齐嵌入边框后重新运行browser，70/70通过 |
++| 边框专项 | 1440/320、深浅主题、宿主和可见嵌入控件，共212个控件观测通过；拼接邮箱控件内部接缝单独处理 |
++| 原边框及共享视觉证据 | 94个surface场景、32个边框路由/主题/宽度组合及状态检查；证据保留在control-borders目录 |
++| 音效及手机导航 | sidebar-interaction 3项通过；visual-redesign 4项通过；8个宽度/主题导航高度组合均≥44px |
++| 扩展审查专项 | 41个文件，296项测试统计，266通过、30失败；原始失败分类保留 |
++| 专项诊断 | 地址6项、设置重试1项通过；汇率故障和邮箱错位再次复现 |
++| 全导航及可访问名称 | 848组合；额外53路由语义名称检查未发现空名称控件 |
++| 代码检查 | 修改文件语法检查与git diff --check通过 |
++
++门禁回执见 [六组结果](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/control-borders/ui-contract/result.json)；音效日志见 [音效及触屏日志](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/interaction-sound/after.log)；本轮性能数据见 [performance.json](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/performance.json)；可访问名称检查见 [accessible-names.json](/Users/wangchao/Desktop/源码文件夹/ID业务管理系统/.codex-worktrees/uniform-control-borders-20261113/.runtime/design-audit-20261113/accessible-names.json)。
++
++当前交付状态为已有修复的代码完成与本地验证完成，全面本地审查完成，8项新发现待修复。没有执行提交、推送或部署。
++
++真实业务量与用户设备上的速度、线上资源缓存/CDN、生产API响应、真实邮件长连接、真实授权/付款结果和实际屏幕阅读器体验仍需对应环境验证。审查覆盖表和日志说明了实际检查边界，不能据此保证任意资料、设备和权限组合都不存在缺陷。
+diff --git a/test/design-audit-regressions.browser.mjs b/test/design-audit-regressions.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..88745fc36b17434331501713ccb006fc499e5c78
+--- /dev/null
++++ b/test/design-audit-regressions.browser.mjs
+@@ -0,0 +1,193 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { mkdir, writeFile } from 'node:fs/promises';
++import { join } from 'node:path';
++import { chromium } from 'playwright';
++import { interceptDesign, origin, root, settle } from './helpers/offline-design.mjs';
++import { fixture, actor, clock } from './helpers/site-visual-v2-fixtures.mjs';
++
++const output = process.env.ID_LAYOUT_QA_OUTPUT || join(root, '.runtime/design-audit-regressions');
++test('中间断点的工具栏真实命中、窄屏金额与共享页签键盘操作', { timeout: 90_000 }, async t => {
++  await mkdir(output, { recursive: true });
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
++  const traffic = await interceptDesign(context, { localFixtures: structuredClone(fixture), actor });
++  const page = await context.newPage(), errors = [], measurements = [];
++  page.on('pageerror', error => errors.push(error.message));
++  await page.clock.setFixedTime(clock);
++  page.setDefaultTimeout(6000);
++  const go = async route => {
++    await page.goto(origin + '/#/' + route);
++    await page.locator(`#main[data-layout-route="${route}"]`).waitFor();
++    await settle(page);
++  };
++  for (const theme of ['light', 'dark']) {
++    await go('overview');
++    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
++    for (const width of [320, 390, 768, 800, 900, 901, 1024, 1100, 1280, 1440]) {
++      await page.setViewportSize({ width, height: 1000 });
++      await settle(page);
++      const targets = await page.locator('.overview-toolbar').evaluate(toolbar => {
++        const nodes = [...toolbar.querySelectorAll('button,select')].filter(node => node.checkVisibility());
++        return nodes.map(node => {
++          const rect = node.getBoundingClientRect(), hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
++          return { label: node.getAttribute('aria-label') || node.textContent.trim(), receives: node === hit || node.contains(hit), rect: rect.toJSON(), hit: hit?.outerHTML.slice(0, 200) };
++        });
++      });
++      assert(targets.length >= 3 && targets.every(target => target.receives), JSON.stringify({ width, theme, targets }));
++      const period = page.locator('.overview-toolbar [data-action="overview-period"]:visible').first();
++      if (await period.count()) {
++        await period.click();
++        await page.locator('#drawer[open]').waitFor();
++        await page.getByRole('button', { name: '关闭抽屉', exact: true }).click();
++      }
++      measurements.push({ kind: 'overview', width, theme, targets });
++    }
++  }
++  for (const width of [320, 390, 768, 1440]) {
++    await page.setViewportSize({ width, height: 1000 });
++    await go('workspace/order/gpt');
++    const groups = page.locator('.order-financial-groups--amounts');
++    await groups.scrollIntoViewIfNeeded();
++    const amounts = await groups.evaluate(root => [...root.querySelectorAll('.order-financial-group')].map(group => {
++      const title = group.querySelector('.order-financial-heading h3'), currency = group.querySelector('select'), input = group.querySelector('input');
++      const box = node => node.getBoundingClientRect().toJSON();
++      const text = document.createRange(); text.selectNodeContents(title);
++      return { title: box(title), text: text.getBoundingClientRect().toJSON(), line: parseFloat(getComputedStyle(title).lineHeight),
++        currency: box(currency), input: box(input), group: box(group) };
++    }));
++    for (const item of amounts) {
++      assert(item.text.height <= item.line + 2, '金额标题不能按单字换行');
++      assert(item.currency.top >= item.title.bottom - 1 || item.currency.left >= item.title.right + 4, '标题与币种互不遮挡');
++      assert(item.currency.right <= item.group.right && item.input.right <= item.group.right);
++      assert(item.input.height >= 44);
++    }
++    await page.locator('#commerce-paidAmount').fill('123456789.12');
++    assert.equal(await page.locator('#commerce-paidAmount').inputValue(), '123456789.12');
++    await settle(page);
++    const readout = page.locator('[data-commerce-field="paidAmount"] .order-value-readout');
++    if (await readout.count()) {
++      const text = await readout.boundingBox(), action = await page.locator('[data-action="commerce-order-price-reference"][data-kind="paid"]').boundingBox();
++      assert(text.y + text.height <= action.y, '完整金额说明不能挤进参考价格按钮所在行');
++    }
++    measurements.push({ kind: 'amounts', width, amounts });
++    if (width === 320) await groups.screenshot({ path: join(output, 'amounts-320.png') });
++  }
++  for (const route of ['settings/costs', 'settings/login-logs', 'mailboxes/google', 'accounts/gpt', 'subscriptions/all', 'subscriptions/apple-ids']) {
++    await go(route);
++    const list = page.locator('#main [role="tablist"]').first();
++    const tabs = list.getByRole('tab');
++    assert(await tabs.count() >= 2, route + ' 应有可验证页签');
++    await tabs.first().click();
++    await tabs.first().focus();
++    for (const [key, position] of [['ArrowRight', 1], ['End', -1], ['Home', 0], ['ArrowLeft', -1]]) {
++      await page.keyboard.press(key);
++      await settle(page);
++      const expected = position < 0 ? tabs.last() : tabs.nth(position);
++      assert.equal(await expected.getAttribute('aria-selected'), 'true', route + ' ' + key);
++      assert(await expected.evaluate(node => node === document.activeElement), route + ' 焦点随选中项恢复');
++      assert.equal(await list.locator('[role="tab"][tabindex="0"]').count(), 1, route + ' 只保留一个 Tab 停靠点');
++    }
++  }
++  assert.deepEqual(errors, []); assert.deepEqual(traffic.external, []);
++  await writeFile(join(output, 'design-regressions.json'), JSON.stringify(measurements, null, 2));
++});
++
++test('按需脚本在慢加载、失败重试及连续导航时保留可用页面', { timeout: 30_000 }, async t => {
++  const browser = await chromium.launch(); t.after(() => browser.close());
++  const context = await browser.newContext();
++  const traffic = await interceptDesign(context, { localFixtures: structuredClone(fixture), actor });
++  let requests = 0, fail = false;
++  const started = Promise.withResolvers(), release = Promise.withResolvers();
++  t.after(() => release.resolve());
++  await context.route('**/commerce-prototype.js*', async route => {
++    requests++; started.resolve(); await release.promise;
++    if (fail) return route.abort('failed');
++    return route.fallback();
++  });
++  const page = await context.newPage(), errors = [];
++  page.on('pageerror', error => errors.push(error.message));
++  page.setDefaultTimeout(6000);
++  await page.goto(origin + '/#/settings/login-logs');
++  await page.locator('#main[data-layout-route="settings/login-logs"]').waitFor();
++  assert.equal(requests, 0, '独立页面不预先请求订单模块');
++  await page.evaluate(() => window.IDDesignAPI.go('workspace/order/gpt'));
++  await started.promise;
++  await page.locator('[data-page-module-state="loading"]').waitFor();
++  assert(await page.locator('#sidebar a').count() > 0, '慢脚本不阻塞导航');
++  await page.evaluate(() => window.IDDesignAPI.go('settings/login-logs'));
++  await page.locator('#main[data-layout-route="settings/login-logs"]').waitFor();
++  fail = true; release.resolve();
++  await page.waitForFunction(() => document.querySelector('script[src*="commerce-prototype"]') === null);
++  assert.equal(await page.locator('#main').getAttribute('data-layout-route'), 'settings/login-logs', '旧加载失败不抢回当前页');
++  await page.evaluate(() => window.IDDesignAPI.go('workspace/order/gpt'));
++  await page.locator('[data-page-module-state="error"]').waitFor();
++  fail = false;
++  await page.getByRole('button', { name: '重新加载页面', exact: true }).click();
++  await page.locator('#commerce-order-form').waitFor();
++  await page.locator('#commerce-notes').fill('按需加载后草稿');
++  await page.evaluate(() => window.IDDesignAPI.go('settings/login-logs'));
++  await page.locator('#main[data-layout-route="settings/login-logs"]').waitFor();
++  await page.evaluate(() => window.IDDesignAPI.go('workspace/order/gpt'));
++  assert.equal(await page.locator('#commerce-notes').inputValue(), '按需加载后草稿');
++  assert.equal(requests, 2, '失败后仅重试一次，成功脚本不重复载入');
++  assert.deepEqual(errors, []); assert.deepEqual(traffic.external, []);
++
++  const cleared = await browser.newContext();
++  await interceptDesign(cleared, { localFixtures: structuredClone(fixture), actor });
++  const lateStarted = Promise.withResolvers(), lateRelease = Promise.withResolvers();
++  t.after(() => lateRelease.resolve());
++  await cleared.route('**/commerce-prototype.js*', async route => { lateStarted.resolve(); await lateRelease.promise; await route.fallback(); });
++  const late = await cleared.newPage(), reads = [];
++  late.on('request', request => { if (new URL(request.url()).pathname === '/api/local/commerce') reads.push(request.method()); });
++  late.on('pageerror', error => errors.push(error.message));
++  await late.goto(origin + '/#/workspace/order/gpt', { waitUntil: 'domcontentloaded' }); await lateStarted.promise;
++  await late.evaluate(() => window.IDDesignAPI.clearPageRegions());
++  lateRelease.resolve();
++  await late.waitForFunction(() => window.IDDesignAPI.modules.commerce);
++  await settle(late);
++  assert.equal(await late.locator('#main [data-page-region]').count(), 0, '身份清理后迟到脚本不能重建页面');
++  assert.deepEqual(reads, [], '身份清理后迟到模块不能启动新的业务读取');
++  assert.deepEqual(errors, []);
++});
++
++test('万条订单使用客户索引，快照更新立即改变资料完整性', { timeout: 30_000 }, async t => {
++  await mkdir(output, { recursive: true });
++  const browser = await chromium.launch(); t.after(() => browser.close());
++  const context = await browser.newContext();
++  const data = structuredClone(fixture), count = 10_000;
++  data.commerce.data.customers = Array.from({ length: count }, (_, i) => ({ ...fixture.commerce.data.customers[0], id: 'perf-c-' + i }));
++  data.commerce.data.orders = Array.from({ length: count }, (_, i) => ({ ...fixture.commerce.data.orders[0],
++    id: 'perf-o-' + i, customerId: 'perf-c-' + i, email: 'perf-' + i + '@example.test' }));
++  data.inventory.accountSummaries = data.inventory.data.accounts.map(row => ({ assetId: row.id, label: '使用中', orders: [] }));
++  data.inventory.commerceVersion = data.commerce.version;
++  await interceptDesign(context, { localFixtures: data, actor });
++  const page = await context.newPage(); await page.clock.setFixedTime(clock);
++  await page.goto(origin + '/#/orders/gpt');
++  await page.locator('#main tr[data-row-id]').first().waitFor();
++  const metrics = await page.evaluate(() => {
++    const original = Array.prototype.some, samples = [];
++    let visits = 0;
++    Array.prototype.some = function(callback, receiver) {
++      if (!this[0]?.id?.startsWith('perf-c-')) return original.call(this, callback, receiver);
++      return original.call(this, (row, index, array) => { visits++; return callback.call(receiver, row, index, array); });
++    };
++    try {
++      for (let i = 0; i < 3; i++) {
++        const start = performance.now(); window.IDDesignAPI.render(); samples.push(performance.now() - start);
++      }
++      return { visits, samples, rows: document.querySelectorAll('#main tr[data-row-id]').length };
++    } finally { Array.prototype.some = original; }
++  });
++  assert(metrics.visits <= count * 100, '每次渲染不能逐订单全量扫描客户：' + JSON.stringify(metrics));
++  assert(metrics.rows <= 20, '万条数据保留分页');
++  data.commerce.data.customers.pop(); data.commerce.version++;
++  await page.evaluate(async () => { await window.IDDesignAPI.modules.commerce.refreshOverview(); window.IDDesignAPI.render(); });
++  await page.getByRole('tab', { name: /待补全/ }).click();
++  await page.locator('#main tr[data-row-id="perf-o-9999"]').waitFor();
++  data.commerce.data.customers.push({ ...fixture.commerce.data.customers[0], id: 'perf-c-9999' }); data.commerce.version++;
++  await page.evaluate(async () => { await window.IDDesignAPI.modules.commerce.refreshOverview(); window.IDDesignAPI.render(); });
++  assert.equal(await page.locator('#main tr[data-row-id="perf-o-9999"]').count(), 0, '新快照重新建立客户索引');
++  await writeFile(join(output, 'order-render-performance.json'), JSON.stringify(metrics, null, 2));
++});

@@ -177,6 +177,9 @@ RUNTIME_FIXES_PATCH = {
     "modules/recharge/codexdaichong/runtime-fixes/manifest.json",
 }
 RUNTIME_FIXES_CORE = frozenset(RUNTIME_FIXES_PATCH | {
+    # 原版文件计数 194 -> 192（被修改的上游文件由 9 个增至 11 个），
+    # 镜像内 canary 与发布核验同步更新。
+    "deploy/recharge-core/canary.py",
     "modules/recharge/codexdaichong/prepare.mjs",
     "modules/recharge/codexdaichong/gateway.mjs",
 })

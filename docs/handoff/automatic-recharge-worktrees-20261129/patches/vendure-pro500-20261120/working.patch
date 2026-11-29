@@ -1,0 +1,1123 @@
+diff --git a/deploy/caddy/vendure.caddy b/deploy/caddy/vendure.caddy
+index e8d533f8d891b7947852646d0f297dc81769a36f..33ab365289ded2efeac1e8f50b5ac6d2630dc547 100644
+--- a/deploy/caddy/vendure.caddy
++++ b/deploy/caddy/vendure.caddy
+@@ -3,7 +3,7 @@
+ @idVendure {
+ 	method POST
+ 	remote_ip {$ID_VENDURE_SOURCE_IPS}
+-	path /api/id-business-v2/online-recharge/integrations/vendure/config /api/id-business-v2/online-recharge/integrations/vendure/verify /api/id-business-v2/online-recharge/integrations/vendure/query /api/id-business-v2/online-recharge/integrations/vendure/submit /api/id-business-v2/online-recharge/integrations/vendure/task
++	path /api/id-business-v2/online-recharge/integrations/vendure/config /api/id-business-v2/online-recharge/integrations/vendure/verify /api/id-business-v2/online-recharge/integrations/vendure/query /api/id-business-v2/online-recharge/integrations/vendure/submit /api/id-business-v2/online-recharge/integrations/vendure/reconcile /api/id-business-v2/online-recharge/integrations/vendure/task
+ }
+ log_skip @idVendure
+ handle @idVendure {
+diff --git a/deploy/website/release_test.py b/deploy/website/release_test.py
+index a13fdc5f9b37c688e290ad364cc595fe6a212615..defd654d89df95981ca1fa3b7aa480f8db5bd0a2 100644
+--- a/deploy/website/release_test.py
++++ b/deploy/website/release_test.py
+@@ -1325,14 +1325,20 @@ class WebsiteReleaseTests(unittest.TestCase):
+         receipt = hashlib.sha256(task_id.encode()).hexdigest()
+         db = Mock()
+ 
+-        def set_snapshot(tasks, valid=True):
+-            payload = json.dumps({"tasks": tasks}, separators=(",", ":"))
+-            signature = fingerprint("snapshot", json.dumps([3, payload], separators=(",", ":")))
++        def set_snapshot(tasks, valid=True, blocked_submissions=None):
++            state = {"tasks": tasks}
++            if blocked_submissions is not None:
++                state["blockedSubmissions"] = blocked_submissions
++            payload = json.dumps(state, separators=(",", ":"))
++            purpose = "snapshot-with-blocked-submissions" if blocked_submissions else "snapshot"
++            signature = fingerprint(purpose, json.dumps([3, payload], separators=(",", ":")))
+             db.execute.return_value.fetchone.return_value = (3, payload, signature if valid else "e" * 64)
+ 
+         with patch.object(vendure_admission, "run", return_value=key.hex().encode()):
+             set_snapshot([task])
+             vendure_admission.require_reviewed_receipt(db, receipt)
++            set_snapshot([task], blocked_submissions=["a" * 64])
++            vendure_admission.require_reviewed_receipt(db, receipt)
+             with self.assertRaisesRegex(remote.ReleaseError, "gateway_retry_receipt_missing"):
+                 vendure_admission.require_reviewed_receipt(db, "f" * 64)
+             for tasks, error in (
+diff --git a/deploy/website/vendure_admission.py b/deploy/website/vendure_admission.py
+index df3a4aa81ccb6325be18ebfff6eb80ef6d09c95b..2112aec0b1f22dbdaece29cd89fd8d85dccff0f7 100644
+--- a/deploy/website/vendure_admission.py
++++ b/deploy/website/vendure_admission.py
+@@ -109,8 +109,10 @@ def require_reviewed_receipt(db, receipt):
+         return hmac.new(key, (purpose + "\0" + value).encode(), hashlib.sha256).hexdigest()
+ 
+     snapshot = json.dumps([revision, payload], ensure_ascii=False, separators=(",", ":"))
+-    require(hmac.compare_digest(integrity, fingerprint("snapshot", snapshot)), "gateway_retry_snapshot_mismatch")
+-    tasks = json.loads(payload)["tasks"]
++    state = json.loads(payload)
++    purpose = "snapshot-with-blocked-submissions" if state.get("blockedSubmissions") else "snapshot"
++    require(hmac.compare_digest(integrity, fingerprint(purpose, snapshot)), "gateway_retry_snapshot_mismatch")
++    tasks = state["tasks"]
+     matches = [task for task in tasks if hashlib.sha256(task["id"].encode()).hexdigest() == receipt]
+     require(len(matches) == 1, "gateway_retry_receipt_missing")
+     task, = matches
+diff --git a/docs/CORE_RECHARGE_RESTORE_20261107.md b/docs/CORE_RECHARGE_RESTORE_20261107.md
+index 5569fbf6541c96f20d8c046024011fc23fd4a378..5d75c8c8f9d66e071d21f082b8b63973e1343cdb 100644
+--- a/docs/CORE_RECHARGE_RESTORE_20261107.md
++++ b/docs/CORE_RECHARGE_RESTORE_20261107.md
+@@ -81,3 +81,9 @@
+ - 历史任务和账单继续保留。对已经核对未扣款且未开通的失败，可在商城任务服务的原有私有配置中登记原回执编号 `approvedRetryTaskIds`，未配置时不开放。只接受同一回执可验证的执行前选路或取卡拒绝，已存在原执行任务或结果未知的回执不适用。
+ - 客户重新查询、验码后主动提交。商城转发原失败回执编号，网关重新向原服务验码，确认码可用且套餐相同才创建一次新的外围任务。新任务创建后，旧回执仍可按原编号查询，同一批准不能再次使用。
+ - 正式发布时，将已审核旧回执编号的 SHA-256 传给网站发布流程的 `vendure_retry_receipt_sha256`。同一发布锁内先核对原网关、签名回执和无在途任务，再更新网站与网关。网关回读新版本、单笔审批、旧任务数量和原执行进程身份，确认执行器继续轮询后恢复入口。网站、商城后端及商城网关分别核验运行版本。线上验收只查询旧回执和码状态，实际充值由持码客户发起。
++
++### 受理结果不明的回执恢复
++
++- 商城提交可持久携带 UUID 格式的 `submissionId`。普通码的 `/reconcile` 只接受已受信的商城服务请求，在同一队列写入边界确认原提交未受理并持久封住原尝试。旧商城锁没有编号时，封住该码所有无编号的旧提交。已有任务时，只有与当前已批准重试的原失败回执完全一致且本次未受理才允许封住新尝试。只有收到 `fenced: true` 且商城回执版本仍匹配时，才允许原码恢复到客户重新确认的状态。超时、无回执或仅查无码任务均不可当作成功证据。
++- 合作方回执在 ID 后台用原 `RA-` 码核对。已受理的队列任务禁止按未受理撤销。安全撤销会使原授权链接失效，晚到的旧提交也会被拒绝。明确失败后仍须核对原任务、执行器锁和扣款状态，再允许客户主动开启重试。
++- 发布顺序为 ID 网关及 Caddy 先行，商城后端随后切换。队列首次写入撤销标记后会使用兼容新版本的签名格式。旧网关无法读取此快照，回滚时须选用可读取撤销记录的版本，保留原库和回执。
+diff --git a/frontend/local-data.js b/frontend/local-data.js
+index d3392b34b751f16ebb0b2d2bac040360cf072bf7..0c86682427836e9d9698aedc57f64b37a17cdfa3 100644
+--- a/frontend/local-data.js
++++ b/frontend/local-data.js
+@@ -660,7 +660,7 @@
+     rechargeCodeAction: (command) => write(['recharge-codes'], () => request('recharge-codes', command, 'POST')),
+     rechargePartnerAction: (command) => write(
+       command.action === 'issue' ? ['recharge-partners', 'recharge-codes'] : ['recharge-partners'],
+-      () => request('recharge-partners', command, 'POST', { writeTimeout: 35_000 })),
++      () => request('recharge-partners', command, 'POST', { writeTimeout: 35_000, stepUp: command.action === 'rotate' })),
+     orderCompletion: (params) => request('order-completion' + (params ? '?' + new URLSearchParams(params) : '')),
+     saveOrderCompletion: (command) => write(command.action === 'record-apple-payment' ? ['commerce', 'appleBalance'] : ['commerce'],
+       () => request('order-completion', command, 'POST')),
+diff --git a/frontend/operations-prototype.js b/frontend/operations-prototype.js
+index c046adb8708de82e2b7c0500d582c0c92f0f5d47..628783ea3468fc8471709ae4a6baf2f7a407d454 100644
+--- a/frontend/operations-prototype.js
++++ b/frontend/operations-prototype.js
+@@ -771,7 +771,7 @@
+     toolbar.append(trigger);
+   }
+   function openStorefrontReview(trigger) {
+-    openDrawer('商城充值回执', '当执行器的待人工确认列表为空，但商城仍显示待核对时，用原兑换码查询。',
++    openDrawer('商城充值回执', '查询商城或合作方原兑换码，核对需人工处理的充值回执。',
+       `<form class="drawer-form" id="storefront-recharge-review" autocomplete="off">
+         ${field('商城兑换码', 'storefront-review-code',
+           input('storefront-review-code', '', 'required maxlength="64" spellcheck="false" data-no-draft'), true)}
+@@ -820,11 +820,13 @@
+         if (lifecycle.signal.aborted) return;
+         receipt = result.receipt;
+         release.hidden = !receipt?.canRelease;
++        release.textContent = receipt?.awaitingAdmission ? '撤销旧授权' : '解除商城锁定';
+         if (!receipt) {
+           status.textContent = '未找到该码的商城回执。若仍待核对，请查看执行器的人工确认记录。';
+           return;
+         }
+         const label = receipt.released ? '已解除商城锁定。请让客户用原兑换码重新查询。'
++          : receipt.awaitingAdmission ? '尚未查到执行任务。请核对扣款和订阅状态后撤销旧授权。'
+           : receipt.canRelease ? '原任务已失败。请先核对扣款、订阅和执行器人工锁。'
+           : ({ queued: '商城任务正在等待执行。', running: '商城任务执行中。', succeeded: '商城任务已开通。',
+               failed: '商城任务已失败。', awaiting_review: '商城回执待核对。' }[receipt.status] || '商城回执暂不可处理。');
+@@ -844,7 +846,11 @@
+       if (!receipt?.canRelease) return;
+       const code = inputNode.value.trim();
+       const { id, updatedAt } = receipt;
+-      confirmAction('解除商城锁定', '确认已核对这笔原任务未扣款、未开通。解除后客户可用原码重新提交，原记录会保留。',
++      const title = receipt.awaitingAdmission ? '撤销旧授权' : '解除商城锁定';
++      const confirmation = receipt.awaitingAdmission
++        ? '确认本笔请求未扣款、未开通。撤销后客户可用原码重新发起，原记录会保留。'
++        : '确认已核对这笔原任务未扣款、未开通。解除后客户可用原码重新提交，原记录会保留。';
++      confirmAction(title, confirmation,
+         () => run('release', code, { id, updatedAt, verifiedNoChargeOrActivation: true }), '确认解除');
+     });
+   }
+diff --git a/frontend/recharge-partner-authorize.js b/frontend/recharge-partner-authorize.js
+index 8319ecf1c93cdb3bb2dbb03e313d57b839c8a822..48fe541844103f1cb03918b4af5149565bce4641 100644
+--- a/frontend/recharge-partner-authorize.js
++++ b/frontend/recharge-partner-authorize.js
+@@ -18,7 +18,7 @@
+     awaiting_review: '结果待核对，请查询原请求，避免重复提交。',
+     expired: '授权已过期，请回原网站重新发起。'
+   };
+-  const plans = { plus: 'Plus', pro_5x: 'Pro 100', pro_20x: 'Pro 200' };
++  const plans = { plus: 'Plus', pro_5x: 'Pro 100', pro_20x: 'Pro 200', pro500: 'Pro 500' };
+   let submitting = false;
+   let busy = false;
+   let uncertain = false;
+diff --git a/frontend/recharge-partners.mjs b/frontend/recharge-partners.mjs
+index 29f7b3c33ba7c242b62298387ec0920cd3aad7f9..961c68d2147d51c5c2747a74c272746000e013cf 100644
+--- a/frontend/recharge-partners.mjs
++++ b/frontend/recharge-partners.mjs
+@@ -2,7 +2,7 @@ export function createPage(A, definition) {
+   const D = window.IDLocalData;
+   const e = A.esc;
+   const pageId = definition.id;
+-  const planNames = { plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200' };
++  const planNames = { plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500' };
+   const defaults = () => ({ name: '', partnerId: '', plan: 'plus', count: '1', page: 1 });
+   const operations = new Map();
+   let active, data, draft = defaults();
+@@ -86,8 +86,11 @@ export function createPage(A, definition) {
+       { id: 'id', label: '合作方编号', class: 'recharge-partner-id-cell', long: true, render: row => `<span class="mono">${e(row.id)}</span>` },
+       { id: 'state', label: '凭证状态', mobileSummary: true, render: row =>
+         `<span class="tag${row.disabledAt ? '' : ' success'}">${row.disabledAt ? '已停用' : '已启用'}</span>` },
+-      { id: 'actions', label: '操作', action: true, render: row => !row.disabledAt ?
+-        A.button('停用', 'recharge-partner-disable', '', '', `data-partner-id="${e(row.id)}"`) : '' }
++      { id: 'actions', label: '操作', action: true, render: row => {
++        const attrs = `data-partner-id="${e(row.id)}"`;
++        return A.button(row.disabledAt ? '换钥后启用' : '更换密钥', 'recharge-partner-rotate', '', '', attrs) +
++          (row.disabledAt ? '' : A.button('停用', 'recharge-partner-disable', '', '', attrs));
++      } }
+     ], data.partners, '', '充值 API 合作方', { title: '暂无合作方', description: '在上方填写名称，创建第一个合作方。' });
+     const partnerNames = new Map(data.partners.map(row => [row.id, row.name]));
+     const batches = data.batches.map(row => ({ ...row, partnerName: partnerNames.get(row.partnerId) || row.partnerId }));
+@@ -139,7 +142,7 @@ export function createPage(A, definition) {
+   }
+ 
+   function setBusy(view, value) {
+-    for (const control of view.host.querySelectorAll('form :is(input, select, button), [data-action="recharge-partner-disable"]'))
++    for (const control of view.host.querySelectorAll('form :is(input, select, button), [data-action="recharge-partner-disable"], [data-action="recharge-partner-rotate"]'))
+       control.disabled = value;
+   }
+ 
+@@ -154,8 +157,8 @@ export function createPage(A, definition) {
+       const result = await D.rechargePartnerAction({ ...command, operationId: operations.get(fingerprint) });
+       operations.delete(fingerprint);
+       if (active !== view) return;
+-      if (command.action === 'create') {
+-        view.host.querySelector('[name="name"]').value = draft.name = '';
++      if (command.action === 'create' || command.action === 'rotate') {
++        if (command.action === 'create') view.host.querySelector('[name="name"]').value = draft.name = '';
+         if (result.apiKey) {
+           const reveal = view.host.querySelector('[data-partner-secret]');
+           reveal.querySelector('input').value = result.apiKey;
+@@ -163,7 +166,7 @@ export function createPage(A, definition) {
+           reveal.hidden = false;
+           draft.partnerId = result.partner.id;
+         } else {
+-          feedback(view, '合作方已创建。若尚未复制密钥，可停用该凭证后重新创建。');
++          feedback(view, '操作已保存。若未收到密钥，请刷新后使用「更换密钥」。');
+         }
+       }
+       if (command.action === 'issue') draft.page = 1;
+@@ -217,6 +220,13 @@ export function createPage(A, definition) {
+       } else if (action === 'recharge-partner-codes') {
+         const batch = data.batches.find(row => row.id === node.dataset.batchId);
+         if (batch) void A.copyText(batch.codes.join('\n'));
++      } else if (action === 'recharge-partner-rotate') {
++        const partner = data.partners.find(row => row.id === node.dataset.partnerId);
++        const verb = partner?.disabledAt ? '重新启用并换发' : '更换';
++        if (partner && window.confirm(`确认${verb} ${partner.name} 的 API 密钥？旧密钥将失效，已发兑换码和历史任务仍归此合作方。`)) {
++          clearSecret(view);
++          void save(view, { action: 'rotate', partnerId: partner.id });
++        }
+       } else if (action === 'recharge-partner-disable') {
+         const partner = data.partners.find(row => row.id === node.dataset.partnerId);
+         if (partner && window.confirm(`停用 ${partner.name} 的 API 凭证？已受理的任务会继续处理。`)) {
+diff --git a/modules/recharge/vendure/admission.mjs b/modules/recharge/vendure/admission.mjs
+index 4770b9487463e81f8fa65692e4a3bb1829ba8988..e528937fb20fbdaee6d8ba593876173c1e3f66ec 100644
+--- a/modules/recharge/vendure/admission.mjs
++++ b/modules/recharge/vendure/admission.mjs
+@@ -15,7 +15,8 @@ const route = '/lookup';
+ const issueRoute = '/issue';
+ const historicalCodePattern = /^KC-[A-F0-9]{28}$/;
+ const supportedPlans = new Map([
+-  ['plus', 'plus'], ['pro100', 'pro_5x'], ['pro_5x', 'pro_5x'], ['pro200', 'pro_20x'], ['pro_20x', 'pro_20x']
++  ['plus', 'plus'], ['pro100', 'pro_5x'], ['pro_5x', 'pro_5x'], ['pro200', 'pro_20x'], ['pro_20x', 'pro_20x'],
++  ['pro500', 'pro500']
+ ]);
+ 
+ export function storefrontRechargePlan(plan) {
+diff --git a/modules/recharge/vendure/isolated-task-store.mjs b/modules/recharge/vendure/isolated-task-store.mjs
+index b86cd34e7192297537ae05cbdd0e52ae1ecb4cce..128e8f0dabf38cd5d10256fca3dbabee0367ccc0 100644
+--- a/modules/recharge/vendure/isolated-task-store.mjs
++++ b/modules/recharge/vendure/isolated-task-store.mjs
+@@ -32,8 +32,9 @@ export function openIsolatedRechargeStore({ file, storageKey }) {
+   const key = Buffer.from(storageKey);
+   const fingerprint = (purpose, value) =>
+     createHmac('sha256', key).update(purpose).update('\0').update(value).digest('hex');
+-  const integrity = (revision, payload) =>
+-    fingerprint('snapshot', JSON.stringify([revision, payload]));
++  // After reconciliation, older processes must not open this snapshot and write without the fences.
++  const integrity = (revision, payload, fenced) =>
++    fingerprint(fenced ? 'snapshot-with-blocked-submissions' : 'snapshot', JSON.stringify([revision, payload]));
+ 
+   try {
+     db.exec(`
+@@ -59,20 +60,16 @@ export function openIsolatedRechargeStore({ file, storageKey }) {
+     );
+     function load() {
+       const row = read.get();
+-      if (
+-        !row ||
+-        !Number.isSafeInteger(row.revision) ||
+-        !/^[a-f0-9]{64}$/.test(row.integrity) ||
+-        !timingSafeEqual(
+-          Buffer.from(row.integrity, 'hex'),
+-          Buffer.from(integrity(row.revision, row.payload), 'hex')
+-        )
+-      ) {
++      if (!row || !Number.isSafeInteger(row.revision) || !/^[a-f0-9]{64}$/.test(row.integrity))
+         throw new Error('隔离任务库校验失败，请核对原存储与密钥');
+-      }
+       const state = JSON.parse(row.payload);
+-      if (!Array.isArray(state?.tasks) || !Array.isArray(state.nonces))
++      if (!Array.isArray(state?.tasks) || !Array.isArray(state.nonces) ||
++          (state.blockedSubmissions !== undefined && (!Array.isArray(state.blockedSubmissions) ||
++            !state.blockedSubmissions.every(ref => typeof ref === 'string' && /^[a-f0-9]{64}$/.test(ref)))))
+         throw new Error('隔离任务库结构无效');
++      if (!timingSafeEqual(Buffer.from(row.integrity, 'hex'),
++          Buffer.from(integrity(row.revision, row.payload, Boolean(state.blockedSubmissions?.length)), 'hex')))
++        throw new Error('隔离任务库校验失败，请核对原存储与密钥');
+       return { revision: row.revision, state };
+     }
+     load();
+@@ -84,7 +81,8 @@ export function openIsolatedRechargeStore({ file, storageKey }) {
+         const revision = expectedRevision + 1;
+         const payload = JSON.stringify(state);
+         // One SQLite statement commits the reservation, lease or result and its nonce together.
+-        const result = write.run(revision, payload, integrity(revision, payload), expectedRevision);
++        const signature = integrity(revision, payload, Boolean(state.blockedSubmissions?.length));
++        const result = write.run(revision, payload, signature, expectedRevision);
+         if (result.changes !== 1) throw new Error('隔离任务库版本已变化，请重新读取');
+         return revision;
+       },
+diff --git a/modules/recharge/vendure/loopback-bridge.mjs b/modules/recharge/vendure/loopback-bridge.mjs
+index e358f8772593dfb523cc365a172d4ed7ead29ff2..f387604093a0a10a2793c0a3e45509ea885af3d1 100644
+--- a/modules/recharge/vendure/loopback-bridge.mjs
++++ b/modules/recharge/vendure/loopback-bridge.mjs
+@@ -15,7 +15,8 @@ const vendureFields = new Map([
+   ['config', []],
+   ['verify', ['code']],
+   ['query', ['code']],
+-  ['submit', ['code', 'session', 'afterFailedTask']],
++  ['submit', ['code', 'session', 'afterFailedTask', 'submissionId']],
++  ['reconcile', ['code', 'submissionId', 'afterFailedTask']],
+   ['task', ['id', 'taskToken']]
+ ]);
+ const progressLabels = new Map([
+@@ -182,6 +183,7 @@ export function createLoopbackVendureRechargeBridge({
+   let revision = loaded?.revision;
+   let tasks = new Map((loaded?.state.tasks ?? []).map((task) => [task.id, task]));
+   let nonces = new Map(loaded?.state.nonces ?? []);
++  let blockedSubmissions = new Set(loaded?.state.blockedSubmissions ?? []);
+   const legacy = indexLegacyReceipts(legacyReceipts, tasks, registry);
+   // The authorization never enters the durable snapshot, even during a failed commit.
+   const sessions = new Map();
+@@ -249,6 +251,19 @@ export function createLoopbackVendureRechargeBridge({
+       ));
+   }
+ 
++  function approvedFailure(task) {
++    return (task?.status === 'failed' && Boolean(task.retryReview)) ||
++      (isReviewed(task?.id) && rejectedBeforeExecution(task));
++  }
++
++  function blockSubmission(ref) {
++    if (!blockedSubmissions.has(ref)) commit(tasks, nonces, new Set(blockedSubmissions).add(ref));
++  }
++
++  function submissionRef(codeRef, partition, id) {
++    return fingerprint('submission', JSON.stringify([codeRef, partition, id ?? null]));
++  }
++
+   function reviewableFailure(task) {
+     return rejectedBeforeExecution(task) || Boolean(
+       ['failed', 'awaiting_review'].includes(task.status) && upstreamJobPattern.test(task.upstreamJobId ?? '')
+@@ -257,11 +272,26 @@ export function createLoopbackVendureRechargeBridge({
+ 
+   async function handleStorefrontReview(action, body, res) {
+     const code = storefrontRechargeCode(body.code);
+-    if (!code) return send(res, 400, {});
++    const { partnerId, requestId } = body;
++    if (!code || ((partnerId !== undefined || requestId !== undefined) &&
++        (!rechargePartnerIdPattern.test(partnerId ?? '') || !rechargeRequestIdPattern.test(requestId ?? ''))))
++      return send(res, 400, {});
+     const codeRef = fingerprint('code', code);
+     const latest = () => [...tasks.values()].findLast(task => task.codeRef === codeRef);
+     const task = latest();
+-    if (!task || task.partnerId || legacy.byCode.has(codeRef)) return send(res, 404, {});
++    const sameRequest = task?.partnerId === partnerId && (!partnerId || task?.partnerRequestId === requestId);
++    if (action === 'review-fence') {
++      if (!partnerId || typeof body.actorId !== 'string' || !body.actorId || body.actorId.length > 128)
++        return send(res, 400, {});
++      if (legacy.byCode.has(codeRef) ||
++          [...tasks.values()].some(task => task.partnerId === partnerId && task.partnerRequestId === requestId))
++        return send(res, 200, { fenced: false });
++      // This write competes with submit's final synchronous queue commit. The other process may
++      // update its authorization record only after this acknowledgement has been persisted.
++      blockSubmission(submissionRef(codeRef, partnerId, requestId));
++      return send(res, 200, { fenced: true });
++    }
++    if (!task || !sameRequest || legacy.byCode.has(codeRef)) return send(res, 404, {});
+     const view = row => ({
+       ...taskView(row),
+       upstreamJobId: row.upstreamJobId,
+@@ -276,7 +306,7 @@ export function createLoopbackVendureRechargeBridge({
+     if (task.retryReview?.previousVersion === body.updatedAt) return send(res, 200, view(task));
+     if (task.retryReview || taskView(task).updatedAt !== body.updatedAt) return send(res, 409, {});
+ 
+-    const admitted = await lookupAdmission(code, body.clientIp);
++    const admitted = await lookupAdmission(code, body.clientIp, partnerId);
+     if (closed || needsRecovery) return send(res, 503, {});
+     if (latest() !== task || issuing.has(codeRef) ||
+         admitted?.status !== 'available' || admitted.plan !== task.plan) return send(res, 409, {});
+@@ -290,12 +320,13 @@ export function createLoopbackVendureRechargeBridge({
+     return send(res, 200, view(reviewed));
+   }
+ 
+-  function commit(nextTasks, nextNonces = nonces) {
++  function commit(nextTasks, nextNonces = nonces, nextBlockedSubmissions = blockedSubmissions) {
+     if (store) {
+       try {
+         revision = store.commit(revision, {
+           tasks: [...nextTasks.values()],
+-          nonces: [...nextNonces]
++          nonces: [...nextNonces],
++          blockedSubmissions: [...nextBlockedSubmissions]
+         });
+       } catch (error) {
+         try {
+@@ -313,6 +344,7 @@ export function createLoopbackVendureRechargeBridge({
+     const previous = tasks;
+     tasks = nextTasks;
+     nonces = nextNonces;
++    blockedSubmissions = nextBlockedSubmissions;
+     for (const [id, listeners] of progressListeners) {
+       const task = tasks.get(id);
+       if (task && (task.progress?.version !== previous.get(id)?.progress?.version || task.status !== previous.get(id)?.status))
+@@ -376,22 +408,41 @@ export function createLoopbackVendureRechargeBridge({
+     const sameOwner = task => !task || task.partnerId === partnerId;
+     const differentOwner = () => send(res, 400, { reason: 'storefront_code_not_admitted' });
+     const recover = task => task && (useAdmission || task.status !== 'failed' || legacy.byCode.has(codeRef));
+-    // A reviewed failure is tied to this exact receipt, not every failure of the code.
+-    const approvedFailure = task => useAdmission && (
+-      (task?.status === 'failed' && Boolean(task.retryReview)) ||
+-      (isReviewed(task?.id) && rejectedBeforeExecution(task))
+-    );
++    const submissionId = partnerId ? body.requestId : body.submissionId;
++    const ref = submissionRef(codeRef, partnerId || storefrontChannel || '', submissionId);
++    const isBlocked = () => blockedSubmissions.has(ref);
++    const rejected = () => send(res, 200, { rejected: true, ...(partnerId && { fenced: true }) });
+     let prior = lastTask();
+     if (!sameOwner(prior)) return differentOwner();
+     const checkedTaskId = prior?.id;
+     const explicitRetry = body.afterFailedTask !== undefined;
+-    const canCheckRetry = () => approvedFailure(prior) && (action !== 'submit' || body.afterFailedTask === prior.id);
++    // Reconciliation and the final submit check have no await between their decision and commit.
++    // Old storefront deliveries without an ID share a separate fence from new identified attempts.
++    if (action === 'reconcile') {
++      if (!useAdmission || !nativeCode ||
++          (submissionId !== undefined && (typeof submissionId !== 'string' || !taskIdPattern.test(submissionId))) ||
++          (explicitRetry && (typeof body.afterFailedTask !== 'string' || !taskIdPattern.test(body.afterFailedTask))))
++        return send(res, 400, {});
++      if (isBlocked()) return send(res, 200, { fenced: true });
++      if (submissionId && [...tasks.values()].some(task => task.submissionRef === ref))
++        return send(res, 200, { fenced: false });
++      if (prior && (!explicitRetry || prior.id !== body.afterFailedTask || !approvedFailure(prior)))
++        return send(res, 200, { fenced: false });
++      if (explicitRetry && !prior) return send(res, 200, { fenced: false });
++      blockSubmission(ref);
++      return send(res, 200, { fenced: true });
++    }
++    const canCheckRetry = () => useAdmission && approvedFailure(prior) &&
++      (action !== 'submit' || body.afterFailedTask === prior.id);
+     if (action === 'submit') {
++      if (body.submissionId !== undefined && (typeof submissionId !== 'string' || !taskIdPattern.test(submissionId)))
++        return send(res, 400, {});
++      if (isBlocked()) return rejected();
+       if (explicitRetry && (!useAdmission || typeof body.afterFailedTask !== 'string' ||
+           !taskIdPattern.test(body.afterFailedTask))) return send(res, 400, { error: '重试回执编号无效' });
+       if (explicitRetry) {
+         const previous = tasks.get(body.afterFailedTask);
+-        if (!approvedFailure(previous) || previous.codeRef !== codeRef)
++        if (!approvedFailure(previous) || previous.codeRef !== codeRef || previous.partnerId !== partnerId)
+           return send(res, 200, { rejected: true });
+       }
+       if (recover(prior) && !canCheckRetry())
+@@ -416,6 +467,7 @@ export function createLoopbackVendureRechargeBridge({
+         admitted = await lookupAdmission(nativeCode, clientIp, partnerId);
+       } catch (error) {
+         if (action === 'submit') {
++          if (isBlocked()) return rejected();
+           const current = lastTask();
+           return send(res, 200, sameOwner(current) && recover(current) && current.id !== body.afterFailedTask &&
+             (!partnerId || current.partnerRequestId === body.requestId)
+@@ -436,6 +488,7 @@ export function createLoopbackVendureRechargeBridge({
+         record = { ...admitted, upstreamCode: nativeCode };
+     }
+     if (action === 'submit') {
++      if (isBlocked()) return rejected();
+       // Lookup yields to concurrent requests. Reuse their task before claiming this code.
+       if (recover(prior) && (!canCheckRetry() || prior.id !== checkedTaskId))
+         return send(res, 200, partnerId && prior.partnerRequestId !== body.requestId
+@@ -445,7 +498,7 @@ export function createLoopbackVendureRechargeBridge({
+       const task = projectCustomerProgress({
+         id: randomUUID(),
+         codeRef,
+-        ...(partnerId && { partnerId, partnerRequestId: body.requestId }),
++        ...(partnerId ? { partnerId, partnerRequestId: body.requestId } : submissionId && { submissionRef: ref }),
+         plan: record.plan,
+         clientIp,
+         queuedUntil: at + queuedLifetimeMs,
+@@ -461,7 +514,7 @@ export function createLoopbackVendureRechargeBridge({
+ 
+     if (!record && !prior)
+       return send(res, 400, useAdmission ? { reason: 'storefront_code_not_admitted' } : { error: '兑换码不可用' });
+-    const reviewed = approvedFailure(prior) && prior.id === checkedTaskId;
++    const reviewed = useAdmission && approvedFailure(prior) && prior.id === checkedTaskId;
+     const status = reviewed && record ? record.status : prior?.codeStatus ?? (prior
+       ? prior.status === 'succeeded'
+         ? 'used'
+@@ -572,7 +625,7 @@ export function createLoopbackVendureRechargeBridge({
+     if (closed || needsRecovery) return send(res, 503, { error: '隔离联调服务需重新读取任务库' });
+     const { url, method, headers } = req;
+     const vendure =
+-      /^\/api\/id-business-v2\/online-recharge\/integrations\/vendure\/(config|verify|query|submit|task)$/.exec(
++      /^\/api\/id-business-v2\/online-recharge\/integrations\/vendure\/(config|verify|query|submit|reconcile|task)$/.exec(
+         url
+       );
+     const worker = /^\/integrations\/recharge-worker\/(claim|progress|result)$/.exec(url);
+@@ -632,7 +685,7 @@ export function createLoopbackVendureRechargeBridge({
+       });
+     },
+     async handlePartner(req, res) {
+-      const action = /^\/(config|query|submit|task|issue|review-lookup|review-release)$/.exec(req.url)?.[1];
++      const action = /^\/(config|query|submit|task|issue|review-lookup|review-release|review-fence)$/.exec(req.url)?.[1];
+       if (!lookupAdmission || !action || req.method !== 'POST' || req.headers.origin || req.headers.cookie)
+         return send(res, 404, {});
+       if (closed || needsRecovery) return send(res, 503, {});
+@@ -640,7 +693,7 @@ export function createLoopbackVendureRechargeBridge({
+         const raw = await readBody(req, action === 'submit' ? 1_600_000 : action === 'issue' ? 131_072 : 1024);
+         if (!raw) return send(res, 413, {});
+         const body = JSON.parse(raw);
+-        if (action === 'review-lookup' || action === 'review-release')
++        if (action === 'review-lookup' || action === 'review-release' || action === 'review-fence')
+           return await handleStorefrontReview(action, body, res);
+         const { partnerId, clientIp, requestId, code, session } = body;
+         if (typeof partnerId !== 'string' || !rechargePartnerIdPattern.test(partnerId) || !isIP(clientIp ?? '') ||
+@@ -697,6 +750,7 @@ export function createLoopbackVendureRechargeBridge({
+       tasks.clear();
+       registry.clear();
+       nonces.clear();
++      blockedSubmissions.clear();
+       sessions.clear();
+       issuing.clear();
+       admissionReads.clear();
+diff --git a/server/local-business.mjs b/server/local-business.mjs
+index d2b1d74fc48ddfbd513e03bfb17edaa824a82d1f..73c2fcab4318d143e71697530f65c7d2599b40c2 100644
+--- a/server/local-business.mjs
++++ b/server/local-business.mjs
+@@ -280,6 +280,8 @@ const orderFeatureAuditLabels = {
+   recharge_code_request: '申请充值码',
+   recharge_partner_create: '发放合作方 API 凭证',
+   recharge_partner_disable: '停用合作方 API 凭证',
++  recharge_partner_rotate: '更换合作方 API 密钥',
++  recharge_partner_request_recover: '撤销未受理的合作方授权',
+   recharge_partner_issue: '发放合作方兑换码',
+   recharge_code_approve: '批准充值码申请',
+   recharge_code_reject: '驳回充值码申请',
+diff --git a/server/recharge-partner-api.mjs b/server/recharge-partner-api.mjs
+index de8fb4905e5dc76a52c67788b6d0f9466603bf0c..e38d611327a9926ca2bdcacb04bcd6e5470523fa 100644
+--- a/server/recharge-partner-api.mjs
++++ b/server/recharge-partner-api.mjs
+@@ -16,8 +16,7 @@ const keyPattern = /^(rp_[a-f0-9]{24})\.([A-Za-z0-9_-]{43})$/;
+ const codePattern = /^RA-[A-F0-9]{32}$/;
+ const operationPattern = /^[A-Za-z0-9._-]{1,120}$/;
+ const ticketPattern = /^[A-Za-z0-9_-]{43}$/;
+-const plans = new Map([['plus', 'Plus'], ['pro_5x', 'Pro 100'], ['pro_20x', 'Pro 200']]);
+-const currentPlans = new Set(['plus', 'pro100', 'pro200']);
++const currentPlans = new Set(['plus', 'pro100', 'pro200', 'pro500']);
+ const taskStates = new Set(['queued', 'running', 'succeeded', 'failed', 'awaiting_review']);
+ const stages = new Set(['started', 'processing', 'payment_details', 'paying', 'paid', 'subscription_check']);
+ const ticketLifetime = 15 * 60_000;
+@@ -76,7 +75,7 @@ function publicBatch({ id, batchNo, partnerId, plan, createdAt, codes }) {
+ }
+ 
+ function taskView(row, task, now) {
+-  const fallback = row.state === 'open' && row.expiresAt <= now ? 'expired'
++  const fallback = row.state === 'cancelled' || (row.state === 'open' && row.expiresAt <= now) ? 'expired'
+     : row.state === 'open' ? 'awaiting_authorization' : 'awaiting_review';
+   const source = task && taskStates.has(task.status) && task.plan === row.plan &&
+     Number.isFinite(Date.parse(task.updatedAt)) ? task : undefined;
+@@ -85,7 +84,7 @@ function taskView(row, task, now) {
+     id: row.id, plan: row.plan, status,
+     stage: status === 'running' ? (stages.has(source.stage) ? source.stage : 'processing') : status,
+     updatedAt: source ? time(Math.max(Date.parse(source.updatedAt), Date.parse(row.updatedAt) + 1))
+-      : status === 'expired' ? time(row.expiresAt) : row.updatedAt,
++      : row.state === 'open' && status === 'expired' ? time(row.expiresAt) : row.updatedAt,
+     ...(source?.progress && { progress: source.progress }),
+     ...(source?.accountEmail && { accountEmail: source.accountEmail }),
+     expiresAt: time(row.expiresAt)
+@@ -146,7 +145,7 @@ export function createRechargePartnerHandlers({
+     return gateway(action, input);
+   }
+   function requestTask(row, clientIp) {
+-    if (row.state === 'open') return null;
++    if (row.state !== 'claimed') return null;
+     return queue('task', { partnerId: row.partnerId, requestId: row.id, clientIp });
+   }
+   async function lookup(code, partnerId, clientIp) {
+@@ -155,8 +154,8 @@ export function createRechargePartnerHandlers({
+       throw unavailable();
+     return status || { status: 'disabled', plan: code.plan };
+   }
+-  const saveRequests = (snapshot, requests) =>
+-    store.saveFeatureDocument('recharge-partner-requests', snapshot.version, { requests });
++  const saveRequests = (snapshot, requests, audit) =>
++    store.saveFeatureDocument('recharge-partner-requests', snapshot.version, { requests }, audit);
+ 
+   function operationId(value) {
+     if (typeof value !== 'string' || !operationPattern.test(value)) throw invalid();
+@@ -174,8 +173,10 @@ export function createRechargePartnerHandlers({
+         (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin'))
+       throw new RequestError(403, 'forbidden', '请在 ID 后台操作');
+     const body = await readBody(req, ['action', 'code', 'id', 'updatedAt', 'verifiedNoChargeOrActivation']);
+-    const code = storefrontRechargeCode(body.code);
+-    if (!code || !['lookup', 'release'].includes(body.action)) throw invalid();
++    const userCode = normalizeCode(body.code);
++    const partnerCode = codePattern.test(userCode);
++    const legacy = storefrontRechargeCode(body.code);
++    if ((!partnerCode && !legacy) || !['lookup', 'release'].includes(body.action)) throw invalid();
+     const release = body.action === 'release';
+     if (release) {
+       if (actor.role !== 'super') throw new RequestError(403, 'forbidden', '请使用超级管理员账号');
+@@ -185,15 +186,48 @@ export function createRechargePartnerHandlers({
+           body.verifiedNoChargeOrActivation !== true) throw invalid();
+     }
+ 
+-    const row = await queue('review-lookup', { code });
+-    if (!row) {
+-      if (release) throw conflict('商城回执已变化，请重新查询');
+-      return json(res, 200, { receipt: null });
+-    }
++    const findLatest = (requests, partnerId) =>
++      requests?.findLast(row => row.partnerId === partnerId && row.code === userCode);
++    const owner = partnerCode ?
++      readPartners().data?.batches?.find(batch => batch.codes.some(entry => entry.code === userCode)) : null;
++    const latest = owner && findLatest(readRequests().data?.requests, owner.partnerId);
++    const code = owner?.codes.find(entry => entry.code === userCode)?.nativeCode ?? legacy;
++    const context = latest ? { code, partnerId: owner.partnerId, requestId: latest.id } : { code };
++    const reviewableRequest = latest?.state === 'claimed' || latest?.state === 'cancelled';
++    const row = partnerCode && !reviewableRequest ? null : await queue('review-lookup', context);
+     const projection = (task, canRelease = false) => ({
+       id: task.id, updatedAt: task.updatedAt, plan: task.plan, status: task.status,
+       originalTaskId: task.upstreamJobId, released: task.released, canRelease
+     });
++    if (!row && reviewableRequest) {
++      const released = latest.state === 'cancelled';
++      const view = projection({ ...requestView(latest), released }, !released && actor.role === 'super');
++      if (!release) return json(res, 200, { receipt: { ...view, awaitingAdmission: !released } });
++      if (latest.id !== body.id || (!released && latest.updatedAt !== body.updatedAt))
++        throw conflict('商城回执已变化，请重新查询');
++      if (!released) {
++        const confirmed = await queue('review-fence', { ...context, actorId: actor.id });
++        if (confirmed?.fenced !== true)
++          throw conflict('该请求已进入任务队列，请重新读取并核对原任务');
++        const snapshot = readRequests();
++        const requests = snapshot.data?.requests ?? [];
++        const current = findLatest(requests, owner.partnerId);
++        if (current?.id !== latest.id) throw conflict('商城回执已变化，请重新查询');
++        if (current.state !== 'cancelled') {
++          const cancelled = { ...current, state: 'cancelled',
++            updatedAt: time(Math.max(clock(), Date.parse(current.updatedAt) + 1)) };
++          saveRequests(snapshot, requests.map(entry => entry.id === current.id ? cancelled : entry),
++            { action: 'recharge_partner_request_recover', actor, targetId: current.id });
++          return json(res, 200, { receipt: projection({ ...requestView(cancelled), released: true }) });
++        }
++        return json(res, 200, { receipt: projection({ ...requestView(current), released: true }) });
++      }
++      return json(res, 200, { receipt: view });
++    }
++    if (!row) {
++      if (release) throw conflict('商城回执已变化，请重新查询');
++      return json(res, 200, { receipt: null });
++    }
+     if (release && (row.id !== body.id || (!row.released && row.updatedAt !== body.updatedAt)))
+       throw conflict('商城回执已变化，请重新查询');
+ 
+@@ -211,7 +245,7 @@ export function createRechargePartnerHandlers({
+       throw conflict('原任务的失败结果无法确认，暂不能解除');
+     const clientIp = readSource(req);
+     if (!clientIp) throw invalid();
+-    const reviewed = await queue('review-release', { code, id: row.id, updatedAt: body.updatedAt,
++    const reviewed = await queue('review-release', { ...context, id: row.id, updatedAt: body.updatedAt,
+       actorId: actor.id, clientIp });
+     if (!reviewed?.released)
+       throw conflict('回执已变化或兑换码仍不可用。请核对原任务和执行器的人工锁，再重新查询');
+@@ -260,6 +294,19 @@ export function createRechargePartnerHandlers({
+     if (typeof body.partnerId !== 'string' || !rechargePartnerIdPattern.test(body.partnerId)) throw invalid();
+     const partner = partners.find(row => row.id === body.partnerId);
+     if (!partner) throw notFound();
++    if (body.action === 'rotate') {
++      if (!authorizeStorefrontRelease(req))
++        throw new RequestError(403, 'SECURITY_CONFIRMATION_REQUIRED', '请先完成安全确认，再继续这项操作');
++      const rotations = partner.rotations ?? [];
++      if (rotations.includes(operation)) return json(res, 200, { partner: publicPartner(partner) });
++      const apiKey = partner.id + '.' + secret();
++      const updated = { ...partner, disabledAt: undefined, keyHash: store.rechargePartnerKeyHash(apiKey),
++        rotations: [...rotations, operation] };
++      store.saveFeatureDocument('recharge-partners', initial.version, { ...initial.data,
++        partners: partners.map(row => row.id === updated.id ? updated : row) },
++      { action: 'recharge_partner_rotate', actor, targetId: updated.id });
++      return json(res, 200, { partner: publicPartner(updated), apiKey });
++    }
+     if (body.action === 'disable') {
+       if (!partner.disabledAt) {
+         partner.disabledAt = time(clock());
+@@ -328,7 +375,7 @@ export function createRechargePartnerHandlers({
+       const row = readRequests().data?.requests?.find(row => row.id === requestId && row.partnerId === partnerId);
+       if (!row) throw notFound();
+       if (req.headers.accept === 'text/event-stream') {
+-        if (row.state === 'open' || !gateway?.watch) return json(res, 409, { code: 'stream_unavailable' });
++        if (row.state !== 'claimed' || !gateway?.watch) return json(res, 409, { code: 'stream_unavailable' });
+         const initial = await requestTask(row, clientIp);
+         if (!initial) throw notFound();
+         const abort = new AbortController();
+@@ -383,7 +430,7 @@ export function createRechargePartnerHandlers({
+       return json(res, 200, requestView(concurrent, await requestTask(concurrent, clientIp), canAuthorize));
+     }
+     const latest = requests.findLast(row => row.partnerId === partnerId && row.code === code.code);
+-    if (!partnerFor(partnerId)) throw new RequestError(401, 'invalid_api_key');
++    if (partnerFor(partnerId)?.keyHash !== partner.keyHash) throw new RequestError(401, 'invalid_api_key');
+     if (latest?.state === 'open' && latest.expiresAt > now) {
+       const updated = { ...latest, operations: [...(latest.operations ?? [latest.operation]), operation] };
+       if (updated.operations.length > 25) throw conflict('已有待授权请求，请使用原请求编号');
+@@ -391,8 +438,9 @@ export function createRechargePartnerHandlers({
+       return json(res, 200, requestView(updated, null, true));
+     }
+     const retry = inventoryStatus.reason === 'verified_retry_available' && inventoryStatus.task?.status === 'failed' &&
+-      latest?.afterFailedTask !== inventoryStatus.task.id;
+-    if (inventoryStatus.status !== 'available' || (latest && latest.state !== 'open' && !retry))
++      (latest?.state === 'cancelled' || latest?.afterFailedTask !== inventoryStatus.task.id);
++    if (inventoryStatus.status !== 'available' ||
++        (latest && latest.state !== 'open' && latest.state !== 'cancelled' && !retry))
+       throw conflict('兑换码暂不可创建新请求');
+     // These reads and the compare-and-swap are synchronous. No disabled partner can create
+     // a request while awaiting a gateway reply.
+@@ -419,7 +467,7 @@ export function createRechargePartnerHandlers({
+     if (!row || !timingSafeEqual(Buffer.from(store.rechargePartnerTicket(row.id)), Buffer.from(ticket))) throw notFound();
+     const partner = partnerFor(row.partnerId);
+     const now = clock();
+-    if (row.expiresAt <= now) throw new RequestError(410, 'expired', row.state === 'open'
++    if (row.expiresAt <= now || row.state === 'cancelled') throw new RequestError(410, 'expired', row.state === 'open'
+       ? '此授权已过期，请回原网站重新发起' : '此授权链接已过期，请回原网站查询进度');
+     if (row.state !== 'open')
+       return json(res, 200, { ...requestView(row, await requestTask(row, clientIp)), partner: partner?.name });
+@@ -452,8 +500,10 @@ export function createRechargePartnerHandlers({
+       task = await queue('submit', { partnerId: row.partnerId, code: code.nativeCode, clientIp,
+         requestId: row.id, session, afterFailedTask: row.afterFailedTask });
+     } catch {
+-      // The queue may have committed. Only reads can recover an ambiguous submit.
++      // Keep the claim until a task read or a confirmed, persisted withdrawal resolves it.
+     }
++    if (task?.fenced === true)
++      throw new RequestError(410, 'expired', '此授权已撤销，请回原网站重新发起');
+     if (task?.rejected === true) {
+       const pending = readRequests();
+       const pendingRows = pending.data?.requests ?? [];
+diff --git a/test/recharge-partner-api.test.mjs b/test/recharge-partner-api.test.mjs
+index 916f519e62bf38ead48e5d92cb7ca0e2346cbc09..3efe99571e165d670c1308d3d1d429458ba0feca 100644
+--- a/test/recharge-partner-api.test.mjs
++++ b/test/recharge-partner-api.test.mjs
+@@ -11,7 +11,7 @@ import { rechargePartnerGateway } from '../server/recharge-partner-gateway.mjs';
+ import { readProgressStream } from '../modules/recharge/vendure/progress-stream.mjs';
+ import {
+   commitPartnerIssue, createStorefrontAdmissionClient, listenPrivateRechargeSocket, listenStorefrontAdmission,
+-  moyaoRechargeChannel, partnerTaskDirectoryName, partnerTaskSocketName, storefrontAdmissionSocketName
++  moyaoRechargeChannel, partnerTaskDirectoryName, partnerTaskSocketName, storefrontAdmissionSocketName, storefrontRechargePlan
+ } from '../modules/recharge/vendure/admission.mjs';
+ import {
+   createLoopbackVendureRechargeBridge, rechargeWorkerPrefix, signRechargeWorkerRequest, vendureRechargePrefix
+@@ -27,7 +27,7 @@ const vendureKey = 'only-synthetic-legacy-gateway-credential';
+ const workerSecret = 'only-synthetic-worker-signing-credential';
+ const copies = value => structuredClone(value);
+ 
+-async function fixture(t) {
++async function fixture(t, stock = nativeCodes.map(code => ({ code, plan: 'plus' }))) {
+   const documents = new Map();
+   const keyDigests = new Map();
+   const read = name => copies(documents.get(name) ?? { version: 0, data: null });
+@@ -57,7 +57,6 @@ async function fixture(t) {
+     }
+   };
+   let now = Date.now();
+-  const stock = nativeCodes.map(code => ({ code, plan: 'plus' }));
+   const originalTasks = new Map();
+   const nativeHolds = new Set();
+   let beforeNativeLookup;
+@@ -66,7 +65,8 @@ async function fixture(t) {
+     get: async path => ({ task: originalTasks.get(path.split('/').at(-1)) }),
+     async verifyStorefrontCode(code) {
+       await beforeNativeLookup?.(code);
+-      return stock.some(row => row.code === code) ? { plan: 'plus',
++      const item = stock.find(row => row.code === code);
++      return item ? { plan: storefrontRechargePlan(item.plan),
+         ...(nativeHolds.has(code)
+           ? { status: 'reserved', reason: 'manual_review_required' }
+           : { status: 'available' })
+@@ -99,11 +99,12 @@ async function fixture(t) {
+     bridge.close();
+     await Promise.all([server, partnerServer].map(listener => new Promise(resolve => listener.close(resolve))));
+   });
+-  let loseResponse = false, maintenance = false, rejectSubmit = false;
++  let loseResponse = false, maintenance = false, rejectSubmit = false, beforePartnerSubmit;
+   const address = listener => 'http://127.0.0.1:' + listener.address().port;
+   const gateway = async (action, data) => {
+     if (action === 'config' && maintenance) return { maintenance: true };
+     if (action === 'submit' && rejectSubmit) return { rejected: true };
++    if (action === 'submit') await beforePartnerSubmit?.();
+     const res = await fetch(address(partnerServer) + '/' + action, {
+       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+     });
+@@ -145,6 +146,7 @@ async function fixture(t) {
+     }),
+     rejectSubmit: flag => { rejectSubmit = flag; },
+     onNativeLookup: fn => { beforeNativeLookup = fn; },
++    onPartnerSubmit: fn => { beforePartnerSubmit = fn; },
+     loseResponse: flag => { loseResponse = flag; },
+     admin: (body, headers) => call('/admin', body, { origin: publicOrigin, ...headers }),
+     api: (key, path, body, operation) => call(partnerApiPrefix + path, body, {
+@@ -222,11 +224,11 @@ test('an already unlocked original failure can be reviewed in ID and retried onc
+   assert.equal((await f.storefrontReview({ ...lookup, code: uncertainCode })).body.receipt.canRelease, false);
+ });
+ 
+-async function enrollment(f, name, count = 1) {
++async function enrollment(f, name, count = 1, plan = 'plus') {
+   const result = await f.admin({ action: 'create', name, operationId: 'create-' + name });
+   assert.equal(result.status, 201);
+   const { partner, apiKey } = result.body;
+-  const issue = { action: 'issue', partnerId: partner.id, plan: 'plus', count, operationId: 'issue-' + name };
++  const issue = { action: 'issue', partnerId: partner.id, plan, count, operationId: 'issue-' + name };
+   const allocated = await f.admin(issue);
+   assert.equal(allocated.status, 201, JSON.stringify(allocated.body));
+   assert.deepEqual((await f.admin(issue)).body, allocated.body);
+@@ -238,6 +240,124 @@ const authorizationInput = request => {
+   return { id, ticket };
+ };
+ 
++test('partner Pro500 issuance reserves only matching stock and carries the code-bound plan through authorization', async t => {
++  const [plus, pro200, pro500] = nativeCodes;
++  const f = await fixture(t, [{ code: plus, plan: 'plus' }, { code: pro200, plan: 'pro200' },
++    { code: pro500, plan: 'pro500' }]);
++  const partner = await enrollment(f, 'pro500-partner', 1, 'pro500');
++  const [code] = partner.codes;
++  assert.deepEqual(f.documents.get('recharge-codes').data.partnerReservedCodes, [pro500]);
++  assert.equal((await f.admin({ action: 'issue', partnerId: partner.id, plan: 'pro500', count: 1,
++    operationId: 'pro500-exhausted' })).status, 409);
++  assert.equal((await f.legacy('verify', { code: pro500 })).status, 400);
++  assert.deepEqual((await f.api(partner.apiKey, '/codes/verify', { code })).body,
++    { plan: 'pro500', status: 'available' });
++  const created = await f.api(partner.apiKey, '/redemptions', { code }, 'pro500-order');
++  assert.equal(created.status, 201);
++  const ticket = authorizationInput(created.body);
++  assert.equal((await f.authorize(ticket)).body.plan, 'pro500');
++  assert.equal((await f.worker('claim')).body.task, null);
++  assert.equal((await f.authorize({ ...ticket, session })).body.status, 'queued');
++  const task = (await f.worker('claim')).body.task;
++  assert.equal(task.executionCode, pro500);
++  assert.equal(task.plan, 'pro500');
++  assert.equal((await f.api(partner.apiKey, '/codes/query', { code })).body.task.plan, 'pro500');
++});
++
++test('a confirmed unadmitted authorization stays fenced even when the old submit reaches the queue late', async t => {
++  const f = await fixture(t);
++  const { apiKey, codes: [code] } = await enrollment(f, 'protected-recovery');
++  const initial = (await f.api(apiKey, '/redemptions', { code }, 'initial')).body;
++  const ticket = authorizationInput(initial);
++  const arrived = Promise.withResolvers();
++  const gate = Promise.withResolvers();
++  f.onPartnerSubmit(() => { arrived.resolve(); return gate.promise; });
++  const originalSubmit = f.authorize({ ...ticket, session });
++  await arrived.promise;
++  f.advance(24 * 60 * 60_000);
++  try {
++    const route = { action: 'lookup', code };
++    const { receipt } = (await f.storefrontReview(route)).body;
++    assert.equal(receipt.id, initial.id);
++    assert.equal(receipt.awaitingAdmission, true);
++    assert.equal(receipt.canRelease, true);
++    const confirm = { action: 'release', code, id: receipt.id, updatedAt: receipt.updatedAt,
++      verifiedNoChargeOrActivation: true };
++    assert.equal((await f.storefrontReview(confirm, { 'x-test-role': 'admin' })).status, 403);
++    const recovered = await f.storefrontReview(confirm);
++    assert.equal(recovered.body.receipt.released, true);
++    assert.deepEqual(await f.storefrontReview(confirm), recovered);
++  } finally {
++    f.onPartnerSubmit(undefined);
++    gate.resolve();
++  }
++  assert.equal((await originalSubmit).status, 410);
++  assert.equal((await f.worker('claim')).body.task, null);
++  assert.equal((await f.authorize(ticket)).status, 410);
++  assert.equal((await f.api(apiKey, '/codes/query', { code })).body.task.status, 'expired');
++
++  const retry = (await f.api(apiKey, '/redemptions', { code }, 'retry')).body;
++  assert.notEqual(retry.id, initial.id);
++  assert.equal((await f.authorize({ ...authorizationInput(retry), session })).body.status, 'queued');
++  assert.equal((await f.api(apiKey, '/redemptions/' + initial.id)).body.status, 'expired');
++});
++
++test('recovery cannot withdraw a queued request and the administrator can review its confirmed failure', async t => {
++  const f = await fixture(t);
++  const { apiKey, codes: [code] } = await enrollment(f, 'confirmed-failure');
++  const request = (await f.api(apiKey, '/redemptions', { code }, 'initial')).body;
++  const ticket = authorizationInput(request);
++  // Lose the response after the queue has committed. The review must use the real receipt.
++  f.loseResponse(true);
++  assert.equal((await f.authorize({ ...ticket, session })).body.status, 'awaiting_review');
++  const lookup = { action: 'lookup', code };
++  let { receipt } = (await f.storefrontReview(lookup)).body;
++  assert.equal(receipt.status, 'queued');
++  assert.equal(receipt.canRelease, false);
++  assert.equal((await f.storefrontReview({ action: 'release', code, id: request.id,
++    updatedAt: request.updatedAt, verifiedNoChargeOrActivation: true })).status, 409);
++
++  const { task } = (await f.worker('claim')).body;
++  const lease = { id: task.id, leaseToken: task.leaseToken };
++  const upstreamJobId = 'confirmed-partner-failure';
++  await f.worker('progress', { ...lease, stage: 'started', upstreamJobId });
++  await f.worker('result', { ...lease, upstreamJobId, outcome: 'unknown' });
++  f.originalTasks.set(upstreamJobId, { jobKey: upstreamJobId, cdk: nativeCodes[0], status: 'failed' });
++  ({ receipt } = (await f.storefrontReview(lookup)).body);
++  assert.equal(receipt.canRelease, true);
++  assert.equal(receipt.originalTaskId, upstreamJobId);
++  assert.equal((await f.storefrontReview({ action: 'release', code, id: receipt.id,
++    updatedAt: receipt.updatedAt, verifiedNoChargeOrActivation: true })).body.receipt.released, true);
++  assert.equal((await f.api(apiKey, '/codes/query', { code })).body.reason, 'verified_retry_available');
++  assert.equal((await f.worker('claim')).body.task, null);
++  const retry = (await f.api(apiKey, '/redemptions', { code }, 'new-authorization')).body;
++  assert.notEqual(retry.id, request.id);
++  f.loseResponse(false);
++  assert.equal((await f.authorize({ ...authorizationInput(retry), session })).body.status, 'queued');
++});
++
++test('rotating an existing partner key preserves code ownership and does not replay old rotations', async t => {
++  const f = await fixture(t);
++  const partner = await enrollment(f, 'same-identity');
++  const { apiKey, codes: [code] } = partner;
++  const request = (await f.api(apiKey, '/redemptions', { code }, 'initial')).body;
++  await f.admin({ action: 'disable', partnerId: partner.id, operationId: 'disable' });
++  assert.equal((await f.api(apiKey, '/redemptions/' + request.id)).status, 401);
++  const input = { action: 'rotate', partnerId: partner.id, operationId: 'rotation-a' };
++  assert.equal((await f.admin(input, { 'x-test-unverified': '1' })).status, 403);
++  assert.equal((await f.admin(input, { 'x-test-role': 'admin' })).status, 403);
++  const rotated = (await f.admin(input)).body;
++  assert.equal(rotated.partner.id, partner.id);
++  assert.notEqual(rotated.apiKey, apiKey);
++  assert.equal((await f.api(apiKey, '/redemptions/' + request.id)).status, 401);
++  assert.equal((await f.api(rotated.apiKey, '/redemptions/' + request.id)).body.id, request.id);
++  const latest = (await f.admin({ ...input, operationId: 'rotation-b' })).body;
++  const duplicate = (await f.admin(input)).body;
++  assert.equal(duplicate.apiKey, undefined);
++  assert.equal((await f.api(latest.apiKey, '/redemptions/' + request.id)).body.id, request.id);
++  assert(!JSON.stringify([...f.documents]).includes(latest.apiKey));
++});
++
+ test('partner progress stream binds the public request, rejects another owner and closes at completion', async t => {
+   const f = await fixture(t);
+   const owner = await enrollment(f, 'stream-owner');
+diff --git a/test/recharge-partner.browser.mjs b/test/recharge-partner.browser.mjs
+index 33b7b40928c405fa7c7c229f80ca82b7651609b4..cdf7242d80410b30ddf12b028dba419ae7597779 100644
+--- a/test/recharge-partner.browser.mjs
++++ b/test/recharge-partner.browser.mjs
+@@ -93,6 +93,7 @@ test('partner admin issues and copies only the scoped key and codes with the sha
+     });
+     const source = { apiOrigin: origin, apiBase: origin + '/api/recharge/v1', partners: [], batches: [], page: 1, pages: 1 };
+     const key = 'synthetic-api-key-only';
++    const newKey = 'synthetic-rotated-key-only';
+     const code = 'RA-' + 'A'.repeat(32);
+     const partner = { id: 'rp_' + 'b'.repeat(24), name: '测试合作方', createdAt: '2026-11-14T12:00:00Z' };
+     const actions = [];
+@@ -104,7 +105,8 @@ test('partner admin issues and copies only the scoped key and codes with the sha
+         source.partners.push(partner);
+         return route.fulfill({ status: 201, json: { partner, apiKey: key } });
+       }
+-      const batch = { id: 'synthetic-batch', partnerId: partner.id, plan: 'plus', batchNo: 'PO000001', codes: [code] };
++      if (input.action === 'rotate') return route.fulfill({ json: { partner, apiKey: newKey } });
++      const batch = { id: 'synthetic-batch', partnerId: partner.id, plan: input.plan, batchNo: 'PO000001', codes: [code] };
+       source.batches.push(batch);
+       return route.fulfill({ status: 201, json: { batch } });
+     });
+@@ -120,10 +122,19 @@ test('partner admin issues and copies only the scoped key and codes with the sha
+     await page.locator('[data-action="recharge-partner-close"]').click();
+     assert.equal(await page.getByLabel('API 密钥', { exact: true }).inputValue(), '');
+     await page.getByLabel('合作方', { exact: true }).selectOption(partner.id);
++    await page.getByLabel('套餐', { exact: true }).selectOption({ label: 'Pro 500' });
+     await page.getByRole('button', { name: '发放兑换码', exact: true }).click();
++    await page.locator('[data-partner-batches]').getByText('Pro 500', { exact: true }).waitFor();
+     await page.getByRole('button', { name: '复制兑换码', exact: true }).click();
+     await page.waitForFunction(value => window.fixtureCopied === value, code);
+-    assert.deepEqual(actions.map(input => input.action), ['create', 'issue']);
++    page.once('dialog', dialog => dialog.accept());
++    await page.getByRole('button', { name: '更换密钥', exact: true }).click();
++    await page.getByRole('button', { name: '复制接入资料', exact: true }).click();
++    await page.waitForFunction(value => window.fixtureCopied?.includes(value), newKey);
++    assert(!(await page.locator('body').innerText()).includes(newKey));
++    await page.locator('[data-action="recharge-partner-close"]').click();
++    assert.deepEqual(actions.map(input => input.action), ['create', 'issue', 'rotate']);
++    assert.equal(actions[1].plan, 'pro500');
+     assert(actions.every(input => Boolean(input.operationId)));
+     await page.setViewportSize({ width: 390, height: 844 });
+     assert(await page.getByRole('button', { name: '复制兑换码', exact: true }).isVisible());
+@@ -137,7 +148,7 @@ test('ID authorization page shows the account locally, posts consent once, and c
+     const browser = await chromium.launch();
+     t.after(() => browser.close());
+     const html = await readFile(new URL('../frontend/recharge-partner-authorize.html', import.meta.url));
+-    for (const width of [1440, 390]) {
++    for (const [width, plan, label] of [[1440, 'plus', 'Plus'], [390, 'pro500', 'Pro 500']]) {
+       const context = await browser.newContext({ viewport: { width, height: 850 } });
+       const source = await interceptDesign(context, { skipRechargeAssets: true });
+       await context.route('**/recharge/authorize', route => route.fulfill({ body: html, contentType: 'text/html' }));
+@@ -151,10 +162,11 @@ test('ID authorization page shows the account locally, posts consent once, and c
+           status = 'queued';
+           return route.fulfill({ status: 503, json: {} });
+         }
+-        return route.fulfill({ json: { id: fixtureReference, partner: '测试合作方', plan: 'plus', status } });
++        return route.fulfill({ json: { id: fixtureReference, partner: '测试合作方', plan, status } });
+       });
+       const page = await context.newPage();
+       await page.goto(origin + '/recharge/authorize#' + fixtureReference + '.' + fixtureTicket);
++      await page.locator('#authorization-plan').getByText(label, { exact: true }).waitFor();
+       const help = page.getByLabel('充值授权说明');
+       const note = page.getByRole('note');
+       const statusLabel = page.locator('#authorization-status');
+diff --git a/test/vendure-recharge-loopback.test.mjs b/test/vendure-recharge-loopback.test.mjs
+index 582bba078cb177aa96dc2f9eaa4fecc75cd17b22..79da5f80007af11cdc1680b2e9e880b8bbe9b07c 100644
+--- a/test/vendure-recharge-loopback.test.mjs
++++ b/test/vendure-recharge-loopback.test.mjs
+@@ -1,17 +1,18 @@
+ import assert from 'node:assert/strict';
+-import { createHmac, randomBytes } from 'node:crypto';
++import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+ import { once } from 'node:events';
+ import { mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
+ import { createServer } from 'node:http';
+ import { basename, dirname, join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
++import { DatabaseSync } from 'node:sqlite';
+ import test from 'node:test';
+ import { createOrderRechargeClient } from '../server/order-recharge-client.mjs';
+ import { startPreview } from '../server/preview.mjs';
+ import { startVendureTaskService } from '../server/vendure-task-service.mjs';
+ import { createVendureCodexdaichongWorker } from '../modules/recharge/vendure/codexdaichong-worker.mjs';
+ import {
+-  createStorefrontAdmissionClient, listenStorefrontAdmission, storefrontAdmissionSocketName
++  createStorefrontAdmissionClient, listenStorefrontAdmission, moyaoRechargeChannel, storefrontAdmissionSocketName
+ } from '../modules/recharge/vendure/admission.mjs';
+ import {
+   createLoopbackVendureRechargeBridge,
+@@ -137,6 +138,15 @@ async function fixture(t, { durable = false, throughHost = false, lookupAdmissio
+     },
+     readFile: () => readFile(file),
+     inspect: () => store.load(),
++    acceptsLegacySignature: () => {
++      const db = new DatabaseSync(file, { readOnly: true });
++      try {
++        const { revision, payload, integrity } = db.prepare(
++          'SELECT revision, payload, integrity FROM vendure_recharge_isolated_state WHERE id = 1'
++        ).get();
++        return integrity === store.fingerprint('snapshot', JSON.stringify([revision, payload]));
++      } finally { db.close(); }
++    },
+     openWithWrongKey: () => openIsolatedRechargeStore({ file, storageKey: randomBytes(32) }),
+     advance: (ms) => {
+       at += ms;
+@@ -144,6 +154,56 @@ async function fixture(t, { durable = false, throughHost = false, lookupAdmissio
+   };
+ }
+ 
++test('ordinary recovery fences an in-flight submission and its durable snapshot fails closed on old readers', async t => {
++  const arrived = Promise.withResolvers();
++  const gate = Promise.withResolvers();
++  let paused = true;
++  const f = await fixture(t, { durable: true, lookupAdmission: async () => {
++    if (paused) { arrived.resolve(); await gate.promise; }
++    return { plan: 'pro500', status: 'available' };
++  } });
++  const headers = { 'x-vendure-recharge-channel': moyaoRechargeChannel };
++  const post = (action, body) => f.vendure(action, body, headers);
++  const code = 'KC-' + 'A'.repeat(15);
++  const submissionId = randomUUID();
++  assert.equal(f.acceptsLegacySignature(), true);
++  const original = post('submit', { code, submissionId, session: authorization() });
++  await arrived.promise;
++  try {
++    assert.equal((await f.vendure('reconcile', { code, submissionId },
++      { 'x-vendure-recharge-channel': 'other-store' })).status, 400);
++    assert.equal((await post('reconcile', { code, submissionId: [submissionId] })).status, 400);
++    f.fault('before');
++    assert.equal((await post('reconcile', { code, submissionId })).status, 503);
++    assert.equal(f.acceptsLegacySignature(), true);
++    assert.deepEqual((await post('reconcile', { code, submissionId })).body, { fenced: true });
++    assert.equal(f.acceptsLegacySignature(), false);
++  } finally {
++    paused = false;
++    gate.resolve();
++  }
++  assert.deepEqual((await original).body, { rejected: true });
++  assert.equal((await f.worker('claim')).body.task, null);
++  await f.restart();
++  assert.deepEqual((await post('submit', { code, submissionId, session: authorization() })).body, { rejected: true });
++  const newRequest = { code, submissionId: randomUUID() };
++  assert.equal((await post('submit', { ...newRequest, session: authorization() })).body.status, 'queued');
++  assert.deepEqual((await post('reconcile', newRequest)).body, { fenced: false });
++  assert.equal(f.inspect().state.tasks.length, 1);
++  assert.equal(f.inspect().state.blockedSubmissions.length, 1);
++});
++
++test('older ordinary holds fence all prior unidentified submissions but allow a new identified attempt', async t => {
++  const f = await fixture(t, { lookupAdmission: async () => ({ plan: 'plus', status: 'available' }) });
++  const headers = { 'x-vendure-recharge-channel': moyaoRechargeChannel };
++  const post = (action, body) => f.vendure(action, body, headers);
++  const code = 'KC-' + 'B'.repeat(15);
++  assert.deepEqual((await post('reconcile', { code })).body, { fenced: true });
++  assert.deepEqual((await post('submit', { code, session: authorization() })).body, { rejected: true });
++  assert.equal((await post('submit', { code, submissionId: randomUUID(), session: authorization() })).body.status, 'queued');
++  assert.equal((await f.worker('claim')).body.task.plan, 'plus');
++});
++
+ test('standalone task service separates the store and worker listeners and refuses concurrent ownership', async (t) => {
+   const runtime = fileURLToPath(new URL('../.runtime', import.meta.url));
+   await mkdir(runtime, { recursive: true, mode: 0o700 });
+@@ -548,7 +608,7 @@ test('the original source decides code validity without an issuance record and r
+   const directory = await mkdtemp(join(runtime, 'a-'));
+   t.after(() => rm(directory, { recursive: true, force: true }));
+   const code = 'KC-' + 'ABCD'.repeat(7);
+-  const [hold, outage, other, used] = ['K', 'M', 'N', 'P'].map(letter => 'KC-' + letter.repeat(15));
++  const [hold, outage, other, used, pro500] = ['K', 'M', 'N', 'P', 'R'].map(letter => 'KC-' + letter.repeat(15));
+   let lookups = 0;
+   const native = createOrderRechargeClient({
+     upstreamUrl: 'http://127.0.0.1:44575', secret: 's'.repeat(40)
+@@ -557,7 +617,7 @@ test('the original source decides code validity without an issuance record and r
+       assert.equal(options.method, 'GET');
+       assert.ok([hold, used].includes(url.searchParams.get('cdk')));
+       return Response.json({
+-        success: true, data: { planType: 'plus', type: '自助', accountEmail: 'private@example.test' }
++        success: true, data: { planType: url.searchParams.get('cdk') === used ? 'pro500' : 'plus', type: '自助', accountEmail: 'private@example.test' }
+       });
+     }
+     assert.equal(url.pathname, '/api/verify-cdk');
+@@ -565,6 +625,7 @@ test('the original source decides code validity without an issuance record and r
+     const { cdk } = JSON.parse(options.body);
+     if (cdk === outage) return new Response(null, { status: 503 });
+     if (cdk === code) return Response.json({ success: true, data: { plan_type: 'pro_20x', type: '自助' } });
++    if (cdk === pro500) return Response.json({ success: true, data: { plan_type: 'pro500', type: '自助' } });
+     if (cdk === hold)
+       return Response.json({ success: false, code: 'manual_review_required' }, { status: 409 });
+     const message = cdk === used ? '该 CDK 已使用' : '无效 CDK';
+@@ -600,7 +661,7 @@ test('the original source decides code validity without an issuance record and r
+   assert.deepEqual((await shop('query', { code: hold })).body, {
+     plan: 'plus', status: 'reserved', reason: 'manual_review_required', task: null
+   });
+-  assert.deepEqual((await shop('verify', { code: used })).body, { plan: 'plus', status: 'used' });
++  assert.deepEqual((await shop('verify', { code: used })).body, { plan: 'pro500', status: 'used' });
+   open = true;
+   assert.equal((await shop('config')).body.maintenance, false);
+   assert.deepEqual((await shop('submit', { code: hold, session })).body, { rejected: true });
+@@ -618,6 +679,13 @@ test('the original source decides code validity without an issuance record and r
+   const claim = (await f.worker('claim')).body.task;
+   assert.equal(claim.executionCode, code);
+   assert.equal(claim.id, first.body.id);
++  assert.deepEqual((await shop('verify', { code: pro500 })).body, { plan: 'pro500', status: 'available' });
++  const premium = (await shop('submit', { code: pro500, session })).body;
++  const premiumClaim = (await f.worker('claim')).body.task;
++  assert.equal(premium.plan, 'pro500');
++  assert.equal(premiumClaim.id, premium.id);
++  assert.equal(premiumClaim.executionCode, pro500);
++  assert.equal(premiumClaim.plan, 'pro500');
+   assert.equal((await f.worker('claim')).body.task, null);
+   await f.restart();
+   const before = lookups;

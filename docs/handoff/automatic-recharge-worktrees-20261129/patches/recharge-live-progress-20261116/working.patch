@@ -1,0 +1,522 @@
+diff --git a/modules/recharge/vendure/codexdaichong-worker.mjs b/modules/recharge/vendure/codexdaichong-worker.mjs
+index c48753669a0074a11b9c7790aee7b513e87ffa9b..a24a8ed93454ea5acd9dbb0a1c3663b9ed607ca6 100644
+--- a/modules/recharge/vendure/codexdaichong-worker.mjs
++++ b/modules/recharge/vendure/codexdaichong-worker.mjs
+@@ -1,4 +1,5 @@
+ import { setTimeout as sleep } from 'node:timers/promises';
++import { customerFacts } from './customer-progress.mjs';
+ import { isIP } from 'node:net';
+ import { pathToFileURL } from 'node:url';
+ import { signRechargeAssertion } from '../assertion.mjs';
+@@ -81,18 +82,43 @@ export function createVendureCodexdaichongWorker({
+       if (accepted?.success !== true || typeof accepted.jobKey !== 'string' || !jobIdPattern.test(accepted.jobKey))
+         return unknown;
+       jobKey = accepted.jobKey;
++      let facts = [];
++      let lastFacts = '';
++      let collecting;
++      const logsAbort = new AbortController();
++      // Read one bound job only, with a short-lived assertion scoped to this GET.
++      // No executor request, payment behavior or result is changed by this observer.
++      const collectFacts = () => {
++        if (collecting || logsAbort.signal.aborted) return;
++        const path = '/api/admin/task-logs/' + jobKey;
++        collecting = (async () => {
++          const response = await fetch(upstream + path, { method: 'GET', redirect: 'error',
++            signal: AbortSignal.any([logsAbort.signal, AbortSignal.timeout(2500)]),
++            headers: { 'x-id-recharge-assertion': signRechargeAssertion(upstreamSecret, 'GET', path,
++              { ...actor, admin: true, sensitive: false }) } });
++          if (!response.ok || !response.body) { await response.body?.cancel(); return; }
++          const chunks = []; let size = 0;
++          for await (const chunk of response.body) {
++            size += chunk.byteLength; if (size > 4 * 1024 * 1024) throw new Error('Oversized progress');
++            chunks.push(chunk);
++          }
++          facts = customerFacts(JSON.parse(Buffer.concat(chunks)), jobKey, task.executionCode);
++        })().catch(() => {}).finally(() => { collecting = undefined; });
++      };
+       let lastStage;
+       let heartbeatAt = 0;
+       const collectProgress = async (stage) => {
+-        if (lastStage === stage && Date.now() < heartbeatAt) return;
++        const signature = JSON.stringify(facts);
++        if (lastStage === stage && lastFacts === signature && Date.now() < heartbeatAt) return;
+         try {
+           const progress = await workerRequest('progress', {
+-            id: task.id, leaseToken: task.leaseToken, upstreamJobId: jobKey, stage
++            id: task.id, leaseToken: task.leaseToken, upstreamJobId: jobKey, stage, facts
+           });
+           if (progress.response.ok && progress.data?.id === task.id &&
+               Number.isSafeInteger(progress.data.leaseUntil)) {
+             task.leaseUntil = progress.data.leaseUntil;
+             lastStage = stage;
++            lastFacts = signature;
+             heartbeatAt = Date.now() + 60_000;
+           }
+         } catch {
+@@ -100,11 +126,14 @@ export function createVendureCodexdaichongWorker({
+         }
+       };
+       await collectProgress('started');
++      try {
+       while (canContinue()) {
++        collectFacts();
+         const { data: receipt } = await upstreamRequest('/api/task-status/' + jobKey, undefined, task.clientIp);
+         const status = receipt?.data;
+         if (receipt?.success !== true || status?.jobKey !== jobKey || status.cdkCode !== task.executionCode)
+           break;
++        if (status.isTerminal === true) { await collecting; if (facts.length) await collectProgress(lastStage ?? 'processing'); }
+         if (status.status === 'success' && status.isTerminal === true)
+           return { outcome: 'confirmed_success', evidenceId: 'codexdaichong:' + jobKey, upstreamJobId: jobKey };
+         if (status.status === 'failed' && status.isTerminal === true &&
+@@ -116,6 +145,7 @@ export function createVendureCodexdaichongWorker({
+         await collectProgress(originalRechargeStage(status.message));
+         await sleep(pollIntervalMs);
+       }
++      } finally { logsAbort.abort(); await collecting; }
+     } catch {
+       // A timeout or unreadable receipt cannot determine whether payment happened.
+     }
+diff --git a/modules/recharge/vendure/loopback-bridge.mjs b/modules/recharge/vendure/loopback-bridge.mjs
+index 3dd281eeb0cdb8842b9718c53c231ade284ec544..e642055c6074788492c4fab1bb0dbc08316df6ab 100644
+--- a/modules/recharge/vendure/loopback-bridge.mjs
++++ b/modules/recharge/vendure/loopback-bridge.mjs
+@@ -1,5 +1,7 @@
+-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
++import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+ import { isIP } from 'node:net';
++import { openProgressStream } from './progress-stream.mjs';
++import { customerEmail, projectCustomerProgress } from './customer-progress.mjs';
+ import {
+   moyaoRechargeChannel, rechargeManualReviewReason, rechargePartnerIdPattern, rechargeRequestIdPattern,
+   storefrontRechargeCode
+@@ -31,7 +33,7 @@ const progressLabels = new Map([
+ const workerProgressStages = new Set(['started', 'processing', 'payment_details', 'paying', 'paid', 'subscription_check']);
+ const workerFields = new Map([
+   ['claim', []],
+-  ['progress', ['id', 'leaseToken', 'stage', 'upstreamJobId']],
++  ['progress', ['id', 'leaseToken', 'stage', 'upstreamJobId', 'facts']],
+   ['result', ['id', 'leaseToken', 'outcome', 'evidenceId', 'upstreamJobId']]
+ ]);
+ const upstreamJobPattern = /^[A-Za-z0-9_-]{1,128}$/;
+@@ -185,9 +187,38 @@ export function createLoopbackVendureRechargeBridge({
+   const sessions = new Map();
+   const issuing = new Set();
+   const admissionReads = new Map();
++  const progressListeners = new Map();
++  let streamCount = 0;
++  function streamTask(task, res) {
++    const listeners = progressListeners.get(task.id) ?? new Set();
++    if (streamCount >= 128 || listeners.size >= 8) return send(res, 429, {});
++    const stream = openProgressStream(res);
++    listeners.add(stream); progressListeners.set(task.id, listeners); streamCount++;
++    stream.cleanup(() => {
++      listeners.delete(stream); streamCount--;
++      if (!listeners.size) progressListeners.delete(task.id);
++    });
++    stream.send(taskView(task));
++  }
+   let closed = false;
+   let needsRecovery = false;
+ 
++  function accountEmail(task, value) {
++    const key = Buffer.from(fingerprint('customer-email-key', task.id), 'hex');
++    try {
++      if (value !== undefined) {
++        const iv = randomBytes(12); const cipher = createCipheriv('aes-256-gcm', key, iv);
++        cipher.setAAD(Buffer.from(task.id));
++        const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
++        return [iv, cipher.getAuthTag(), encrypted].map(part => part.toString('base64url')).join('.');
++      }
++      if (!task.accountEmailSealed) return undefined;
++      const [iv, tag, encrypted] = task.accountEmailSealed.split('.').map(part => Buffer.from(part, 'base64url'));
++      const decipher = createDecipheriv('aes-256-gcm', key, iv);
++      decipher.setAAD(Buffer.from(task.id)); decipher.setAuthTag(tag);
++      return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
++    } catch { return undefined; } finally { key.fill(0); }
++  }
+   function taskView(task, includeToken = false) {
+     const stage = task.status === 'running'
+       ? workerProgressStages.has(task.stage) ? task.stage : 'processing'
+@@ -197,6 +228,8 @@ export function createLoopbackVendureRechargeBridge({
+       plan: task.plan,
+       status: task.status,
+       stage,
++      ...(task.progress && { progress: task.progress }),
++      ...(task.accountEmailSealed && { accountEmail: accountEmail(task) }),
+       message: progressLabels.get(stage) ?? '处理中',
+       updatedAt: new Date(task.updatedAt).toISOString(),
+       ...(includeToken ? { taskToken: fingerprint('task', task.id) } : {})
+@@ -205,7 +238,7 @@ export function createLoopbackVendureRechargeBridge({
+ 
+   function transition(task, status, at) {
+     // Vendure ignores snapshots with a timestamp no later than the last receipt.
+-    return { ...task, status, updatedAt: Math.max(at, task.updatedAt + 1) };
++    return projectCustomerProgress({ ...task, status, updatedAt: Math.max(at, task.updatedAt + 1) }, task, at);
+   }
+ 
+   function commit(nextTasks, nextNonces = nonces) {
+@@ -221,12 +254,21 @@ export function createLoopbackVendureRechargeBridge({
+         } catch {
+           needsRecovery = true;
+         }
+-        if (needsRecovery) sessions.clear();
++        if (needsRecovery) {
++          sessions.clear();
++          for (const listeners of progressListeners.values()) for (const stream of [...listeners]) stream.close();
++        }
+         throw error;
+       }
+     }
++    const previous = tasks;
+     tasks = nextTasks;
+     nonces = nextNonces;
++    for (const [id, listeners] of progressListeners) {
++      const task = tasks.get(id);
++      if (task && (task.progress?.version !== previous.get(id)?.progress?.version || task.status !== previous.get(id)?.status))
++        for (const stream of [...listeners]) stream.send(taskView(task));
++    }
+   }
+ 
+   function expire(at, afterRestart = false) {
+@@ -255,7 +297,7 @@ export function createLoopbackVendureRechargeBridge({
+   }, signatureWindowMs);
+   timer.unref();
+ 
+-  async function handleVendure(action, body, res, at, clientIp, storefrontChannel, partnerId) {
++  async function handleVendure(action, body, res, at, clientIp, storefrontChannel, partnerId, streaming = false) {
+     const useAdmission = Boolean(lookupAdmission && (partnerId || storefrontChannel === moyaoRechargeChannel));
+     const accepting = () => acceptSubmissions && (!lookupAdmission || (useAdmission && acceptStorefrontSubmissions()));
+     if (lookupAdmission && storefrontChannel !== undefined && !useAdmission) {
+@@ -273,7 +315,7 @@ export function createLoopbackVendureRechargeBridge({
+       if (!task || task.partnerId !== partnerId ||
+           (!oldTokenMatches && !secureEqual(fingerprint('task', task.id), supplied)))
+         return send(res, 404, { error: '任务不可用' });
+-      return send(res, 200, taskView(task));
++      return streaming ? streamTask(task, res) : send(res, 200, taskView(task));
+     }
+ 
+     const nativeCode = useAdmission ? storefrontRechargeCode(body.code) : '';
+@@ -353,7 +395,7 @@ export function createLoopbackVendureRechargeBridge({
+           ? { rejected: true } : taskView(prior, true));
+       if (!accepting() || record?.status !== 'available')
+         return send(res, 200, { rejected: true });
+-      const task = {
++      const task = projectCustomerProgress({
+         id: randomUUID(),
+         codeRef,
+         ...(partnerId && { partnerId, partnerRequestId: body.requestId }),
+@@ -362,7 +404,9 @@ export function createLoopbackVendureRechargeBridge({
+         queuedUntil: at + queuedLifetimeMs,
+         status: 'queued',
+         updatedAt: explicitRetry ? Math.max(at, prior.updatedAt + 1) : at
+-      };
++      }, null, at);
++      const email = customerEmail(body.session);
++      if (email) task.accountEmailSealed = accountEmail(task, email);
+       commit(new Map(tasks).set(task.id, task));
+       sessions.set(task.id, { session: body.session, executionCode: record.upstreamCode });
+       return send(res, 200, taskView(task, true));
+@@ -435,12 +479,12 @@ export function createLoopbackVendureRechargeBridge({
+           !upstreamJobPattern.test(body.upstreamJobId) ||
+           (task.upstreamJobId && task.upstreamJobId !== body.upstreamJobId))
+         return finish(400, { error: '进度格式无效' });
+-      const progressed = {
++      const progressed = projectCustomerProgress({
+         ...transition(task, 'running', at),
+         stage: body.stage,
+         upstreamJobId: body.upstreamJobId,
+         leaseUntil: at + leaseLifetimeMs
+-      };
++      }, task, at, body.facts);
+       nextTasks.set(task.id, progressed);
+       return finish(200, { ...taskView(progressed), leaseUntil: progressed.leaseUntil });
+     }
+@@ -530,7 +574,7 @@ export function createLoopbackVendureRechargeBridge({
+     expire(at);
+     if (worker && nonces.has(nonceRef)) return send(res, 409, { error: '执行请求已接收' });
+     return vendure
+-      ? handleVendure(vendure[1], body, res, at, headers['x-vendure-client-ip'], headers['x-vendure-recharge-channel'])
++      ? handleVendure(vendure[1], body, res, at, headers['x-vendure-client-ip'], headers['x-vendure-recharge-channel'], undefined, headers.accept === 'text/event-stream')
+       : handleWorker(worker[1], body, res, at, nonceRef, nonceUntil);
+   }
+ 
+@@ -587,7 +631,7 @@ export function createLoopbackVendureRechargeBridge({
+         }
+         if (action === 'task') {
+           const task = [...tasks.values()].find(row => row.partnerId === partnerId && row.partnerRequestId === requestId);
+-          return task ? send(res, 200, taskView(task)) : send(res, 404, {});
++          return task ? req.headers.accept === 'text/event-stream' ? streamTask(task, res) : send(res, 200, taskView(task)) : send(res, 404, {});
+         }
+         // The app has authorized the partner and owns request recovery. The same executor store
+         // arbitrates native codes for the legacy shop and this socket.
+@@ -600,6 +644,7 @@ export function createLoopbackVendureRechargeBridge({
+     close() {
+       closed = true;
+       clearInterval(timer);
++      for (const listeners of progressListeners.values()) for (const stream of [...listeners]) stream.close();
+       tasks.clear();
+       registry.clear();
+       nonces.clear();
+diff --git a/server/recharge-partner-api.mjs b/server/recharge-partner-api.mjs
+index af28fac061ea6c1829ea278a2691123d0794be40..1c1b6ebcb6c443a33c92ebd43412c0f8837cf9d1 100644
+--- a/server/recharge-partner-api.mjs
++++ b/server/recharge-partner-api.mjs
+@@ -1,3 +1,4 @@
++import { openProgressStream } from '../modules/recharge/vendure/progress-stream.mjs';
+ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+ import { createSourceLimit } from './login-security.mjs';
+ import { unassignedRechargeStock } from './recharge-code-requests.mjs';
+@@ -84,6 +85,8 @@ function taskView(row, task, now) {
+     stage: status === 'running' ? (stages.has(source.stage) ? source.stage : 'processing') : status,
+     updatedAt: source ? time(Math.max(Date.parse(source.updatedAt), Date.parse(row.updatedAt) + 1))
+       : status === 'expired' ? time(row.expiresAt) : row.updatedAt,
++    ...(source?.progress && { progress: source.progress }),
++    ...(source?.accountEmail && { accountEmail: source.accountEmail }),
+     expiresAt: time(row.expiresAt)
+   };
+ }
+@@ -273,6 +276,19 @@ export function createRechargePartnerHandlers({
+     if (rechargeRequestIdPattern.test(requestId) && req.method === 'GET') {
+       const row = readRequests().data?.requests?.find(row => row.id === requestId && row.partnerId === partnerId);
+       if (!row) throw notFound();
++      if (req.headers.accept === 'text/event-stream') {
++        if (row.state === 'open' || !gateway?.watch) return json(res, 409, { code: 'stream_unavailable' });
++        const initial = await requestTask(row, clientIp);
++        if (!initial) throw notFound();
++        const abort = new AbortController();
++        const stream = openProgressStream(res);
++        stream.cleanup(() => abort.abort());
++        try {
++          await gateway.watch({ partnerId, requestId: row.id, clientIp }, abort.signal, task =>
++            stream.send(requestView(row, task)));
++        } finally { stream.close(); }
++        return;
++      }
+       return json(res, 200, requestView(row, await requestTask(row, clientIp)));
+     }
+     if (req.method !== 'POST' || !['/codes/verify', '/codes/query', '/redemptions'].includes(route)) throw notFound();
+diff --git a/server/recharge-partner-gateway.mjs b/server/recharge-partner-gateway.mjs
+index 5899a77e1484d44d0692195ff55f489d83c2f9b4..21fca576c7bb059119826315006c096fcc319098 100644
+--- a/server/recharge-partner-gateway.mjs
++++ b/server/recharge-partner-gateway.mjs
+@@ -1,10 +1,11 @@
+ import { request } from 'node:http';
++import { readProgressStream } from '../modules/recharge/vendure/progress-stream.mjs';
+ import { join } from 'node:path';
+ import { partnerTaskDirectoryName, partnerTaskSocketName } from '../modules/recharge/vendure/admission.mjs';
+ 
+ export function rechargePartnerGateway(directory) {
+   const socketPath = join(directory, partnerTaskDirectoryName, partnerTaskSocketName);
+-  return (action, input) => new Promise((resolve, reject) => {
++  const gateway = (action, input) => new Promise((resolve, reject) => {
+     const body = JSON.stringify(input);
+     const req = request({
+       socketPath, path: '/' + action, method: 'POST', signal: AbortSignal.timeout(10_000),
+@@ -31,4 +32,22 @@ export function rechargePartnerGateway(directory) {
+     req.on('error', reject);
+     req.end(body);
+   });
++  gateway.watch = (input, signal, onTask) => new Promise((resolve, reject) => {
++    const body = JSON.stringify(input);
++    const req = request({ socketPath, path: '/task', method: 'POST', signal,
++      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'Content-Length': Buffer.byteLength(body) }
++    }, async response => {
++      clearTimeout(connectTimeout);
++      response.setTimeout(45000, () => response.destroy(new Error('Progress heartbeat timeout')));
++      try {
++        if (response.statusCode !== 200 || !response.headers['content-type']?.startsWith('text/event-stream'))
++          throw new Error('Progress stream unavailable');
++        await readProgressStream(response, onTask); resolve();
++      } catch (error) { response.destroy(); reject(error); }
++    });
++    const connectTimeout = setTimeout(() => req.destroy(new Error('Progress connection timeout')), 10000);
++    req.once('error', error => { clearTimeout(connectTimeout); reject(error); });
++    req.end(body);
++  });
++  return gateway;
+ }
+diff --git a/test/vendure-recharge-loopback.test.mjs b/test/vendure-recharge-loopback.test.mjs
+index ee05feed6c9ef2bf487776e5a1dac43c50639809..582bba078cb177aa96dc2f9eaa4fecc75cd17b22 100644
+--- a/test/vendure-recharge-loopback.test.mjs
++++ b/test/vendure-recharge-loopback.test.mjs
+@@ -291,6 +291,10 @@ test('worker follows the original task without a patched plan lock or extra acti
+     if (req.url === '/api/task-status/synthetic-job-' + starts.length) return reply({
+       success: true, data: { jobKey: 'synthetic-job-' + starts.length, status: outcome, isTerminal: true, cdkCode: starts.at(-1).cdk }
+     });
++    if (req.url.startsWith('/api/admin/task-logs/')) {
++      assert.equal(req.method, 'GET'); assert.equal(claim.actor.sensitive, false);
++      return reply({ success: false });
++    }
+     assert.equal(req.url, '/api/run-process');
+     const raw = [];
+     for await (const chunk of req) raw.push(chunk);
+@@ -387,9 +391,11 @@ test('Vendure verify, submit, query and task preserve one receipt across concurr
+   assert.equal(accepted.plan, 'plus');
+   assert.equal(accepted.status, 'queued');
+   assert.deepEqual(Object.keys(accepted).sort(), [
++    'accountEmail',
+     'id',
+     'message',
+     'plan',
++    'progress',
+     'stage',
+     'status',
+     'taskToken',
+diff --git a/modules/recharge/vendure/customer-progress.mjs b/modules/recharge/vendure/customer-progress.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a6d39a867966a9b8acd96e9b4464c9dab810c37
+--- /dev/null
++++ b/modules/recharge/vendure/customer-progress.mjs
+@@ -0,0 +1,97 @@
++import { rechargeTaskStepHistory } from '../codexdaichong/progress-presentation.mjs';
++
++export const customerStepKeys = ['accepted', 'account', 'checkout', 'card', 'billing', 'payment', 'subscription', 'complete'];
++const stages = new Map([
++  ['checkout_api_ready', ['checkout', 'active']], ['checkout_page_ready', ['checkout', 'active']],
++  ['checkout_open', ['checkout', 'complete']], ['checkout_wait', ['checkout', 'active']],
++  ['payment_details', ['card', 'active']], ['card_fields_entered', ['card', 'complete']],
++  ['billing_details', ['billing', 'active']], ['billing_form_wait', ['billing', 'active']],
++  ['billing_entered', ['billing', 'complete']], ['payment_submit_attempt', ['payment', 'active']],
++  ['payment_submitted', ['payment', 'waiting']], ['payment_check', ['payment', 'waiting']],
++  ['subscription_check', ['subscription', 'active']], ['card_retry', ['card', 'active']]
++]);
++
++/** Project the matching job/attempt only. URL creation is not proof a page opened. */
++export function customerFacts(body, jobKey, code) {
++  if (body?.success !== true || body.task?.jobKey !== jobKey || body.task?.cdk !== code) return [];
++  const history = rechargeTaskStepHistory(body, { jobKey, status: body.task.status });
++  const records = [...(history?.steps ?? [])];
++  for (const entry of body.runtimeEntries ?? []) {
++    const attempt = /^spawn\/a([1-9]\d{0,2})\/stdout$/.exec(entry?.source ?? '');
++    if (!attempt || entry.jobKey !== jobKey || !Number.isSafeInteger(entry.ts) || entry.ts <= 0) continue;
++    if (entry.text === '🔐 [步骤] 正在使用 Session 登录 ChatGPT...')
++      records.push({ stage: 'customer_login', at: entry.ts, attempt: Number(attempt[1]) });
++    if (/^✅ \[步骤\] Session 登录成功: [^\s@]+@[^\s@]+$/.test(entry.text ?? ''))
++      records.push({ stage: 'customer_login_ok', at: entry.ts, attempt: Number(attempt[1]) });
++  }
++  const attempt = Math.max(0, ...records.map(step => step.attempt ?? 0));
++  const current = records.filter(step => step.attempt === attempt).sort((a, b) => a.at - b.at);
++  const round = Math.max(0, ...current.filter(step => step.stage === 'card_retry').map(step => step.at));
++  const fields = new Set();
++  const latest = new Map();
++  const rank = { active: 0, waiting: 1, complete: 2 };
++  for (const step of current) {
++    let mapping = step.stage === 'customer_login' ? ['account', 'active'] :
++      step.stage === 'customer_login_ok' ? ['account', 'complete'] : stages.get(step.stage);
++    if (step.at >= round && ['card_number_entered', 'card_expiry_entered', 'card_security_entered'].includes(step.stage)) {
++      fields.add(step.stage);
++      if (fields.size === 3) mapping = ['card', 'complete'];
++    }
++    if (!mapping || (step.at < round && !['account', 'checkout'].includes(mapping[0]))) continue;
++    const fact = { key: mapping[0], state: mapping[1], at: step.at, attempt, round };
++    const prior = latest.get(fact.key);
++    if (!prior || rank[fact.state] > rank[prior.state]) latest.set(fact.key, fact);
++  }
++  return [...latest.values()];
++}
++
++export function safeCustomerFacts(input, now) {
++  if (!Array.isArray(input) || input.length > 8) return [];
++  return input.filter(fact => fact && ['account', 'checkout', 'card', 'billing', 'payment', 'subscription'].includes(fact.key) &&
++    (['active', 'complete'].includes(fact.state) || (fact.key === 'payment' && fact.state === 'waiting')) &&
++    Number.isSafeInteger(fact.at) && fact.at > 0 && fact.at <= now + 30_000 &&
++    Number.isSafeInteger(fact.attempt) && fact.attempt >= 1 && fact.attempt <= 999 &&
++    (fact.round === undefined || (Number.isSafeInteger(fact.round) && fact.round >= 0 && fact.round <= now + 30_000)))
++    .map(({ key, state, at, attempt, round = 0 }) => ({ key, state, at, attempt, round }));
++}
++
++export function customerEmail(session) {
++  try {
++    const email = JSON.parse(session).user?.email;
++    return typeof email === 'string' && email.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined;
++  } catch { return undefined; }
++}
++
++/** Lease heartbeats never advance this business revision or its displayed time. */
++export function projectCustomerProgress(task, prior, at, input = []) {
++  const old = prior?.progress;
++  const facts = safeCustomerFacts(input, at);
++  const execution = Math.max(old?.execution ?? 0, ...facts.map(fact => fact.attempt));
++  const round = Math.max(execution === old?.execution ? Date.parse(old?.retryAt ?? '') || 0 : 0, ...facts.filter(fact => fact.attempt === execution).map(fact => fact.round));
++  const retryAt = round ? new Date(round).toISOString() : null;
++  const milestones = new Map((old?.milestones ?? []).filter(step =>
++    step.key === 'accepted' || (execution === old.execution && (retryAt === (old.retryAt ?? null) || ['account', 'checkout'].includes(step.key))))
++    .map(step => [step.key, step]));
++  const put = (key, state, when) => {
++    const previous = milestones.get(key);
++    if (previous && (Date.parse(previous.at) > when || previous.state === 'complete' || (previous.state === 'waiting' && state === 'active'))) return;
++    if (previous?.state === state) return;
++    milestones.set(key, { key, state, at: new Date(when).toISOString() });
++  };
++  if (!old && task.status === 'queued') put('accepted', 'complete', at);
++  for (const fact of facts.filter(fact => fact.attempt === execution && fact.round >= round).sort((a, b) => a.at - b.at))
++    put(fact.key, fact.state, fact.at);
++  if (task.status === 'running') {
++    if (task.stage === 'payment_details' && !milestones.has('card')) put('card', 'active', at);
++    if (task.stage === 'paying') put('payment', 'active', at);
++    if (task.stage === 'paid') { put('payment', 'complete', at); put('subscription', 'active', at); }
++    if (task.stage === 'subscription_check') put('subscription', 'active', at);
++  }
++  if (task.status === 'succeeded') put('complete', 'complete', at);
++  const next = { execution, retryAt, milestones: [...milestones.values()].sort((a, b) => customerStepKeys.indexOf(a.key) - customerStepKeys.indexOf(b.key)) };
++  const changed = !old || prior.status !== task.status || prior.stage !== task.stage ||
++    JSON.stringify({ execution: old.execution, retryAt: old.retryAt ?? null, milestones: old.milestones }) !== JSON.stringify(next);
++  return { ...task, progress: changed ? {
++    attempt: task.id, version: (old?.version ?? 0) + 1, changedAt: new Date(at).toISOString(), ...next
++  } : old };
++}
+diff --git a/modules/recharge/vendure/progress-stream.mjs b/modules/recharge/vendure/progress-stream.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c23a7a8873a127d9fded069794412c7506bbb02
+--- /dev/null
++++ b/modules/recharge/vendure/progress-stream.mjs
+@@ -0,0 +1,48 @@
++/** Transport-only SSE helpers; task stores remain the only source of business state. */
++export function openProgressStream(res) {
++  let closed = false;
++  const cleanups = new Set();
++  const close = () => {
++    if (closed) return;
++    closed = true;
++    for (const cleanup of cleanups) cleanup();
++    if (!res.destroyed) res.end();
++  };
++  const write = value => {
++    if (closed || res.destroyed) return close();
++    try { if (!res.write(value)) close(); } catch { close(); }
++  };
++  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
++    'Cache-Control': 'private, no-store, no-transform', 'X-Accel-Buffering': 'no' });
++  res.once('close', close);
++  res.once('error', close);
++  const heartbeat = setInterval(() => write(': heartbeat\n\n'), 15_000);
++  const lifetime = setTimeout(close, 300_000);
++  heartbeat.unref?.(); lifetime.unref?.();
++  cleanups.add(() => { clearInterval(heartbeat); clearTimeout(lifetime); });
++  write('event: ready\ndata: {"heartbeatIntervalMs":15000}\n\n');
++  return {
++    close,
++    cleanup(fn) { if (closed) fn(); else cleanups.add(fn); },
++    send(task) {
++      write('event: task\ndata: ' + JSON.stringify(task) + '\n\n');
++      if (['succeeded', 'failed', 'expired'].includes(task.status)) close();
++    }
++  };
++}
++
++export async function readProgressStream(body, onTask) {
++  let buffer = '';
++  const decoder = new TextDecoder();
++  for await (const bytes of body) {
++    buffer += decoder.decode(bytes, { stream: true }).replace(/\r\n/g, '\n');
++    if (buffer.length > 65536) throw new Error('Progress frame too large');
++    let boundary;
++    while ((boundary = buffer.indexOf('\n\n')) >= 0) {
++      const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
++      if (!frame.startsWith('event: task\n')) continue;
++      const data = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trim()).join('\n');
++      await onTask(JSON.parse(data));
++    }
++  }
++}

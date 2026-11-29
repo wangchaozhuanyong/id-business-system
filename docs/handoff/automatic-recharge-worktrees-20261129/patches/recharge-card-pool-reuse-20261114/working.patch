@@ -1,0 +1,1979 @@
+diff --git a/docs/DESIGN_SPEC.md b/docs/DESIGN_SPEC.md
+index 2b17a850b3eb22b7537b8940766e0e1e38328f0b..3020780fc1af6da90d71c4da335ae267c1f4d643 100644
+--- a/docs/DESIGN_SPEC.md
++++ b/docs/DESIGN_SPEC.md
+@@ -1,5 +1,9 @@
+ # ID 业务管理系统 · 新页面设计规范
+ 
++2026-11-14 代充对账字段修订。`staff/finance/reconciliation` 展示原账单完整卡号、充值邮箱、当前卡类型、支付单号和失败代码，保留原币金额、扣款状态与北京时间。完整卡号直接显示并可复制；手机单独成行，不遮盖尾部。卡类型按完整卡号匹配当前卡池及已留存卡资料，不按尾号猜配；缺失、未设置、未匹配和资料冲突分别标注。支付单号是原 Stripe 支付会话编号，不充当银行流水或本站订单号。日期、卡号后四位、套餐与状态通过原接口先筛选再分页；筛选仍显式提交。数据版本通知、失败保留、身份清理和既有财务／超级管理员权限不变，类型及留存资料变化纳入对账版本。
++
++2026-11-14 自动代充银行卡入口修订。超级管理员从 `staff/finance/cards` 直接使用现有完整银行卡池，保留银行卡列表、Orbitcard 用卡记录与开卡策略、批量导入、套餐选择、类型修改及删除确认。ChatGPT 充值中的“银行卡池”页签跳转至同一入口，复用一个保留连接的嵌入页面与其编辑状态，不再展示另一套简化列表。待核对的银行卡维护记录继续展示并使用原有核对流程；财务岗位沿用已授权的维护范围。套餐设置使用紧凑弹窗，长页与横屏时按固定导航下方的实际可见区域居中。
++
+ 2026-11-13 支付链接调试布局修订。嵌入区宽度达到 1024px 时，运行日志独占左列并在阅读区内滚动，生成参数与任务状态在右列上下排列；两列顶部与标题文字对齐。更窄时按参数、任务状态、运行日志顺序上下排列。保留自动滚动、刷新及完整日志入口，仅修改外围展示。
+ 
+ 2026-11-13 查询与录入页面修订。客户查询使用整页单客户档案：姓名或微信唯一匹配时直接显示资料，多位匹配使用候选卡片选择；支持粘贴后查询、空结果、剪贴板失败后手动粘贴和读取重试。账号与订阅直接展示，订单历史和关联记录按需展开，各自独立分页。保留资源异常、Claude 资料复制、仅采用客户资料及采用历史订单录单，继续使用现有接口与权限。客户录入、租户录入在快速操作下使用同级独立子导航，不再使用页内切换页签；沿用 `customers/new`、`customers/new/tenant` 路径及各自草稿。Claude 补充资料的认证状态与订阅电话在表单内容足够宽时同排，窄屏顺序排列。
+diff --git a/docs/ENGINEERING_RULES.md b/docs/ENGINEERING_RULES.md
+index 1ef2f9d4fb5227d4cf712e4738129385dee174ee..40aa770b32199eee86e512344491146b0c1f2f40 100644
+--- a/docs/ENGINEERING_RULES.md
++++ b/docs/ENGINEERING_RULES.md
+@@ -46,7 +46,7 @@
+ - 导航使用 `IDDesignAPI.go()`，搜索/分页操作归属当前可见 `[data-page-region]`；禁止用文档中第一个同名隐藏控件驱动业务。
+ - 普通表单使用 `state.drafts`、模块 `preserveDraft()` 和 `readDraft()`，键含功能和实体；取消、关闭、切页保留普通输入。敏感临时授权、验证码、文件和单次确认按现有 `data-no-draft` 等规则排除，不扩大敏感资料留存。
+ - 提交捕获当时的资料、实体和原版本。成功只清相同提交快照；失败、晚返回及请求期间继续输入不能清后续草稿。列表刷新失败不能把已成功保存说成保存失败，也不能自动重发写入。
+-- 仅已登记的 ChatGPT 充值、兑换开通和比特登录保留连接中的宿主；隐藏暂停界面活动，任务状态由原执行器管理。普通页不加入无限常驻列表。
++- 仅已登记的 ChatGPT 充值、兑换开通、比特登录和超级管理员的自动代充银行卡池保留连接中的宿主；隐藏暂停界面活动，任务状态由原执行器管理。银行卡池的两个导航入口进入同一宿主，财务维护页仍使用普通页面生命周期。普通页不加入无限常驻列表。
+ - 退出/身份失效沿用既有会话边界，清空共享读取、版本跟踪、待应用搜索、保留宿主和临时授权；不能把前一账号的异步结果交给后一账号。
+ 
+ ## 4. 多人操作与重复提交
+diff --git a/frontend/finance-reconciliation.mjs b/frontend/finance-reconciliation.mjs
+index ee6ff44e7c72cef2e5268104e020f9fdf0864134..ee849a41b817e1e6088857925133e42eaff38c01 100644
+--- a/frontend/finance-reconciliation.mjs
++++ b/frontend/finance-reconciliation.mjs
+@@ -1,6 +1,7 @@
+ export function createPage(A, definition) {
+   const D = window.IDLocalData;
+-  const defaults = () => ({ page: 1, from: '', to: '' });
++  const tableId = '代充对账记录';
++  const defaults = () => ({ page: 1, from: '', to: '', last4: '', plan: '', status: '' });
+   let draft = defaults(), applied, active;
+ 
+   const note = ({ from, to }) => from && to ? from + ' 至 ' + to :
+@@ -8,6 +9,13 @@ export function createPage(A, definition) {
+   const statuses = { success: '扣款成功', failed: '扣款失败', pending: '待确认' };
+   const statusKinds = { success: 'success', failed: 'danger', pending: 'warning' };
+   const plans = { plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500' };
++  const cardTypeStates = { unassigned: '未设置', unmatched: '未匹配', ambiguous: '分类待核对',
++    unavailable: '暂未读取', 'missing-number': '卡号未留存', conflict: '卡号待核对' };
++  const filters = form => ({ page: 1, from: form.elements['staff-from'].value,
++    to: form.elements['staff-to'].value, last4: form.elements['billing-last4'].value.trim(),
++    plan: form.elements['billing-plan'].value, status: form.elements['billing-status'].value });
++  const copyValue = (value, field, index, label) => `<button type="button" class="finance-copy-value"
++    data-action="billing-copy" data-field="${field}" data-index="${index}" aria-label="复制${label}"><span>${A.esc(value)}</span>${A.icon('copy')}</button>`;
+   const clock = new Intl.DateTimeFormat('zh-CN', {
+     timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium', hourCycle: 'h23'
+   });
+@@ -17,7 +25,11 @@ export function createPage(A, definition) {
+     '<form class="toolbar toolbar--inline finance-toolbar finance-date-filter" data-billing-filter><div class="toolbar-left">' +
+     A.field('开始日期', 'staff-from', A.input('staff-from', draft.from, 'type="date"')) +
+     A.field('结束日期', 'staff-to', A.input('staff-to', draft.to, 'type="date"')) +
+-    '</div><div class="toolbar-right"><button type="submit" class="button primary">按日期查看</button>' + A.button('刷新', 'billing-refresh') +
++    A.field('卡号后四位', 'billing-last4', A.input('billing-last4', draft.last4,
++      'inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="全部银行卡"')) +
++    A.field('套餐', 'billing-plan', A.select('billing-plan', [['', '全部套餐'], ...Object.entries(plans)], draft.plan)) +
++    A.field('扣款状态', 'billing-status', A.select('billing-status', [['', '全部状态'], ...Object.entries(statuses)], draft.status)) +
++    '</div><div class="toolbar-right"><button type="submit" class="button primary">查询账单</button>' + A.button('刷新', 'billing-refresh') +
+     '<a class="button" href="#/orders/statistics">查看订单统计</a></div></form>' +
+     '<p class="finance-feedback" data-billing-progress role="status" hidden></p>' +
+     '<p class="finance-feedback field-error" data-billing-error role="alert" hidden></p>' +
+@@ -26,25 +38,43 @@ export function createPage(A, definition) {
+   function showResult(view) {
+     const target = view.region.querySelector('[data-billing-result]');
+     if (!applied) {
++      // Drop full-content drawer records when access is lost as well as visible rows.
++      A.table([], [], '', tableId);
+       target.replaceChildren();
+       return;
+     }
+     const { query, result } = applied;
++    const rows = result.items.map((row, index) => ({ ...row, id: `${query.page}:${index}`, index }));
+     const columns = [
+       { id: 'reference', label: '账单编号' },
+       { id: 'time', label: '扣款时间（北京）', render: row => A.esc(date(row.time)) },
+-      { id: 'last4', label: '卡尾号', mobileSummary: true, render: row => `<span class="mono">${A.esc(row.last4 || '—')}</span>` },
++      { id: 'cardType', label: '卡类型', long: true,
++        headerHelp: '按账单完整卡号匹配当前银行卡分类；历史卡使用已有留存资料。未匹配或分类冲突会单独标注，不按尾号猜配。',
++        render: row => A.esc(row.cardType || cardTypeStates[row.cardTypeState] || '未匹配') },
++      { id: 'cardNumber', label: '完整卡号', mobileSummary: true, class: 'finance-card-number',
++        render: row => row.cardNumber ? copyValue(row.cardNumber, 'cardNumber', row.index, '完整卡号') :
++          `<span class="finance-muted">未留存${row.last4 ? '（尾号 ' + A.esc(row.last4) + '）' : '完整卡号'}</span>` },
++      { id: 'email', label: '充值邮箱', long: true, render: row => A.esc(row.email || '未留存邮箱') },
+       { id: 'plan', label: '套餐', render: row => A.esc(plans[row.plan] || '—') },
+       { id: 'amount', label: '原币金额', mobileSummary: true, class: 'finance-amount', render: row =>
+-        `<span>${A.esc(row.amount ?? '—')}</span> <span class="finance-muted">${A.esc(row.currency || '')}</span>` },
++        `<span>${A.esc(row.amount === '' ? '—' : row.amount ?? '—')}</span> <span class="finance-muted">${A.esc(row.currency || '')}</span>` },
+       { id: 'status', label: '扣款状态', mobileSummary: true,
+-        render: row => A.tag(statuses[row.status] || row.status || '—', statusKinds[row.status] || '') }
++        render: row => A.tag(statuses[row.status] || row.status || '—', statusKinds[row.status] || '') },
++      { id: 'paymentReference', label: '支付单号', long: true,
++        headerHelp: 'Stripe 支付会话编号，用于区分和定位支付尝试；不是银行流水号。',
++        render: row => A.esc(row.paymentReference || '未留存') },
++      { id: 'errorCode', label: '失败代码', long: true, render: row => A.esc(row.errorCode || '—') }
+     ];
+-    target.innerHTML = '<div class="finance-list-meta"><span>账单日期 ' + A.esc(note(query)) + '</span>' +
+-      '<span class="finance-muted">北京时间</span></div>' +
+-      A.table(columns, result.items, '', '代充对账记录', { title: '暂无扣款记录', description: '可调整日期后重新查询。' }) +
++    target.innerHTML = (result.warning ? '<p class="finance-feedback inline-notice warning" role="status">' + A.esc(result.warning) + '</p>' : '') +
++      '<div class="finance-list-meta"><span>账单日期 ' + A.esc(note(query)) + '</span>' +
++      '<span class="finance-muted">北京时间</span>' +
++      (query.last4 ? '<span>卡号后四位 ' + A.esc(query.last4) + '</span>' : '') +
++      (query.plan ? '<span>' + A.esc(plans[query.plan]) + '</span>' : '') +
++      (query.status ? '<span>' + A.esc(statuses[query.status]) + '</span>' : '') + '</div>' +
++      A.table(columns, rows, '', tableId, { title: '暂无扣款记录', description: '可调整日期、卡号后四位、套餐或状态后重新查询。' }) +
+       '<nav class="toolbar toolbar--inline finance-pagination" aria-label="对账记录分页" data-pagination-footer><div class="toolbar-left">' +
+-      '<span class="finance-muted">本页 ' + result.items.length + ' 笔</span></div><div class="toolbar-right">' +
++      '<span class="finance-muted">' + (Number.isSafeInteger(result.total) ? '共 ' + result.total + ' 笔 · ' : '') +
++      '本页 ' + result.items.length + ' 笔</span></div><div class="toolbar-right">' +
+       A.button('上一页', 'billing-prev', '', '', query.page <= 1 ? 'disabled' : '') +
+       '<span aria-live="polite">第 ' + query.page + ' 页</span>' +
+       A.button('下一页', 'billing-next', '', '', result.hasMore && query.page < 5000 ? '' : 'disabled') +
+@@ -93,13 +123,13 @@ export function createPage(A, definition) {
+       const view = { region };
+       active = view;
+       const form = region.querySelector('[data-billing-filter]');
+-      form.addEventListener('input', () => {
+-        draft = { page: 1, from: form.elements['staff-from'].value, to: form.elements['staff-to'].value };
+-      });
++      const keepFilters = () => { draft = filters(form); };
++      form.addEventListener('input', keepFilters);
++      form.addEventListener('change', keepFilters);
+       form.addEventListener('submit', event => {
+         event.preventDefault();
+         event.stopPropagation();
+-        draft = { page: 1, from: form.elements['staff-from'].value, to: form.elements['staff-to'].value };
++        draft = filters(form);
+         if (draft.from && draft.to && draft.from > draft.to) {
+           const error = region.querySelector('[data-billing-error]');
+           error.textContent = '开始日期不能晚于结束日期。';
+@@ -112,9 +142,12 @@ export function createPage(A, definition) {
+       void read(view, applied?.query || defaults());
+     },
+     onClick(action, node) {
+-      if (!active || !['billing-prev', 'billing-next', 'billing-refresh'].includes(action)) return false;
++      if (!active || !['billing-prev', 'billing-next', 'billing-refresh', 'billing-copy'].includes(action)) return false;
+       if (!active.region.contains(node)) return false;
+-      if (action === 'billing-refresh') void read(active, active.requested || active.failed || applied?.query || defaults(), true);
++      if (action === 'billing-copy') {
++        const value = node.dataset.field === 'cardNumber' && applied?.result.items[Number(node.dataset.index)]?.cardNumber;
++        if (value) void A.copyText(value);
++      } else if (action === 'billing-refresh') void read(active, active.requested || active.failed || applied?.query || defaults(), true);
+       else if (applied) {
+         if (action === 'billing-next' && (!applied.result.hasMore || applied.query.page >= 5000) ||
+             action === 'billing-prev' && applied.query.page <= 1) return true;
+@@ -136,6 +169,7 @@ export function createPage(A, definition) {
+     clearPageState() {
+       active = applied = undefined;
+       draft = defaults();
++      A.table([], [], '', tableId);
+     }
+   };
+ }
+diff --git a/frontend/index.html b/frontend/index.html
+index b6000e81e795d17f9fff289e65bb77b0ccd8c552..2ae0a2b60ef78a0ed45f3abb4444252109fa4180 100644
+--- a/frontend/index.html
++++ b/frontend/index.html
+@@ -21,7 +21,7 @@
+     <link rel="stylesheet" href="./title-help.css?v=20261113-visual-v2" />
+     <link rel="stylesheet" href="./overview-prototype.css?v=20261113-business-statistics" />
+     <link rel="stylesheet" href="./data-center.css?v=1" />
+-    <link rel="stylesheet" href="./site-management.css?v=2" />
++    <link rel="stylesheet" href="./site-management.css?v=20261114-reconciliation" />
+     <link rel="stylesheet" href="./sheets-status.css" />
+     <link rel="stylesheet" href="./design-charts.css?v=20261112-trend-tooltip" />
+     <link rel="stylesheet" href="./interaction-preferences.css?v=20261110-visual-r1" />
+@@ -33,7 +33,7 @@
+     <script src="./interaction-preferences.js?v=20261114-hover-sound" defer></script>
+     <script src="./search-input.js" defer></script>
+     <script type="module" src="./list-order.mjs?v=20261114-business-pagination"></script>
+-    <script src="./prototype.js?v=20261113-site-foundation-release" defer></script>
++    <script src="./prototype.js?v=20261114-card-pool-reuse" defer></script>
+     <script src="./mailbox-delivery.js" defer></script>
+     <script src="./inventory-prototype.js?v=20261114-operation-recovery" defer></script>
+     <script src="./apple-relay-prototype.js?v=20261113-mailbox-customer" defer></script>
+@@ -48,7 +48,7 @@
+     <script src="./employee-statistics.js?v=20261112-employee-dashboard" defer></script>
+     <script src="./order-completion.js?v=20261113-site-foundation-closeout" defer></script>
+     <script src="./order-operations.js?v=20261112-order-workflow-release" defer></script>
+-    <script src="./operations-prototype.js?v=20261114-operation-recovery" defer></script>
++    <script src="./operations-prototype.js?v=20261114-card-pool-reuse" defer></script>
+     <script src="./sheets-status.js" defer></script>
+     <script src="./data-center.js?v=1" defer></script>
+     <script src="./site-management.js?v=2" defer></script>
+diff --git a/frontend/operations-prototype.js b/frontend/operations-prototype.js
+index 2501edc4b6e16b7be8b34dbe01682830e96b0c27..682af62c938e17f3b5665d038234c6b471708778 100644
+--- a/frontend/operations-prototype.js
++++ b/frontend/operations-prototype.js
+@@ -724,6 +724,7 @@
+   const bitLoginRoute = 'recharge/start';
+   const bitLoginView = ['bit-login', '比特登录', '/integrations/bitbrowser/local-login'];
+   const onlineRechargeRoute = 'online-recharge/chatgpt';
++  const rechargeCardsRoute = 'staff/finance/cards';
+   const onlineRechargeMount = '/integrations/codexdaichong/';
+   let activeOnlineView = 'query';
+   let onlineAdmin;
+@@ -731,7 +732,8 @@
+   const currentIntegrationRequest = new WeakMap();
+   const integrationRoot = () => api.activePageRegion?.() || document;
+   function visibleRechargeCardFrame() {
+-    if (state.route !== onlineRechargeRoute || activeOnlineView !== 'cards') return null;
++    if (state.route !== rechargeCardsRoute &&
++        (state.route !== onlineRechargeRoute || activeOnlineView !== 'cards')) return null;
+     return $('iframe[data-view="cards"][data-view-group="admin"]:not([hidden])', integrationRoot());
+   }
+   function openRechargeTaskLog(jobKey, returnFocus) {
+@@ -1009,8 +1011,14 @@
+     const root = frame.contentDocument?.documentElement;
+     if (!root) return;
+     const bounds = frame.getBoundingClientRect();
+-    const top = Math.max(0, -bounds.top);
+-    const height = Math.min(window.innerHeight, bounds.bottom) - Math.max(0, bounds.top);
++    const topbar = $('.topbar');
++    const header = topbar?.getBoundingClientRect();
++    const pinned = topbar && ['fixed', 'sticky'].includes(getComputedStyle(topbar).position);
++    // The pinned host navigation covers part of a scrolled iframe, including its top layer.
++    const viewportTop = pinned && header.top <= 0 ? Math.max(0, header.bottom) : 0;
++    const visibleTop = Math.max(viewportTop, bounds.top);
++    const top = Math.max(0, visibleTop - bounds.top);
++    const height = Math.min(window.innerHeight, bounds.bottom) - visibleTop;
+     if (height <= 0) return;
+     root.style.setProperty('--embed-visible-top', `${top}px`);
+     root.style.setProperty('--embed-visible-height', `${height}px`);
+@@ -1031,12 +1039,13 @@
+     const bit = state.route === bitLoginRoute;
+     const workspace = state.route === workspaceRechargeRoute;
+     const loginLogs = state.route === loginLogsRoute;
+-    const module = bit ? 'bit' : workspace ? 'workspace' : loginLogs ? 'login-logs' : 'online';
++    const cards = state.route === rechargeCardsRoute;
++    const module = bit ? 'bit' : workspace ? 'workspace' : loginLogs ? 'login-logs' : cards ? 'cards' : 'online';
+     const panel = $(`[data-recharge-module="${module}"]`, integrationRoot());
+     const view = panel?.querySelector('.recharge-integration__view');
+     if (!view) return;
+     const selected = bit ? bitLoginView : workspace ? workspaceRechargeView :
+-      loginLogs ? rechargeLoginLogsView : onlineRechargeViews.find(([id]) => id === activeOnlineView);
++      loginLogs ? rechargeLoginLogsView : onlineRechargeViews.find(([id]) => id === (cards ? 'cards' : activeOnlineView));
+     const group = bit ? 'bit' : workspace ? 'workspace' : selected[2] ? 'public' : 'admin';
+     const existingFrame = view.querySelector('iframe:not([hidden])');
+     const key = `${module}:${group}:${selected[0]}`;
+@@ -1080,7 +1089,7 @@
+     const needsAccessCheck = !bit && (refresh || onlineAdmin === undefined);
+     request.read = api.beginRegionRead(view, progress, {
+       loadingText: needsAccessCheck && !refresh && !existingFrame ? '正在检查充值服务' : '',
+-      refreshButton: panel.querySelector('.recharge-integration__toolbar > [data-action="ops-integrated-refresh"]')
++      refreshButton: panel.querySelector('.recharge-integration__toolbar :is([data-action="ops-integrated-refresh"], [data-action="staff-card-pool-refresh"])')
+     });
+ 
+     if (needsAccessCheck) {
+@@ -4085,6 +4094,10 @@
+     }
+     if (action === 'ops-integrated-view' && state.route === onlineRechargeRoute) {
+       const view = node.dataset.view;
++      if (view === 'cards' && state.actor?.role === 'super') {
++        if (!blockRechargeNavigation()) api.go(rechargeCardsRoute);
++        return true;
++      }
+       if (canOpenRechargeView(view) && onlineRechargeViews.some(([id]) => id === view) && view !== activeOnlineView) {
+         if (blockRechargeNavigation()) return true;
+         selectOnlineView(node.closest('nav'), view);
+@@ -4103,7 +4116,7 @@
+     } else if (action === 'ops-integrated-login') {
+       window.location.reload();
+     } else if (action === 'ops-integrated-refresh') {
+-      if ([onlineRechargeRoute, workspaceRechargeRoute, loginLogsRoute, bitLoginRoute].includes(state.route)) {
++      if ([onlineRechargeRoute, rechargeCardsRoute, workspaceRechargeRoute, loginLogsRoute, bitLoginRoute].includes(state.route)) {
+         if (blockRechargeNavigation()) return true;
+         void loadIntegratedRecharge({ refresh: true });
+       }
+@@ -4553,6 +4566,14 @@
+     }
+   });
+   api.modules.operations = {
++    cardPool: {
++      render: () => renderRechargeRegion('cards', `<div class="recharge-integration__toolbar content-toolbar">
++        <div class="toolbar-right">${button('刷新', 'staff-card-pool-refresh')}</div>
++      </div>`),
++      afterRender: () => void loadIntegratedRecharge(),
++      refresh: () => void loadIntegratedRecharge({ refresh: true }),
++      deactivate: deactivateIntegration
++    },
+     openRecoveryRecord(id, module) {
+       if (!localData?.authRequired || !isAdmin() || !/^\d+$/.test(id)) return;
+       auditFilter = 'recovery';
+diff --git a/frontend/prototype.js b/frontend/prototype.js
+index cfd684767e4d488ad5fffdf708d29d17a7ab2a3a..29b2dbbe319a051b45654fee30f8aa76129bb4e3 100644
+--- a/frontend/prototype.js
++++ b/frontend/prototype.js
+@@ -348,6 +348,7 @@ function registerPage(page, loadPage) {
+     id: page.id,
+     matches: route => route === page.route,
+     sharedBusinessData: page.sharedBusinessData,
++    retainPage: () => instance?.retainPage?.() === true,
+     render: () => instance?.render() ?? header(page.label, page.description) + '<section class="panel panel-body">' +
+       (failed ? empty('暂时无法打开此页面', '请重试。') + button('重试', 'registered-page-retry')
+         : '<p role="status">正在加载页面…</p>') + '</section>',
+diff --git a/frontend/site-management.css b/frontend/site-management.css
+index 4bead5d9d5e8c9b5246b5d1ec86f29c77e3a7ee4..2e4e3ab721bf15427af6622e50707261dfc8a6ea 100644
+--- a/frontend/site-management.css
++++ b/frontend/site-management.css
+@@ -105,6 +105,32 @@
+ .finance-amount { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+ .finance-workspace :is([data-billing-result], [data-staff-list]) > .table-viewport { min-height: 0; }
+ 
++[data-finance-reconciliation] .finance-date-filter .field { flex-basis: 150px; }
++[data-finance-reconciliation] .finance-date-filter .field:has(#billing-last4, #billing-plan, #billing-status) { flex-basis: 112px; }
++[data-finance-reconciliation] .finance-card-number { min-width: 182px; font-variant-numeric: tabular-nums; white-space: nowrap; }
++[data-finance-reconciliation] .finance-copy-value {
++  display: inline-flex;
++  align-items: center;
++  gap: 8px;
++  max-width: 100%;
++  min-height: 36px;
++  padding: 4px 0;
++  border: 0;
++  background: transparent;
++  color: inherit;
++  font: inherit;
++  text-align: left;
++  cursor: pointer;
++}
++[data-finance-reconciliation] .finance-copy-value .icon { width: 15px; height: 15px; flex: none; color: var(--secondary); }
++[data-finance-reconciliation] .finance-copy-value:hover { color: var(--primary); }
++
++@media (max-width: 760px) {
++  [data-finance-reconciliation] .finance-card-number { min-width: 0; }
++  [data-finance-reconciliation] .mobile-records td.finance-card-number { grid-template-columns: minmax(0, 1fr); gap: 0; }
++  [data-finance-reconciliation] .finance-copy-value { min-height: 44px; }
++}
++
+ @media (max-width: 600px) {
+   .finance-toolbar > .toolbar-left { flex-basis: 100%; }
+   .finance-toolbar .search-field { flex-basis: 100%; max-width: none; }
+diff --git a/frontend/staff-workspaces.mjs b/frontend/staff-workspaces.mjs
+index b1303701e4b5a8b6a82803ff5a6e95351b0845e2..860a925be18ed8ca57106a33fdac9cb35242a164 100644
+--- a/frontend/staff-workspaces.mjs
++++ b/frontend/staff-workspaces.mjs
+@@ -7,6 +7,9 @@ export function createPage(A, definition) {
+     gpt: 'GPT 账号', claude: 'Claude 账号', gemini: 'Gemini 账号', grok: 'Grok 账号' };
+   const resource = definition.resource.slice('staff/'.length);
+   const isCards = definition.route === 'staff/finance/cards';
++  // Super administrators use the original card pool; finance keeps its existing
++  // scoped commands. Pending staff maintenance receipts remain visible in both.
++  const cardPool = isCards && A.state.actor?.role === 'super' ? A.modules.operations.cardPool : null;
+   const initialState = () => ({ draft: {}, page: 1, reviewPage: { page: 1 }, version: 0 });
+   let state = initialState();
+   let active;
+@@ -197,6 +200,10 @@ export function createPage(A, definition) {
+   };
+ 
+   function render() {
++    if (cardPool) return A.header(definition.label, definition.description) +
++      `<section class="panel staff-workspace finance-workspace" data-staff-workspace hidden>
++        <p class="finance-feedback" data-staff-status role="status" hidden></p>
++        <div data-staff-content></div></section>` + cardPool.render();
+     if (isCards) return A.header(definition.label, definition.description) +
+       `<section class="panel staff-workspace finance-workspace" data-staff-workspace>${cardToolbar()}
+       <p class="finance-feedback" data-staff-status role="status" hidden></p>
+@@ -209,6 +216,11 @@ export function createPage(A, definition) {
+ 
+   function draw(view) {
+     const body = $('[data-staff-content]', view.host);
++    if (cardPool) {
++      body.innerHTML = view.current.result ? cardReviewSection(view.current) : '';
++      view.host.hidden = !body.childElementCount && $('[data-staff-status]', view.host).hidden;
++      return;
++    }
+     body.innerHTML = view.current.result ? content[view.route](view.current) : A.empty('资料未能读取', '请点击刷新重试。');
+   }
+ 
+@@ -252,6 +264,7 @@ export function createPage(A, definition) {
+     const status = $('[data-staff-status]', view.host);
+     status.textContent = value;
+     status.hidden = !value;
++    if (cardPool) view.host.hidden = !value && !view.current.result?.pending?.length;
+   }
+ 
+   function values(form) {
+@@ -524,6 +537,7 @@ export function createPage(A, definition) {
+   }
+ 
+   function drawList(view) {
++    if (cardPool) return;
+     const policy = $('[data-card-policy]', view.host);
+     if (policy) policy.textContent = '取卡规则：' + cardPolicyLabel(view.current);
+     const node = $('[data-staff-list]', view.host);
+@@ -550,11 +564,14 @@ export function createPage(A, definition) {
+     const region = A.activePageRegion();
+     const host = $('[data-staff-workspace]', region);
+     if (!host) return;
+-    const view = { host, route: definition.route, current: state };
++    if (active?.host === host) { cardPool?.afterRender(); return; }
++    const controller = new AbortController();
++    const listenerOptions = { signal: controller.signal };
++    const view = { host, route: definition.route, current: state, controller };
+     active = view;
+     if (view.current.result) draw(view);
+-    host.addEventListener('click', event => void onClick(event, view));
+-    host.addEventListener('submit', event => void onSubmit(event, view));
++    host.addEventListener('click', event => void onClick(event, view), listenerOptions);
++    host.addEventListener('submit', event => void onSubmit(event, view), listenerOptions);
+     host.addEventListener('input', event => {
+       const form = event.target.closest('[data-staff-form]');
+       if (form) saveDraft(form, view.current);
+@@ -563,14 +580,14 @@ export function createPage(A, definition) {
+         view.current.page = 1;
+         if (view.current.result) drawList(view);
+       }
+-    });
++    }, listenerOptions);
+     host.addEventListener('change', event => {
+       const key = event.target.dataset.cardFilter;
+       if (!key) return;
+       view.current[key === 'status' ? 'cardStatus' : 'cardPlan'] = event.target.value;
+       view.current.page = 1;
+       if (view.current.result) drawList(view);
+-    });
++    }, listenerOptions);
+     host.addEventListener('id-pagination-change', event => {
+       if (event.detail.id === 'staff-card-review-list') {
+         view.current.reviewPage.page = event.detail.page;
+@@ -581,13 +598,23 @@ export function createPage(A, definition) {
+       view.current.page = event.detail.page;
+       if (isCards) view.current.pageSize = event.detail.pageSize;
+       drawList(view);
+-    });
++    }, listenerOptions);
+     void load(view);
++    cardPool?.afterRender();
+   }
+ 
+-  return { render, afterRender: activate,
+-    deactivate() { active = undefined; },
+-    clearPageState() { active = undefined; state = initialState(); },
++  return { render, afterRender: activate, retainPage: () => Boolean(cardPool),
++    onClick(action) {
++      if (!cardPool || action !== 'staff-card-pool-refresh') return false;
++      if (active && !active.saving) {
++        message(active, '');
++        void load(active);
++        cardPool.refresh();
++      }
++      return true;
++    },
++    deactivate(region) { active?.controller.abort(); active = undefined; cardPool?.deactivate(region); },
++    clearPageState() { active?.controller.abort(); active = undefined; state = initialState(); },
+     onDataChanges(scopes) {
+       if (!active || active.saving || !scopes.includes(definition.scope)) return;
+       const view = active;
+diff --git a/modules/recharge/codexdaichong/card-plan-admin.mjs b/modules/recharge/codexdaichong/card-plan-admin.mjs
+index 3ed1f01ab37cca9f983691c875bc99864dd40323..0c10a8b49c48f746964d30bab4396e0a6655835b 100644
+--- a/modules/recharge/codexdaichong/card-plan-admin.mjs
++++ b/modules/recharge/codexdaichong/card-plan-admin.mjs
+@@ -13,14 +13,23 @@ export const cardPlanToolbar = `
+   </div>
+   <dialog class="card-plan-editor" id="card_plan_editor" aria-labelledby="card_plan_title" aria-describedby="card_plan_result">
+     <form>
+-      <header class="card-plan-editor-header"><h3 id="card_plan_title">设置允许套餐</h3></header>
++      <header class="card-plan-editor-header">
++        <h3 id="card_plan_title">设置允许套餐</h3>
++        <p id="card_plan_help">选择银行卡允许使用的套餐，可多选，至少选择一项。保存后，已设置的卡只用于所选套餐；批量设置会统一替换所选银行卡的允许套餐。</p>
++        <button type="button" class="btn btn-secondary card-plan-editor-close" id="card_plan_close" aria-label="关闭套餐设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
++      </header>
+       <div class="card-plan-editor-body">
++        <div class="card-plan-target">
++          <span class="card-plan-target-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/></svg></span>
++          <div class="card-plan-target-copy"><span id="card_plan_target_label">当前银行卡</span><strong id="card_plan_target"></strong><p id="card_plan_target_detail" hidden></p></div>
++        </div>
+         <fieldset id="card_plan_options" class="card-plan-options">
+           <legend>允许套餐</legend><div class="card-plan-grid">${choices}</div>
+         </fieldset>
+         <p id="card_plan_result" role="status"></p>
+       </div>
+       <footer class="card-plan-editor-actions">
++        <span id="card_plan_selection" role="status" aria-live="polite"></span>
+         <button type="button" class="btn btn-secondary" id="card_plan_cancel">取消</button>
+         <button type="submit" class="btn btn-primary">保存</button>
+       </footer>
+@@ -41,8 +50,9 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
+   const selected = new Set();
+   let snapshot = null, rows = new Map(), editing = null, writing = false;
+ 
+-  function attachImportHelp() {
++  function attachCardPlanHelp() {
+     for (const [title, hint, control] of [
++      [element('card_plan_title'), element('card_plan_help')],
+       [element('card_pool_import_box')?.querySelector('.import-box-title'), element('card_pool_import_hint'), element('card_pool_import_text')],
+       [document.querySelector('label[for="card_pool_import_type"]'), element('card_pool_import_type_hint'), element('card_pool_import_type')]
+     ]) {
+@@ -51,8 +61,8 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
+       control?.setAttribute('aria-describedby', title.parentElement.querySelector('.title-description').id);
+     }
+   }
+-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attachImportHelp, { once: true });
+-  else attachImportHelp();
++  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', attachCardPlanHelp, { once: true });
++  else attachCardPlanHelp();
+ 
+   const readChoices = group => [...group.querySelectorAll('input:checked')].map(input => input.value);
+   const setChoices = (group, values) => {
+@@ -117,13 +127,25 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
+     let draft;
+     try { draft = JSON.parse(readDraft().card_pool_plan_editor || 'null'); } catch { /* Invalid drafts are discarded. */ }
+     editing = { ids, key, version: snapshot.version };
++    const cardLabel = id => /^\d{4}$/.test(rows.get(id).last4) ? '•••• ' + rows.get(id).last4 : '银行卡编号 ' + id;
++    element('card_plan_target_label').textContent = ids.length > 1 ? '批量设置' : '当前银行卡';
++    element('card_plan_target').textContent = ids.length > 1 ? '已选 ' + ids.length + ' 张银行卡' : cardLabel(ids[0]);
++    const detail = element('card_plan_target_detail');
++    detail.textContent = ids.length > 1 ? ids.slice(0, 4).map(cardLabel).join(' · ') + (ids.length > 4 ? ' 等' : '') : '';
++    detail.hidden = ids.length === 1;
++    result.dataset.state = 'info';
+     result.textContent = ids.length > 1 ? '将替换这 ' + ids.length + ' 张卡的允许套餐。' : '';
+     setChoices(options, draft?.key === key && Array.isArray(draft.plans) ? draft.plans :
+       (ids.length === 1 ? rows.get(ids[0]).allowed_plans || [] : []));
++    paintSelection();
+     save.disabled = false;
+     dialog.showModal();
+   }
+ 
++  function paintSelection() {
++    element('card_plan_selection').textContent = '已选 ' + readChoices(options).length + ' / ' + Object.keys(labels).length;
++  }
++
+   async function write(command) {
+     const response = await request('/api/admin/cards/plan-policy', {
+       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command)
+@@ -171,23 +193,29 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
+     finally { writing = false; paint(); }
+   });
+   element('card_plan_cancel').addEventListener('click', () => dialog.close());
++  element('card_plan_close').addEventListener('click', () => { if (!writing) dialog.close(); });
+   dialog.addEventListener('cancel', event => { if (writing) event.preventDefault(); });
+   options.addEventListener('change', () => {
++    paintSelection();
+     if (editing) writeDraft({ ...readDraft(),
+       card_pool_plan_editor: JSON.stringify({ key: editing.key, plans: readChoices(options) }) });
+   });
+   dialog.addEventListener('close', () => {
+     editing = null;
++    for (const help of dialog.querySelectorAll('details[open]')) help.open = false;
+   });
+   dialog.querySelector('form').addEventListener('submit', async event => {
+     event.preventDefault();
+     if (writing || !editing) return;
+     const allowedPlans = readChoices(options);
+-    if (!allowedPlans.length) { result.textContent = '请选择至少一个允许套餐。'; return; }
++    if (!allowedPlans.length) { result.dataset.state = 'error'; result.textContent = '请选择至少一个允许套餐。'; return; }
+     const { ids, version } = editing;
+     writing = true;
+     save.disabled = true;
++    save.textContent = '保存中…';
++    dialog.querySelector('form').setAttribute('aria-busy', 'true');
+     element('card_plan_cancel').disabled = true;
++    element('card_plan_close').disabled = true;
+     options.disabled = true;
+     paint();
+     try {
+@@ -200,11 +228,15 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
+       dialog.close();
+       notify('允许套餐已保存。', 'success');
+     } catch (error) {
++      result.dataset.state = 'error';
+       result.textContent = error.message;
+     } finally {
+       writing = false;
+       save.disabled = false;
++      save.textContent = '保存';
++      dialog.querySelector('form').removeAttribute('aria-busy');
+       element('card_plan_cancel').disabled = false;
++      element('card_plan_close').disabled = false;
+       options.disabled = false;
+       paint();
+     }
+diff --git a/modules/recharge/codexdaichong/shell.css b/modules/recharge/codexdaichong/shell.css
+index 007db62824f3f7b83d9886ba1bc4d1a82587b0ad..ff9cd465715c77f5869e35aad30098a83a01aeda 100644
+--- a/modules/recharge/codexdaichong/shell.css
++++ b/modules/recharge/codexdaichong/shell.css
+@@ -214,6 +214,8 @@
+   margin: 0 auto;
+   transform: translateY(-50%);
+   width: min(520px, calc(100% - 24px));
++  height: auto;
++  min-height: 0;
+   max-height: calc(var(--embed-visible-height, 100dvh) - 24px);
+   padding: 0;
+   overflow: hidden;
+@@ -235,8 +237,12 @@
+ }
+ 
+ [data-recharge-view='admin'] .card-plan-editor-header {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
+   flex: none;
+-  padding: 16px 20px;
++  padding: 14px 20px;
+   border-bottom: 1px solid var(--border);
+ }
+ 
+@@ -246,6 +252,30 @@
+   line-height: 24px;
+ }
+ 
++[data-recharge-view='admin'] .card-plan-editor-close.btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  flex: none;
++  width: 36px;
++  height: 36px;
++  min-height: 36px;
++  padding: 0 !important;
++  border-color: transparent;
++  background: transparent;
++  color: var(--text-secondary);
++}
++
++[data-recharge-view='admin'] :is(.card-plan-editor-close, .card-plan-target-icon) svg {
++  width: 20px;
++  height: 20px;
++  fill: none;
++  stroke: currentColor;
++  stroke-width: 1.6;
++  stroke-linecap: round;
++  stroke-linejoin: round;
++}
++
+ [data-recharge-view='admin'] .card-plan-editor-body {
+   min-height: 0;
+   padding: 20px;
+@@ -253,10 +283,82 @@
+   overscroll-behavior: contain;
+ }
+ 
++[data-recharge-view='admin'] .card-plan-target {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  margin-bottom: 22px;
++  padding: 14px 16px;
++  border: 1px solid var(--border);
++  border-radius: 8px;
++  background: var(--surface-soft);
++}
++
++[data-recharge-view='admin'] .card-plan-target-icon {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  flex: none;
++  color: var(--text-secondary);
++}
++
++[data-recharge-view='admin'] .card-plan-target-copy {
++  display: flex;
++  align-items: baseline;
++  flex-wrap: wrap;
++  gap: 6px 16px;
++  min-width: 0;
++  flex: 1;
++}
++
++[data-recharge-view='admin'] #card_plan_target_label {
++  color: var(--text-secondary);
++  font-size: 12px;
++}
++
++[data-recharge-view='admin'] #card_plan_target {
++  color: var(--text-main);
++  font-size: 15px;
++  font-weight: 600;
++  font-variant-numeric: tabular-nums;
++  overflow-wrap: anywhere;
++}
++
++[data-recharge-view='admin'] #card_plan_target_detail {
++  flex-basis: 100%;
++  margin: 0;
++  color: var(--text-secondary);
++  font-size: 12px;
++  line-height: 1.7;
++  overflow-wrap: anywhere;
++}
++
++[data-recharge-view='admin'] .card-plan-editor .card-plan-grid { gap: 10px; }
++[data-recharge-view='admin'] .card-plan-editor .card-plan-choice {
++  min-block-size: 52px;
++  gap: 10px;
++  padding: 10px 14px;
++  border-radius: 8px;
++}
++[data-recharge-view='admin'] .card-plan-editor .card-plan-choice:hover {
++  border-color: var(--primary);
++}
++
+ [data-recharge-view='admin'] #card_plan_result {
+-  margin: 12px 0 0;
+-  font-size: 13px;
++  margin: 16px 0 0;
++  padding: 10px 12px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  font-size: 12px;
++  line-height: 1.7;
+   color: var(--text-secondary);
++  overflow-wrap: anywhere;
++}
++
++[data-recharge-view='admin'] #card_plan_result[data-state='error'] {
++  color: var(--danger);
++  background: var(--danger-soft);
++  border-color: color-mix(in srgb, var(--danger) 25%, var(--border));
+ }
+ 
+ [data-recharge-view='admin'] #card_plan_result:empty {
+@@ -267,21 +369,45 @@
+   display: flex;
+   flex: none;
+   justify-content: flex-end;
++  align-items: center;
+   gap: 8px;
+   padding: 12px 20px;
+   border-top: 1px solid var(--border);
+ }
+ 
++[data-recharge-view='admin'] #card_plan_selection {
++  margin-inline-end: auto;
++  color: var(--text-secondary);
++  font-size: 12px;
++  font-variant-numeric: tabular-nums;
++  white-space: nowrap;
++}
++
++[data-recharge-view='admin'] .card-plan-editor-actions > .btn { min-width: 72px; }
++
++@media (max-width: 900px) {
++  [data-recharge-view='admin'] .card-plan-editor-close.btn { width: 44px; height: 44px; }
++}
++
+ @media (max-width: 600px) {
+   [data-recharge-view='admin'] #card_pool_import_plans {
+     --card-plan-label-width: max(74px, 32%);
+   }
++  [data-recharge-view='admin'] .card-plan-editor-header { padding: 10px 16px; gap: 8px; }
++  [data-recharge-view='admin'] .card-plan-editor-body { padding: 16px; }
++  [data-recharge-view='admin'] .card-plan-editor-actions { padding: 12px 16px; }
++  [data-recharge-view='admin'] .card-plan-target { padding: 12px; gap: 10px; margin-bottom: 18px; }
++  [data-recharge-view='admin'] .card-plan-target-copy { gap: 4px 10px; }
++  [data-recharge-view='admin'] .card-plan-editor .card-plan-options { padding: 0; }
++  [data-recharge-view='admin'] .card-plan-editor .card-plan-options > legend {
++    position: static;
++    inline-size: auto;
++    padding: 0 0 10px;
++  }
+ }
+ 
+ @media (max-width: 380px) {
+-  [data-recharge-view='admin'] .card-plan-editor .card-plan-grid {
+-    grid-template-columns: minmax(0, 1fr);
+-  }
++  [data-recharge-view='admin'] .card-plan-editor .card-plan-choice { gap: 8px; padding-inline: 10px; }
+ }
+ [data-recharge-view='admin'] .card-pool-type-feedback:has(#card_pool_type_status:not(:empty)) {
+   margin-bottom: 8px;
+diff --git a/modules/website/pages.mjs b/modules/website/pages.mjs
+index e963e0a11fb349ea01a13ab3385d642a6c34dbb5..462e3111014618db8881537512afce75541c6fa9 100644
+--- a/modules/website/pages.mjs
++++ b/modules/website/pages.mjs
+@@ -33,7 +33,7 @@ const registration = workspace({
+ });
+ export const financeCards = workspace({
+   id: 'staff-finance-cards', route: 'staff/finance/cards', label: '自动代充银行卡',
+-  description: '与 ChatGPT 充值中的银行卡池共用资料。可导入银行卡、配置允许套餐或停用；影响取卡的操作须完成安全确认。',
++  description: '与 ChatGPT 充值共用银行卡池。超级管理员可管理银行卡、允许套餐、Orbitcard 用卡记录与开卡策略；财务账号按已授权范围维护银行卡。',
+   navigation: '线上代充', before: 'online-recharge/chatgpt', roles: ['finance', 'super'],
+   resource: 'staff/finance/cards', scope: 'recharge-card-plans'
+ });
+@@ -41,7 +41,7 @@ export const financeReconciliation = workspace({
+   id: 'finance-reconciliation',
+   route: 'staff/finance/reconciliation',
+   label: '代充对账',
+-  description: '按北京时间查询系统记录的扣款账单，结合银行流水人工核对。扣款成功表示付款结果；订单成本和实收可在订单统计查看。',
++  description: '按北京时间、银行卡后四位、套餐与扣款状态查询账单，查看完整卡号、卡类型、充值邮箱和支付单号，结合银行流水核对。卡类型为当前分类；扣款成功表示付款结果，订阅开通和实收请另核对。',
+   navigation: '线上代充',
+   after: 'staff/finance/cards',
+   roles: financeCards.roles,
+diff --git a/server/finance/recharge-reconciliation.mjs b/server/finance/recharge-reconciliation.mjs
+index fbb489c1c469617b63df0a8f0f0b06f40800f95e..5f1faf19c307bb21a2de976b0f6fb14eb427b6d8 100644
+--- a/server/finance/recharge-reconciliation.mjs
++++ b/server/finance/recharge-reconciliation.mjs
+@@ -1,39 +1,112 @@
+ import { financeReconciliation } from '../../modules/website/pages.mjs';
++import { cardTypeDocument, orderCardArchiveDocument } from '../card-management.mjs';
+ 
+ const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+ const clean = (value, maximum) => typeof value === 'string' && value.length <= maximum &&
+   !/[\x00-\x1f\x7f]/.test(value) ? value.trim() : '';
+ const configuredPlans = new Set(['plus', 'pro100', 'pro200', 'pro500']);
++const configuredStatuses = new Set(['success', 'failed', 'pending']);
++const cardNumber = value => {
++  const number = clean(value, 40).replace(/[ -]/g, '');
++  return /^\d{12,19}$/.test(number) ? number : '';
++};
++const reference = value => clean(String(value ?? ''), 160);
+ 
+-export function createFinanceReconciliation(client) {
++export function reconciliationVersion(store) {
++  return [cardTypeDocument, orderCardArchiveDocument].map(name =>
++    String(store.featureDocument(name).version ?? 0)).join(':');
++}
++
++export function createFinanceReconciliation(client, store) {
+   return async (input, actor) => {
+     if (!financeReconciliation.roles.includes(actor?.role)) fail(403, '当前账号无权查看代充对账');
+     const page = Number(input.get('page') || 1);
+     const since = input.get('from'), until = input.get('to');
++    const status = input.get('status') || '', plan = input.get('plan') || '', last4 = input.get('last4') || '';
+     const day = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) &&
+       new Date(value).toISOString().slice(0, 10) === value;
+     if (!Number.isInteger(page) || page < 1 || page > 5000 || (since && !day(since)) || (until && !day(until)) ||
+         (since && until && since > until)) fail(400, '请核对查询日期');
++    if (status && !configuredStatuses.has(status) || plan && !configuredPlans.has(plan) || last4 && !/^\d{4}$/.test(last4))
++      fail(400, '请核对扣款状态、套餐或卡号后四位');
+     const billingTime = (date, end = false) =>
+       new Date(Date.parse(date + 'T00:00:00+08:00') + (end ? 86_400_000 - 1 : 0)).toISOString().replace('T', ' ').slice(0, 23);
+     const params = new URLSearchParams({ page: String(page), ...(since && { start_date: billingTime(since) }),
+-      ...(until && { end_date: billingTime(until, true) }) });
++      ...(until && { end_date: billingTime(until, true) }), ...(status && { status }),
++      ...(plan && { plan_type: plan }), ...(last4 && { card_last4: last4 }) });
+     const data = await client.get('/api/admin/billing?' + params);
+     const items = billingRows(data);
+-    return { items, hasMore: Number.isSafeInteger(Number(data.total)) ? Number(data.total) > page * 20 : items.length === 20 };
++    const warning = await attachCardTypes(items, client, store);
++    const total = data.total !== null && data.total !== undefined && /^\d+$/.test(String(data.total)) &&
++      Number.isSafeInteger(Number(data.total)) ? Number(data.total) : undefined;
++    return { items, ...(total !== undefined && { total }),
++      hasMore: total !== undefined ? total > page * 20 : items.length === 20,
++      ...(warning && { warning }) };
++  };
++}
++
++async function attachCardTypes(items, client, store) {
++  if (!items.some(row => row.cardNumber && row.cardTypeState !== 'conflict')) return '';
++  let types, archive, pool, unavailable = false;
++  try {
++    types = store.featureDocument(cardTypeDocument).data || { items: [], assignments: {} };
++    archive = store.featureDocument(orderCardArchiveDocument).data?.cards || {};
++  } catch {
++    for (const row of items) if (row.cardNumber && row.cardTypeState !== 'conflict') row.cardTypeState = 'unavailable';
++    return '银行卡分类暂未读取，账单原始卡号、邮箱和扣款记录仍可查看。';
++  }
++  try {
++    const result = await client.get('/api/admin/cards');
++    if (!Array.isArray(result.cards)) throw new Error('Invalid card pool');
++    pool = result.cards;
++  } catch { pool = []; unavailable = true; }
++  const byNumber = new Map(), byId = new Map();
++  const add = (id, number, last4) => {
++    if (!/^(recharge|orbitcard):[1-9]\d*$/.test(id) || !number || last4 && !number.endsWith(last4)) return;
++    if (!byNumber.has(number)) byNumber.set(number, new Set());
++    if (!byId.has(id)) byId.set(id, new Set());
++    byNumber.get(number).add(id);
++    byId.get(id).add(number);
+   };
++  for (const row of pool) add('recharge:' + row.id, cardNumber(row.card_number), row.last4);
++  for (const [id, row] of Object.entries(archive)) add(id, cardNumber(row.number), row.last4);
++  const labels = new Map((types.items || []).map(row => [row.id, clean(row.name, 160)]));
++  for (const row of items) {
++    if (!row.cardNumber || row.cardTypeState === 'conflict') continue;
++    const matches = [...(byNumber.get(row.cardNumber) || [])];
++    if (!matches.length) row.cardTypeState = unavailable ? 'unavailable' : 'unmatched';
++    else if (matches.length !== 1 || byId.get(matches[0]).size !== 1) row.cardTypeState = 'ambiguous';
++    else {
++      row.cardType = labels.get(types.assignments?.[matches[0]]) || '';
++      row.cardTypeState = row.cardType ? 'matched' : 'unassigned';
++    }
++  }
++  return unavailable ? '卡池暂未读取，未能确认的卡类型已标注；账单原始资料保持可见。' : '';
+ }
+ 
+ function billingRows(data) {
+   const rows = Array.isArray(data) ? data : data.items || data.records || data.billing;
+   if (!Array.isArray(rows)) fail(503, '暂时无法读取对账记录');
+-  return rows.slice(0, 500).map(row => ({
+-    time: clean(row.payment_time || row.paidAt || row.paid_at || row.createdAt || row.created_at || row.time, 64),
+-    reference: clean(String(row.id ?? row.orderNo ?? row.order_no ?? ''), 80),
+-    amount: clean(String(row.amount ?? row.paidAmount ?? row.paid_amount ?? ''), 40),
+-    currency: clean(row.currency || row.paidCurrency || row.paid_currency, 12),
+-    ...(configuredPlans.has(row.plan_type) && { plan: row.plan_type }),
+-    status: clean(row.status, 40),
+-    last4: /^\d{4}$/.test(row.card_last4 || row.last4) ? row.card_last4 || row.last4 : ''
+-  }));
++  return rows.slice(0, 500).map(row => {
++    const number = cardNumber(row.card_number);
++    const last4 = /^\d{4}$/.test(row.card_last4 || row.last4) ? row.card_last4 || row.last4 : '';
++    const email = clean(row.email, 254);
++    const errorCode = clean(row.error_code, 80);
++    const paymentReference = clean(row.stripe_session_id, 255);
++    return {
++      time: clean(row.payment_time || row.paidAt || row.paid_at || row.createdAt || row.created_at || row.time, 64),
++      reference: reference(row.id ?? row.orderNo ?? row.order_no),
++      amount: clean(String(row.amount ?? row.paidAmount ?? row.paid_amount ?? ''), 40),
++      currency: clean(row.currency || row.paidCurrency || row.paid_currency, 12),
++      ...(configuredPlans.has(row.plan_type) && { plan: row.plan_type }),
++      status: clean(row.status, 40),
++      last4,
++      cardNumber: number,
++      cardType: '',
++      cardTypeState: !number ? 'missing-number' : last4 && !number.endsWith(last4) ? 'conflict' : 'unmatched',
++      email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '',
++      paymentReference: /^[A-Za-z0-9_-]+$/.test(paymentReference) ? paymentReference : '',
++      errorCode: /^[A-Za-z0-9_.:-]+$/.test(errorCode) ? errorCode : ''
++    };
++  });
+ }
+diff --git a/server/preview.mjs b/server/preview.mjs
+index 7ed734516b0d1e45bdc76a6632de1fe332b2e069..c531eaaf1821663184c17b40d83e5243ff6cdb7a 100644
+--- a/server/preview.mjs
++++ b/server/preview.mjs
+@@ -57,6 +57,7 @@ import { createStaffWorkspaces, staffPath } from './staff-workspaces.mjs';
+ import { createRenewalHandoff, renewalHandoffPath } from './renewal-handoff.mjs';
+ import { readBackupMonitorReceipt, readRestoreEvidence } from './monitoring-worker-receipts.mjs';
+ import { financeReconciliation, websitePages } from '../modules/website/pages.mjs';
++import { reconciliationVersion } from './finance/recharge-reconciliation.mjs';
+ 
+ function requireSecurityConfirmation(response) {
+   response.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+@@ -550,7 +551,7 @@ export async function startPreview(
+   function dataChangeVersions(actor) {
+     const versions = { ...store.changeVersions(actor), operators: auth?.changeVersion() || '0',
+       ...(rechargeActivity && { [rechargeActivityDomain]: rechargeActivity.version(actor) }) };
+-    if (financeReconciliation.roles.includes(actor.role)) versions[financeReconciliation.scope] = '0';
++    if (financeReconciliation.roles.includes(actor.role)) versions[financeReconciliation.scope] = reconciliationVersion(store);
+     for (const [scope, revision] of Object.entries(rechargeEvents?.versions() || {}))
+       if (Object.hasOwn(versions, scope)) versions[scope] += ':' + revision;
+     if (systemMonitoring && Object.hasOwn(versions, 'system-monitoring'))
+diff --git a/server/recharge-events.mjs b/server/recharge-events.mjs
+index 3bac66ec33a13e3de90e1aaca5a9ff9df1b54df2..6ab572a2fa2a98eef7cd480d9d076bfaf0dd25a4 100644
+--- a/server/recharge-events.mjs
++++ b/server/recharge-events.mjs
+@@ -47,6 +47,7 @@ export function createRechargeEvents({ config, store, orderSync, activity, onRea
+     if (scopes.includes('billing_records')) domains.add(financeReconciliation.scope);
+     if (scopes.some(scope => ['card_assets', 'orbitcard_card_usage', 'orbitcard_card_recharges'].includes(scope))) {
+       domains.add('tenant-cards'); domains.add('card-types');
++      domains.add(financeReconciliation.scope);
+     }
+     for (const domain of domains) versions.set(domain, event.receipt);
+     if (domains.size) store.notifyChanges();
+diff --git a/server/staff-workspaces.mjs b/server/staff-workspaces.mjs
+index af8c789781e7ef6dd96f35dd77b5fd2ec30ba4a4..e403a58221a5d895ea86e97a6c046fad11774e10 100644
+--- a/server/staff-workspaces.mjs
++++ b/server/staff-workspaces.mjs
+@@ -221,7 +221,7 @@ function reconcileCards(pending, raw, current, store) {
+ }
+ 
+ export function createStaffWorkspaces({ store, client, publicOrigin, getAuth, readMailbox, readRelayCodes, cardChanged }) {
+-  const readReconciliation = createFinanceReconciliation(client);
++  const readReconciliation = createFinanceReconciliation(client, store);
+   const inProgress = new Set();
+   const lastMailRead = new Map();
+   async function manageCards(request, route, actor, body) {
+diff --git a/test/check-ui-contract.mjs b/test/check-ui-contract.mjs
+index 7085cac9ba7fafaf28094744928b3faeb4540ab4..0361cd73f863544d6e95bc49dd47aa5b4780dc1b 100644
+--- a/test/check-ui-contract.mjs
++++ b/test/check-ui-contract.mjs
+@@ -12,11 +12,11 @@ await mkdir(output, { recursive: true });
+ const frontend = (await readdir(join(root, 'frontend'))).filter(name => name.endsWith('.spec.mjs')).map(name => 'frontend/' + name);
+ const units = ['local-data-read-cache', 'change-sync-client', 'change-sync-feed', 'contact-write', 'write-operation',
+   'module-boundaries', 'document-delta', 'business-lists', 'renewal-sidebar',
+-  'system-monitoring', 'site-management', 'login-security', 'staff-workspaces', 'renewal-handoff',
++  'system-monitoring', 'site-management', 'login-security', 'staff-workspaces', 'finance-reconciliation', 'renewal-handoff',
+   'account-lifecycle', 'account-lifecycle-performance', 'personal-subscriptions', 'inventory-usage', 'operation-recovery',
+   'mailbox-updates', 'mailbox-query-content', 'relay-mail-updates', 'recharge-events', 'recharge-activity'];
+ const browsers = ['search-input', 'ui-idle-contract', 'change-sync', 'performance-read-index', 'system-monitoring', 'site-management',
+-  'staff-workspaces', 'renewal-handoff', 'shared-layout', 'page-lifecycle', 'order-completion', 'order-submit-stay', 'contact-recovery', 'operation-recovery',
++  'staff-workspaces', 'finance-reconciliation', 'renewal-handoff', 'shared-layout', 'page-lifecycle', 'order-completion', 'order-submit-stay', 'contact-recovery', 'operation-recovery',
+   'mobile-navigation-layout', 'design-list-boundaries', 'global-pagination', 'business-lists', 'site-visual-v2-border',
+   'recharge-layout-transitions', 'recharge-server-diagnostic', 'mailbox-updates'];
+ const groups = [
+diff --git a/test/codexdaichong-card-types.browser.mjs b/test/codexdaichong-card-types.browser.mjs
+index 41e5f31edf398a22cd0572d2a1dfdedcf9994082..83cefb4326576de920567ea1538d088f37194b13 100644
+--- a/test/codexdaichong-card-types.browser.mjs
++++ b/test/codexdaichong-card-types.browser.mjs
+@@ -217,7 +217,7 @@ test('银行卡池操作列修改旧卡类型并在原页回读', { timeout: 40_
+   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+   const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
+   t.after(() => browser.close());
+-  const actor = { id: 'card-edit-fixture', name: '离线验收管理员', role: 'admin' };
++  const actor = { id: 'card-edit-fixture', name: '离线验收超级管理员', role: 'super' };
+   for (const width of [1440, 390]) await t.test(String(width), async () => {
+     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+     try {
+diff --git a/test/recharge-events.test.mjs b/test/recharge-events.test.mjs
+index d77d9aaf87e38554383266ca40d99b8993f04a52..9fcbf04be43aac0615396efabe4270341df080ce 100644
+--- a/test/recharge-events.test.mjs
++++ b/test/recharge-events.test.mjs
+@@ -68,6 +68,16 @@ test('committed billing changes publish a revision only for recharge reconciliat
+   assert.deepEqual(f.runtime.versions(), { 'recharge-billing': billing.receipt });
+ });
+ 
++test('committed card changes also invalidate reconciliation card classifications', async t => {
++  const f = runtime(t), child = f.children[0];
++  const cards = { ...event, jobs: [], scopes: ['card_assets'], reconcile: true };
++  child.stdout.write(JSON.stringify(cards) + '\n');
++  await turn();
++  assert.deepEqual(f.runtime.versions(), {
++    'tenant-cards': cards.receipt, 'card-types': cards.receipt, 'recharge-billing': cards.receipt
++  });
++});
++
+ test('startup alone does not confirm the connection; native heartbeats do not import orders', async t => {
+   const f = runtime(t), child = f.children[0];
+   child.stderr.write('recharge_event_subscriber_ready\n');
+diff --git a/test/staff-workspaces.browser.mjs b/test/staff-workspaces.browser.mjs
+index 2c7691f653c2313d08c656a6880a227c4d3ab95b..6c2beabff5bab54c6fbbcde87b87749d30084f01 100644
+--- a/test/staff-workspaces.browser.mjs
++++ b/test/staff-workspaces.browser.mjs
+@@ -118,6 +118,13 @@ test('finance reconciliation loads on demand and keeps dates, rows and page toge
+   });
+   const oldRequested = Promise.withResolvers(), releaseOld = Promise.withResolvers(), oldCompleted = Promise.withResolvers();
+   const row = reference => ({ items: [{ reference, time: '2026-11-13T05:00:00Z' }], hasMore: true });
++  const showReference = async reference => {
++    const value = page.getByText(reference, { exact: true });
++    await value.waitFor({ state: 'attached' });
++    const details = value.locator('xpath=ancestor::tr').getByRole('button', { name: '更多资料', exact: true });
++    if (await details.isVisible()) await details.click();
++    await value.waitFor();
++  };
+   await context.route(url => url.pathname === '/api/local/staff/finance/reconciliation', async route => {
+     assert.equal(route.request().method(), 'GET');
+     const params = new URL(route.request().url()).searchParams;
+@@ -139,10 +146,10 @@ test('finance reconciliation loads on demand and keeps dates, rows and page toge
+   assert.equal(assets.length, 0);
+   assert.equal(requests.length, 0);
+   await page.evaluate(() => window.IDDesignAPI.go('staff/finance/reconciliation'));
+-  await page.getByText('未筛选账单', { exact: true }).waitFor();
++  await showReference('未筛选账单');
+   assert.equal(assets.length, 1);
+   const fromInput = page.getByLabel('开始日期'), toInput = page.getByLabel('结束日期');
+-  const submit = page.getByRole('button', { name: '按日期查看' });
++  const submit = page.getByRole('button', { name: '查询账单' });
+   await fromInput.fill('2026-11-01');
+   await toInput.fill('2026-11-06');
+   await submit.click();
+@@ -150,7 +157,7 @@ test('finance reconciliation loads on demand and keeps dates, rows and page toge
+   await fromInput.fill('2026-11-02');
+   await toInput.fill('2026-11-08');
+   await submit.click();
+-  await page.getByText('第二组账单1', { exact: true }).waitFor();
++  await showReference('第二组账单1');
+   releaseOld.resolve();
+   await oldCompleted.promise;
+   await settle(page);
+@@ -162,7 +169,7 @@ test('finance reconciliation loads on demand and keeps dates, rows and page toge
+   assert(await page.getByText('账单日期 2026-11-02 至 2026-11-08', { exact: true }).isVisible());
+   assert(await page.getByText('第二组账单1', { exact: true }).isVisible());
+   await page.getByRole('button', { name: '下一页' }).click();
+-  await page.getByText('第二组账单2', { exact: true }).waitFor();
++  await showReference('第二组账单2');
+   assert.deepEqual(requests.at(-1), ['2026-11-02', '2026-11-08', 2]);
+   assert.equal(await fromInput.inputValue(), '2026-11-03');
+   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+@@ -170,7 +177,7 @@ test('finance reconciliation loads on demand and keeps dates, rows and page toge
+   await page.evaluate(() => window.IDDesignAPI.go('overview'));
+   await page.getByRole('heading', { name: '网站总览', exact: true }).waitFor();
+   await page.evaluate(() => window.IDDesignAPI.go('staff/finance/reconciliation'));
+-  await page.getByText('第二组账单2', { exact: true }).waitFor();
++  await showReference('第二组账单2');
+   assert.equal(assets.length, 1);
+   assert.deepEqual(errors, []);
+   assert.deepEqual(access.external, []);
+@@ -294,7 +301,7 @@ test('finance lists keep filters, status and pagination readable across widths a
+     assert.equal(await help.evaluate(node => node.parentElement.open), false);
+   }
+   assert(await page.getByText('20 USD', { exact: false }).isVisible());
+-  assert(await page.getByText('扣款成功', { exact: true }).isVisible());
++  assert(await page.locator('[data-table="代充对账记录"]').getByText('扣款成功', { exact: true }).isVisible());
+   assert.deepEqual(errors, []);
+   assert.deepEqual(access.external, []);
+ });
+diff --git a/test/staff-workspaces.test.mjs b/test/staff-workspaces.test.mjs
+index 82446fad532b8db6879fc456bc345052c3c0064a..6bffef8821c48d9b0e62e6ab7fd45f490d761d1c 100644
+--- a/test/staff-workspaces.test.mjs
++++ b/test/staff-workspaces.test.mjs
+@@ -186,7 +186,8 @@ test('finance can read cards and statements, and uses explicit verification for
+   const billing = await f.call('finance', 'finance/reconciliation?page=1&from=2026-11-13&to=2026-11-13');
+   assert.equal(billing.status, 200);
+   assert.deepEqual(billing.data.items[0], { reference: 'bill-1', time: '2026-11-13T12:00:00Z',
+-    amount: '20', currency: 'USD', plan: 'plus', status: 'success', last4: '0123' });
++    amount: '20', currency: 'USD', plan: 'plus', status: 'success', last4: '0123', cardNumber: '',
++    cardType: '', cardTypeState: 'missing-number', email: '', paymentReference: '', errorCode: '' });
+   assert.equal(billing.data.hasMore, true);
+   const statementQuery = new URL(f.upstream.at(-1).path, origin).searchParams;
+   assert.equal(statementQuery.get('start_date'), '2026-11-12 16:00:00.000');
+diff --git a/docs/design/card-pool-reuse-20261114/README.md b/docs/design/card-pool-reuse-20261114/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..4a14303c39a979e17d65404481249f6bc5e81a9a
+--- /dev/null
++++ b/docs/design/card-pool-reuse-20261114/README.md
+@@ -0,0 +1,58 @@
++# 自动代充银行卡复用完整卡池
++
++状态：代码完成，相关离线浏览器验证通过；未提交、推送、合并或部署。
++
++## 入口与范围
++
++- 来源版本：`01d029e85b4f492208cc4cf90dd5481144a19902`。截图中的简化页面来自该版本的 `frontend/staff-workspaces.mjs`，路由为 `staff/finance/cards`。主工作区基线较早，因此修改在项目内部的 `.codex-worktrees/recharge-card-pool-reuse-20261114` 完成，主工作区已有修改保留。
++- 超级管理员打开“自动代充银行卡”时，直接挂载现有 `/integrations/codexdaichong/admin?view=cards`。银行卡列表、12 列资料、批量导入、单张／批量套餐、严格取卡、银行卡类型修改、删除确认、Orbitcard 用卡记录和开卡策略都来自原模块。
++- ChatGPT 充值中的“银行卡池”页签进入同一路由；回访复用同一个连接中的页面，保留选择和未保存的套餐草稿。隐藏时暂停界面活动，身份清理移除该页面。
++- 待核对的银行卡维护继续使用原员工工作台接口和核对入口。其读取缓慢不会阻止完整卡池加载或刷新。
++- 财务岗位沿用现有受限维护页面和接口。本次没有扩大岗位权限，也没有修改认证、取卡、付款、重试、数据库结构或充值执行器。
++- 套餐弹窗复用本次对话中已完成的紧凑布局，并同步修正固定导航覆盖弹窗的问题。
++
++## 数据与生命周期
++
++| 项目 | 实现 |
++| --- | --- |
++| 卡池读取与写入 | 原银行卡池模块、原同源网关及其确认流程 |
++| 套餐版本／防重／草稿 | 原 `card-plan-admin.mjs`；版本通知范围 `recharge-card-plans` |
++| 银行卡类型 | 原共享类型资料及类型修改抽屉；范围 `card-types` |
++| 待核对记录 | 原 `staff/finance/cards`，保留版本、核对和安全确认 |
++| 搜索／分页 | 沿用原卡池及 Orbitcard 查询、公共分页；不新增另一套卡池筛选 |
++| 回访与清理 | 只为该超级管理员卡池登记保留宿主；挂载监听使用 AbortController，离页清理；身份清理销毁宿主 |
++
++## 修改文件
++
++- `frontend/staff-workspaces.mjs`：超级管理员改用完整卡池，保留维护回执，处理页面生命周期。
++- `frontend/operations-prototype.js`：复用嵌入加载、刷新、类型编辑和可见区域定位；旧页签进入同一个页面。
++- `frontend/prototype.js`：注册页面可按既有模块约定声明保留宿主。
++- `frontend/index.html`：更新修改过的入口脚本缓存版本。
++- `modules/website/pages.mjs`：更新用途说明，岗位和接口清单保持原值。
++- `modules/recharge/codexdaichong/card-plan-admin.mjs`、`shell.css`：复用已完成的紧凑套餐弹窗。
++- `test/recharge-card-pool-entry.browser.mjs`：新入口、同实例回访、失败重试、慢读取、身份清理、岗位边界和布局验证。
++- `test/codexdaichong-card-types.browser.mjs`：类型编辑验收使用当前规则要求的超级管理员身份。
++- `docs/DESIGN_SPEC.md`、`docs/ENGINEERING_RULES.md`：登记同一入口和受控的宿主保留行为。
++
++## 实际验证
++
++全部资料为隔离合成资料；没有操作真实银行卡、支付、订阅或生产数据库。
++
++| 检查 | 结果 |
++| --- | --- |
++| 新入口浏览器测试 | 21/21 通过，包含 1920/1440/1024/901/900/768/390/320px 深浅主题、空结果及弹窗 |
++| 原银行卡类型浏览器测试 | 4/4 通过，包含导入、类型修改、版本冲突、原页回读与窄屏操作列 |
++| 相关浏览器回归 | 70/70 通过，包含员工页面、共享布局、生命周期、手机导航、长列表、充值切换、静置请求与套餐保存 |
++| 核心边界与网关 | 18/18 通过，包含全部 203 个原版／精确批准文件核验 |
++| `check-ui-contract.mjs spacing mailbox tabs feedback` | 四组均通过 |
++| JavaScript 语法、`git diff --check` | 通过 |
++
++统一总门禁没有标记为整体通过：当前版本的 `unit` 和 `browser` 组包含会创建 SQLite 的用例，按本机不启动数据库的限制未运行这两组。上述相关浏览器检查单独执行了无数据库用例。分组命令最后返回 1 是因为结果清单不足六组，四个已执行分组的退出码均为 0。生产登录、真实资料读写和线上效果待发布后验收。
++
++运行日志位于当前工作区 `.runtime/card-pool-reuse/`：`entry-final.log`、`card-types.log`、`regression.log`、`core.log`、`ui-contract/result.json`。摘要见 [validation.json](validation.json)。
++
++## 页面效果（合成资料）
++
++![桌面完整卡池](desktop.png)
++
++[手机页面](mobile.png) · [深色页面](dark.png) · [套餐弹窗](dialog.png)
+diff --git a/docs/design/finance-reconciliation-20261114/README.md b/docs/design/finance-reconciliation-20261114/README.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..642e6c65ccb4a3e1f07e30396999d8e338a400cd
+--- /dev/null
++++ b/docs/design/finance-reconciliation-20261114/README.md
+@@ -0,0 +1,67 @@
++# 代充对账字段补齐
++
++代码完成，本地定向功能和布局验证完成。未提交、推送或部署，未连接真实业务数据库或执行支付。
++
++本次继续修改项目内 `.codex-worktrees/recharge-card-pool-reuse-20261114`，基线 `01d029e85b4f492208cc4cf90dd5481144a19902`。保留该工作区已完成的完整银行卡池复用与套餐弹窗调整；主工作区已有修改未覆盖。
++
++## 页面行为
++
++- `staff/finance/reconciliation` 增加卡类型、完整卡号、充值邮箱、支付单号和失败代码，保留账单编号、北京时间、套餐、原币金额和扣款状态。
++- 完整卡号直接显示，可点击复制。手机将标签与卡号分行，19 位卡号也不截断；长邮箱、卡类型和支付单号沿用公共完整资料查看／复制抽屉。
++- 日期、卡号后四位、套餐和扣款状态均通过显式“查询账单”提交。服务端将条件交给原账单接口，在分页前筛选；维持原接口每页 20 条，新增总笔数显示。
++- 未提交条件与已展示结果分开；查询失败保留上次成功记录及其条件，刷新重试失败请求。普通离页保留草稿；身份清理清空快照和共享完整资料记录。
++- 说明沿用标题右侧默认收起的 ⓘ。宽屏表格、窄屏卡片、深浅主题、首末页和空结果使用原共享布局。
++
++## 资料来源与边界
++
++| 页面字段 | 现有来源 | 含义和缺项处理 |
++| --- | --- | --- |
++| 完整卡号 | 原账单 `card_number` | 原记录直接展示；缺少时只提示未留存和已有尾号，不从尾号拼接或替换 |
++| 充值邮箱 | 原账单 `email` | 原扣款尝试对应的邮箱；缺少时提示未留存 |
++| 卡类型 | `card-types`、当前自有卡池、`order-card-archive` | 按完整卡号精确关联当前分类；支持已留存历史卡。未设置、未匹配、分类冲突、卡号冲突和读取失败分别提示 |
++| 支付单号 | 原账单 `stripe_session_id` | Stripe 支付会话编号，可区分支付尝试；不是银行流水号或本站订单号 |
++| 失败代码 | 原账单 `error_code` | 展示原错误代码；不展示可能包含私密资料的原始错误信息 |
++| 原币金额、状态 | 原账单 `amount`、`currency`、`status` | 不推算换汇、实收或充值结果；缺少金额不补成 0，原始 0.00 保留 |
++
++卡类型是当前资料匹配结果，不是付款时的不可变类型快照。已删除且未归档的卡、未能用完整卡号匹配的 Orbitcard 等历史资料会明确显示未匹配。类型字典、留存文档和原卡资产变化纳入既有 `recharge-billing` 版本通知；没有新增业务轮询。
++
++完整卡号按用户明确要求，仅通过原有财务／超级管理员只读接口返回，保持同源校验和 `private, no-store`。没有新增岗位、认证、付款操作、数据库字段或外部接口；CVC、充值码、原始错误信息和账号 Session 不进入该响应。
++
++后续如需关联本站订单、银行流水、退款或手续费，需要可靠的原始关联字段。当前资料没有稳定对应关系，因此未按邮箱或尾号猜配，也未把支付单号标成银行流水。
++
++## 本次文件
++
++- 页面：`frontend/finance-reconciliation.mjs`、`frontend/site-management.css`、`frontend/index.html`。
++- 字段及版本：`server/finance/recharge-reconciliation.mjs`、`server/staff-workspaces.mjs`、`server/preview.mjs`、`server/recharge-events.mjs`。
++- 页面定义：`modules/website/pages.mjs`、`docs/DESIGN_SPEC.md`。
++- 定向用例：`test/finance-reconciliation.test.mjs`、`test/finance-reconciliation.browser.mjs`、`test/helpers/reconciliation-fixture.mjs`。
++- 回归适配与门禁：`test/staff-workspaces.test.mjs`、`test/staff-workspaces.browser.mjs`、`test/recharge-events.test.mjs`、`test/check-ui-contract.mjs`。既有员工页面测试同步识别新增筛选控件及手机“更多资料”。
++
++## 实际验证
++
++所有截图及业务用例均为合成资料，卡号不对应真实银行卡。
++
++| 检查 | 结果 |
++| --- | --- |
++| 对账服务 | 10/10 通过，包括完整卡号、同尾号不同卡、归档／冲突、原始字段投影、筛选分页、权限和 1000／10000 条资料 |
++| 提交后版本通知 | 7/7 通过，包括银行卡变化使对账范围失效 |
++| 对账与员工页面浏览器 | 10/10 通过，包括复制、长资料、失败重试、草稿、迟到响应、版本更新、身份清理及 320—1920px 深浅主题 |
++| 共享布局、长列表与手机导航 | 33/33 通过，最终运行使用 `ID_LAYOUT_QA_OFFLINE=1` |
++| `check-ui-contract.mjs spacing mailbox tabs feedback` | 四组全部通过 |
++| 语法与差异检查 | 10 份 JavaScript 文件 `node --check`、`git diff --check` 通过 |
++
++原始日志位于 `.runtime/finance-reconciliation-20261114/`：`targeted.log`（26 项）、`service-final.log`（补充大资料用例后 10 项）、`regression-offline.log`、`ui-contract/`、`syntax.json`。定向检查按最终用例去重后为 27 项，加布局回归共 60 项。页面几何记录为 `layout-measurements.json`。
++
++统一总门禁不标记为整体通过：当前 `unit` 和完整 `browser` 组含创建 SQLite 的遗留用例，因此未运行两组；本次用例均单独按无数据库方式执行，并已登记到统一入口。`test/staff-workspaces.test.mjs` 中的既有 SQLite 集成用例仅更新字段断言，未运行；现有接口的角色、同源、GET-only 和禁止缓存行为由新增纯模拟测试验证。
++
++统一分组命令最终退出 1，原因是汇总清单不足六组；四个实际执行组的退出码都是 0，不把它报告为完整门禁通过。
++
++执行偏差：首轮遗留布局回归漏设离线变量，测试按旧默认启动了回环演示服务及隔离内存数据库并出现超时。发现后终止该进程及其子进程，确认停止，再以请求拦截模式重跑通过。未连接业务库、生产系统或执行真实支付；该次日志保留为 `regression.log`，不计作通过证据。
++
++仍未验证：真实业务记录的实际完整度、正式登录操作、生产数据回读与部署效果。历史缺项不能靠此次页面改动补出。
++
++## 效果预览
++
++![桌面对账页（合成资料）](desktop.png)
++
++[手机效果](mobile.png) · [深色效果](dark.png)
+diff --git a/test/finance-reconciliation.browser.mjs b/test/finance-reconciliation.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..53f92abd35b830faa26387a10ccbb24a6f54391d
+--- /dev/null
++++ b/test/finance-reconciliation.browser.mjs
+@@ -0,0 +1,257 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { mkdir, writeFile } from 'node:fs/promises';
++import { join, relative, isAbsolute } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { createFinanceReconciliation } from '../server/finance/recharge-reconciliation.mjs';
++import { reconciliationFixture } from './helpers/reconciliation-fixture.mjs';
++import { interceptDesign, origin, root, separatorSnapshot, settle } from './helpers/offline-design.mjs';
++
++const { chromium } = await import(process.env.ID_RECHARGE_QA_PLAYWRIGHT
++  ? pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href : 'playwright');
++const output = process.env.ID_LAYOUT_QA_OUTPUT || join(root, '.runtime/finance-reconciliation-20261114');
++assert(!relative(root, output).startsWith('..') && !isAbsolute(relative(root, output)));
++const route = 'staff/finance/reconciliation';
++const table = '[data-table="代充对账记录"]';
++const actor = { id: 'fixture-finance', name: '离线验收账号', email: 'finance@example.test', role: 'finance' };
++
++async function prepare(t, { count = 45, stream = false, role = 'finance' } = {}) {
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  const context = await browser.newContext({ viewport: { width: 1920, height: 1000 } });
++  t.after(() => context.close());
++  const access = await interceptDesign(context, { actor: { ...actor, role }, localFixtures: {}, skipRechargeAssets: true,
++    changeEvents: stream, dataVersions: stream ? { 'recharge-billing': '2:1' } : undefined });
++  await context.addInitScript(() => {
++    Object.defineProperty(navigator, 'clipboard', { value: { async writeText(value) { window.fixtureCopied = value; } } });
++  });
++  const fixture = reconciliationFixture(count), requests = [], writes = [], errors = [];
++  const state = { status: 200 };
++  const read = createFinanceReconciliation(fixture.client, fixture.store);
++  await context.route('**/api/local/**', async request => {
++    if (!['GET', 'HEAD'].includes(request.request().method())) {
++      writes.push(new URL(request.request().url()).pathname);
++      return request.fulfill({ status: 405, json: { error: '离线对账检查禁止业务写入' } });
++    }
++    const url = new URL(request.request().url());
++    if (url.pathname !== '/api/local/' + route) return request.fallback();
++    requests.push(Object.fromEntries(url.searchParams));
++    if (state.status !== 200) return request.fulfill({ status: state.status, json: { error: '对账资料暂不可用' } });
++    try { return request.fulfill({ json: await read(url.searchParams, { ...actor, role }) }); }
++    catch (error) { return request.fulfill({ status: error.status || 503, json: { error: error.message } }); }
++  });
++  const page = await context.newPage();
++  page.setDefaultTimeout(6000);
++  page.on('pageerror', error => errors.push(error.message));
++  return { ...fixture, page, context, access, requests, writes, errors, response: state };
++}
++
++async function open(page) {
++  await page.goto(origin + '/#/' + route);
++  await page.locator(table + ' tbody tr').first().waitFor();
++  await settle(page);
++}
++
++function healthy(fixture) {
++  assert.deepEqual(fixture.writes, []);
++  assert.deepEqual(fixture.errors, []);
++  assert.deepEqual(fixture.access.external, []);
++  assert.deepEqual(fixture.access.unavailable, []);
++}
++
++test('对账直接显示完整卡号和邮箱，长资料可复制，宽窄屏与主题均可读', { timeout: 60_000 }, async t => {
++  const f = await prepare(t, { count: 3, role: 'super' });
++  const { page } = f;
++  // Exercise the maximum supported PAN length and genuinely long source fields.
++  f.state.cards[0].card_number = f.state.records[0].card_number = '0000000000000002468';
++  f.state.records[0].email = 'long-reconciliation-account-for-readonly-verification@example.test';
++  f.state.records[0].stripe_session_id = 'cs_test_' + 'synthetic_payment_reference_'.repeat(6);
++  await open(page);
++  const first = page.locator(table + ' tbody tr').first();
++  assert.equal(await page.locator(table + ' th').count(), 10);
++  assert.equal(await first.locator('[data-column="cardNumber"]').innerText(), f.state.records[0].card_number);
++  assert.match(await first.locator('td[data-column="cardType"]').innerText(), /样例虚拟卡/);
++  await first.getByRole('button', { name: '复制完整卡号', exact: true }).click();
++  assert.equal(await page.evaluate(() => window.fixtureCopied), f.state.records[0].card_number);
++  for (const [label, value] of [['充值邮箱', f.state.records[0].email], ['支付单号', f.state.records[0].stripe_session_id]]) {
++    await first.getByRole('button', { name: '查看' + label + '完整内容', exact: true }).click();
++    assert.equal(await page.getByRole('textbox', { name: label + '完整内容', exact: true }).inputValue(), value);
++    await page.getByRole('button', { name: '复制完整内容', exact: true }).click();
++    assert.equal(await page.evaluate(() => window.fixtureCopied), value);
++    await page.locator('#drawer').getByRole('button', { name: '关闭抽屉' }).click();
++  }
++  await page.getByRole('button', { name: '关闭提示', exact: true }).click();
++  const measurements = [];
++  await mkdir(output, { recursive: true });
++  for (const width of [1920, 1440, 1024, 901, 900, 768, 390, 320]) for (const theme of ['light', 'dark']) {
++    await page.setViewportSize({ width, height: 1000 });
++    await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
++    await settle(page);
++    if (width <= 760 && await first.getByRole('button', { name: '更多资料', exact: true }).isVisible())
++      await first.getByRole('button', { name: '更多资料', exact: true }).click();
++    const geometry = await page.locator('[data-finance-reconciliation]').evaluate(region => {
++      const controls = [...region.querySelectorAll('.finance-toolbar input,.finance-toolbar select,.finance-toolbar button,.finance-toolbar a')]
++        .filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect());
++      const copy = region.querySelector('[data-action="billing-copy"]'), box = copy.getBoundingClientRect();
++      const text = copy.querySelector('span'), textBox = text.getBoundingClientRect(), row = copy.closest('tr').getBoundingClientRect();
++      return { overflow: document.documentElement.scrollWidth > innerWidth + 1,
++        controlsOutside: controls.some(b => b.left < 0 || b.right > innerWidth + 1),
++        overlap: controls.some((a, index) => controls.slice(index + 1).some(b =>
++          Math.min(a.right, b.right) > Math.max(a.left, b.left) + 1 && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) + 1)),
++        clippedCard: text.scrollWidth > text.clientWidth + 1 || textBox.right > box.right + 1 ||
++          (innerWidth <= 760 && box.right > row.right + 1),
++        cardHeight: box.height, toolbarBottoms: controls.map(box => box.bottom) };
++    });
++    assert.equal(geometry.overflow || geometry.controlsOutside || geometry.overlap || geometry.clippedCard,
++      false, JSON.stringify({ width, theme, geometry }));
++    if (width <= 760) assert(geometry.cardHeight >= 44);
++    if (width >= 1440) assert(Math.max(...geometry.toolbarBottoms) - Math.min(...geometry.toolbarBottoms) <= 2);
++    assert.deepEqual((await separatorSnapshot(page)).findings, [], width + ' ' + theme);
++    measurements.push({ width, theme, ...geometry });
++    if (width === 1920 && theme === 'light' || width === 1440 && theme === 'dark' || width === 390 && theme === 'light') {
++      await page.evaluate(() => scrollTo(0, 0));
++      await page.screenshot({ path: join(output, width === 1920 ? 'desktop.png' : theme === 'dark' ? 'dark.png' : 'mobile.png'), fullPage: true });
++    }
++  }
++  await page.setViewportSize({ width: 1440, height: 1000 });
++  for (const label of ['代充对账', '卡类型', '支付单号']) {
++    const help = page.getByLabel('查看' + label + '说明', { exact: true });
++    await help.scrollIntoViewIfNeeded();
++    const before = await first.boundingBox();
++    assert.equal(await help.evaluate(node => node.parentElement.open), false);
++    await help.click();
++    assert.equal(await help.evaluate(node => node.parentElement.open), true);
++    assert.deepEqual(await first.boundingBox(), before);
++    await page.keyboard.press('Escape');
++    assert.equal(await help.evaluate(node => node.parentElement.open), false);
++  }
++  await writeFile(join(output, 'layout-measurements.json'), JSON.stringify(measurements, null, 2));
++  healthy(f);
++});
++
++test('对账筛选在分页前生效，失败保留结果和草稿，空记录与缺失资料明确显示', { timeout: 40_000 }, async t => {
++  const f = await prepare(t), { page } = f;
++  await open(page);
++  const submit = page.getByRole('button', { name: '查询账单', exact: true });
++  const refresh = page.getByRole('button', { name: '刷新', exact: true });
++  assert.equal(await page.locator(table + ' tbody tr').count(), 20);
++  await page.getByRole('button', { name: '下一页', exact: true }).click();
++  await page.getByText('第 2 页', { exact: true }).waitFor();
++  await page.getByRole('button', { name: '下一页', exact: true }).click();
++  await page.getByText('第 3 页', { exact: true }).waitFor();
++  assert.equal(await page.locator(table + ' tbody tr').count(), 5);
++  assert(await page.getByRole('button', { name: '下一页', exact: true }).isDisabled());
++  const beforeDraft = f.requests.length;
++  await page.getByLabel('开始日期', { exact: true }).fill('2026-11-14');
++  await page.getByLabel('结束日期', { exact: true }).fill('2026-11-14');
++  await page.getByLabel('卡号后四位', { exact: true }).fill('1357');
++  await page.getByLabel('套餐', { exact: true }).selectOption('pro100');
++  await page.getByLabel('扣款状态', { exact: true }).selectOption('failed');
++  assert.equal(f.requests.length, beforeDraft);
++  await submit.click();
++  await page.getByText('共 4 笔 · 本页 4 笔', { exact: true }).waitFor();
++  assert.equal(await page.locator(table + ' tbody tr').count(), 4);
++  assert.equal(f.requests.at(-1).page, '1');
++  assert.equal(await page.locator(table + ' [data-column="status"]').filter({ hasText: '扣款失败' }).count(), 4);
++  assert.equal(await page.locator(table + ' td[data-column="errorCode"]').filter({ hasText: 'card_declined' }).count(), 4);
++  await page.getByLabel('卡号后四位', { exact: true }).fill('9999');
++  f.response.status = 503;
++  await submit.click();
++  await page.getByText('暂时无法读取。这里显示的是上次取得的账单。', { exact: true }).waitFor();
++  assert.equal(await page.locator(table + ' tbody tr').count(), 4);
++  assert(await page.getByText('卡号后四位 1357', { exact: true }).isVisible());
++  assert.equal(await page.getByLabel('卡号后四位', { exact: true }).inputValue(), '9999');
++  f.response.status = 200;
++  await refresh.click();
++  await page.getByRole('heading', { name: '暂无扣款记录', exact: true }).waitFor();
++  assert(await page.getByText('共 0 笔 · 本页 0 笔', { exact: true }).isVisible());
++  assert(await page.getByRole('button', { name: '下一页', exact: true }).isDisabled());
++  f.state.records[1].card_number = null;
++  f.state.records[1].email = null;
++  await page.getByLabel('卡号后四位', { exact: true }).fill('1357');
++  await submit.click();
++  await page.getByText('未留存（尾号 1357）', { exact: true }).waitFor();
++  assert(await page.getByText('未留存邮箱', { exact: true }).isVisible());
++  assert(await page.getByText('卡号未留存', { exact: true }).isVisible());
++  f.state.failCards = true;
++  await refresh.click();
++  await page.getByText('卡池暂未读取，未能确认的卡类型已标注；账单原始资料保持可见。', { exact: true }).waitFor();
++  assert.equal(await page.getByRole('button', { name: '复制完整卡号', exact: true }).count(), 3);
++  await page.getByLabel('扣款状态', { exact: true }).selectOption('pending');
++  await page.evaluate(() => window.IDDesignAPI.go('overview'));
++  await page.getByRole('heading', { name: '网站总览', exact: true }).waitFor();
++  await page.evaluate(route => window.IDDesignAPI.go(route), route);
++  await page.getByText('未留存（尾号 1357）', { exact: true }).waitFor();
++  assert.equal(await page.getByLabel('扣款状态', { exact: true }).inputValue(), 'pending');
++  assert.equal(f.requests.at(-1).status, 'failed');
++  f.response.status = 403;
++  await refresh.click();
++  await page.locator('[data-billing-error]:not([hidden])').waitFor();
++  assert.equal(await page.getByRole('button', { name: '复制完整卡号', exact: true }).count(), 0);
++  healthy(f);
++});
++
++test('卡分类版本更新沿用提交后通知，保留草稿，同版本不重复读取', { timeout: 30_000 }, async t => {
++  const f = await prepare(t, { count: 1, stream: true }), { page, context } = f;
++  await context.addInitScript(() => {
++    const original = window.fetch.bind(window);
++    const frame = (type, versions) => `event: ${type}\ndata: ${JSON.stringify({ schema: 1, versions })}\n\n`;
++    window.fixtureRevision = revision => window.fixtureStream.enqueue(new TextEncoder().encode(frame('change', { 'recharge-billing': revision })));
++    window.fetch = (input, options) => {
++      if (new URL(String(input), location.href).pathname !== '/api/local/change-events') return original(input, options);
++      return Promise.resolve(new Response(new ReadableStream({ start(controller) {
++        window.fixtureStream = controller;
++        controller.enqueue(new TextEncoder().encode(frame('snapshot', { 'recharge-billing': '2:1' })));
++        options.signal.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')), { once: true });
++      } }), { headers: { 'content-type': 'text/event-stream' } }));
++    };
++  });
++  const idle = () => page.waitForFunction(() => {
++    const state = window.IDChangeSync?.status();
++    return state?.connected && state.snapshots && !state.refreshing && !state.pending;
++  });
++  await open(page);
++  await idle();
++  await page.getByLabel('卡号后四位', { exact: true }).fill('9999');
++  f.types.data.items[0].name = '更新后的样例卡类型';
++  await page.evaluate(() => window.fixtureRevision('3:1'));
++  await page.getByText('更新后的样例卡类型', { exact: true }).waitFor();
++  await idle();
++  assert.equal(await page.getByLabel('卡号后四位', { exact: true }).inputValue(), '9999');
++  assert.equal(f.requests.at(-1).last4, '');
++  const reads = f.requests.length;
++  await page.evaluate(() => {
++    window.fixtureRevision('3:1');
++    window.fixtureStream.enqueue(new TextEncoder().encode(': heartbeat\n\n'));
++  });
++  await idle();
++  await settle(page);
++  assert.equal(f.requests.length, reads);
++  healthy(f);
++});
++
++test('首次读取失败可重试，身份清理移除对账快照及共享完整资料缓存', { timeout: 20_000 }, async t => {
++  const f = await prepare(t, { count: 1 }), { page } = f;
++  f.response.status = 503;
++  await page.goto(origin + '/#/' + route);
++  await page.locator('[data-billing-error]:not([hidden])').waitFor();
++  assert.equal(await page.locator(table).count(), 0);
++  f.response.status = 200;
++  await page.getByRole('button', { name: '刷新', exact: true }).click();
++  await page.locator(table + ' tbody tr').first().waitFor();
++  const cleared = await page.evaluate(() => {
++    const oldControl = document.querySelector('[data-table="代充对账记录"] [data-column="email"][data-action="table-cell-view"]').cloneNode(true);
++    window.IDDesignAPI.clearPageRegions();
++    // An old detached control cannot reopen data left in the shared table registry.
++    document.querySelector('#main').append(oldControl);
++    oldControl.click();
++    oldControl.remove();
++    return { drawerOpen: document.querySelector('#drawer').open,
++      snapshot: window.IDLocalData.queries.peek('recharge-billing', { page: 1, from: '', to: '', last4: '', plan: '', status: '' }),
++      cards: document.querySelectorAll('[data-action="billing-copy"]').length };
++  });
++  assert.equal(cleared.drawerOpen, false);
++  assert.equal(cleared.snapshot, undefined);
++  assert.equal(cleared.cards, 0);
++  healthy(f);
++});
+diff --git a/test/finance-reconciliation.test.mjs b/test/finance-reconciliation.test.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..492b76e77661a9e1c0b7a1fca2e808c53511f146
+--- /dev/null
++++ b/test/finance-reconciliation.test.mjs
+@@ -0,0 +1,168 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { Readable } from 'node:stream';
++import { createFinanceReconciliation, reconciliationVersion } from '../server/finance/recharge-reconciliation.mjs';
++import { createStaffWorkspaces } from '../server/staff-workspaces.mjs';
++import { reconciliationFixture } from './helpers/reconciliation-fixture.mjs';
++
++const actor = { id: 'fixture-finance', role: 'finance', email: 'finance@example.test' };
++const query = values => new URLSearchParams(values);
++const read = (fixture, values = {}, who = actor) => createFinanceReconciliation(fixture.client, fixture.store)(query(values), who);
++
++test('reconciliation returns original full card number, email, current type and explicit payment identifiers', async () => {
++  const f = reconciliationFixture();
++  Object.assign(f.state.records[0], { card_number: '0000 0000 0000 2468', card_cvc: 'fixture-private',
++    cdk_code: 'fixture-code-not-for-display', session: 'fixture-session-not-for-display', error_message: 'fixture-raw-error' });
++  const result = await read(f);
++  assert.deepEqual(result, { total: 1, hasMore: false, items: [{ reference: '1', time: '2026-11-14T06:00:00.000Z',
++    amount: '20.00', currency: 'USD', plan: 'plus', status: 'success', last4: '2468', cardNumber: f.number,
++    cardType: '样例虚拟卡', cardTypeState: 'matched', email: 'recharge-1@example.test',
++    paymentReference: 'cs_test_reconciliation_1', errorCode: '' }] });
++  assert.doesNotMatch(JSON.stringify(result), /fixture-private|fixture-code|fixture-session|fixture-raw-error/);
++  assert.deepEqual(f.calls, ['/api/admin/billing?page=1', '/api/admin/cards']);
++});
++
++test('card type matching uses the whole number and never reconstructs a missing historical number from a suffix', async () => {
++  const f = reconciliationFixture(2);
++  f.state.cards[1] = { id: 2, card_number: '1000000000002468', last4: '2468' };
++  f.state.records[1].card_number = '1000000000002468';
++  f.state.records[1].card_last4 = '2468';
++  let result = await read(f);
++  assert.deepEqual(result.items.map(row => row.cardType), ['样例虚拟卡', '样例 Wise 卡']);
++  f.state.records[0].card_number = null;
++  f.state.records[0].email = null;
++  result = await read(f);
++  assert.equal(result.items[0].cardNumber, '');
++  assert.equal(result.items[0].cardTypeState, 'missing-number');
++  assert.equal(result.items[0].email, '');
++});
++
++test('archives preserve deleted-card classification while conflicting identities remain marked for review', async () => {
++  const f = reconciliationFixture();
++  f.state.cards = [];
++  f.archive.data.cards['recharge:1'] = { number: f.number, last4: '2468' };
++  f.types.data.items[0].active = false;
++  assert.equal((await read(f)).items[0].cardType, '样例虚拟卡');
++  f.state.cards = [{ id: 2, card_number: f.number, last4: '2468' }];
++  assert.equal((await read(f)).items[0].cardTypeState, 'ambiguous');
++  f.state.cards = [{ id: 1, card_number: f.otherNumber, last4: '1357' }];
++  assert.equal((await read(f)).items[0].cardTypeState, 'ambiguous');
++  f.state.records[0].card_last4 = '9999';
++  const row = (await read(f)).items[0];
++  assert.equal(row.cardNumber, f.number);
++  assert.equal(row.cardType, '');
++  assert.equal(row.cardTypeState, 'conflict');
++});
++
++test('unknown, unassigned and unavailable classifications remain distinct without losing billing records', async () => {
++  const f = reconciliationFixture();
++  f.types.data.assignments = {};
++  assert.equal((await read(f)).items[0].cardTypeState, 'unassigned');
++  f.state.cards = [];
++  assert.equal((await read(f)).items[0].cardTypeState, 'unmatched');
++  f.state.failCards = true;
++  let result = await read(f);
++  assert(result.warning);
++  assert.equal(result.items[0].cardNumber, f.number);
++  assert.equal(result.items[0].cardTypeState, 'unavailable');
++  f.store.featureDocument = () => { throw new Error('fixture source unavailable'); };
++  result = await read(f);
++  assert(result.warning);
++  assert.equal(result.items[0].email, 'recharge-1@example.test');
++});
++
++test('filters apply upstream before pagination and preserve Beijing date boundaries', async () => {
++  const f = reconciliationFixture(45);
++  const all = await read(f, { page: 3 });
++  assert.equal(all.items.length, 5);
++  assert.equal(all.total, 45);
++  assert.equal(all.hasMore, false);
++  const filtered = await read(f, { from: '2026-11-14', to: '2026-11-14', status: 'failed', plan: 'pro100', last4: '1357' });
++  assert(filtered.items.length);
++  assert(filtered.items.every(row => row.status === 'failed' && row.plan === 'pro100' && row.last4 === '1357'));
++  assert(filtered.items.every(row => row.amount === '0.00' && row.errorCode === 'card_declined'));
++  const path = f.calls.find(path => path.includes('start_date'));
++  const params = new URL(path, 'https://fixture.invalid').searchParams;
++  assert.equal(params.get('start_date'), '2026-11-13 16:00:00.000');
++  assert.equal(params.get('end_date'), '2026-11-14 15:59:59.999');
++  assert.equal(params.get('status'), 'failed');
++  assert.equal(params.get('plan_type'), 'pro100');
++  assert.equal(params.get('card_last4'), '1357');
++});
++
++test('invalid filters and unauthorized roles are rejected before reading any billing or card data', async () => {
++  const f = reconciliationFixture();
++  for (const input of [{ page: 0 }, { page: 5001 }, { from: '2026-02-30' }, { from: '2026-11-15', to: '2026-11-14' },
++    { status: 'arbitrary' }, { plan: 'unknown' }, { last4: '12' }, { last4: '%2468' }, { last4: f.number }])
++    await assert.rejects(read(f, input), { status: 400 });
++  for (const role of ['admin', 'supervisor', 'employee', 'registrar', undefined])
++    await assert.rejects(read(f, {}, { ...actor, role }), { status: 403 });
++  assert.deepEqual(f.calls, []);
++  assert.equal((await read(f, {}, { ...actor, role: 'super' })).items[0].cardNumber, f.number);
++});
++
++test('large synthetic card pools preserve exact classification and last-page totals', async () => {
++  for (const count of [1000, 10000]) {
++    const f = reconciliationFixture(count);
++    f.state.cards = Array.from({ length: count }, (_, index) => {
++      const number = '00000000' + String(index).padStart(8, '0');
++      Object.assign(f.state.records[index], { card_number: number, card_last4: number.slice(-4) });
++      f.types.data.assignments['recharge:' + (index + 1)] = index % 2 ? 'wise' : 'vcc';
++      return { id: index + 1, card_number: number, last4: number.slice(-4) };
++    });
++    const result = await read(f, { page: count / 20 });
++    assert.equal(result.total, count);
++    assert.equal(result.hasMore, false);
++    assert.equal(result.items.length, 20);
++    assert(result.items.every(row => row.cardTypeState === 'matched'));
++    assert.equal(result.items.at(-1).cardNumber, f.state.cards.at(-1).card_number);
++    assert.equal(result.items.at(-1).cardType, '样例 Wise 卡');
++    assert.equal(f.calls.length, 2);
++  }
++});
++
++test('missing totals and amounts are not converted to zero, and malformed identifier fields are not projected', async () => {
++  const f = reconciliationFixture();
++  const row = { ...f.state.records[0], amount: null, email: 'not-an-email', stripe_session_id: '{"private":"fixture"}',
++    error_code: '<script>fixture</script>' };
++  f.client.get = async path => path.startsWith('/api/admin/billing') ? { records: [row], total: null } : { cards: f.state.cards };
++  const result = await read(f);
++  assert.equal(Object.hasOwn(result, 'total'), false);
++  assert.equal(result.items[0].amount, '');
++  assert.equal(result.items[0].email, '');
++  assert.equal(result.items[0].paymentReference, '');
++  assert.equal(result.items[0].errorCode, '');
++});
++
++test('the existing finance endpoint remains read-only, same-origin, role-checked and noncacheable', async () => {
++  const f = reconciliationFixture();
++  const handler = createStaffWorkspaces({ store: f.store, client: f.client, publicOrigin: 'https://fixture.invalid' });
++  const path = '/api/local/staff/finance/reconciliation';
++  async function call(method, who, origin = 'https://fixture.invalid') {
++    const request = Readable.from([]);
++    Object.assign(request, { method, url: path, headers: { origin } });
++    let status, headers, body;
++    await handler(request, { writeHead(code, value) { status = code; headers = value; }, end(value) { body = JSON.parse(value); } }, path, who);
++    return { status, headers, body };
++  }
++  assert.equal((await call('GET', undefined)).status, 401);
++  assert.equal((await call('GET', { ...actor, role: 'admin' })).status, 403);
++  assert.equal((await call('GET', actor, 'https://other.invalid')).status, 403);
++  assert.equal((await call('POST', actor)).status, 405);
++  assert.deepEqual(f.calls, []);
++  for (const role of ['finance', 'super']) {
++    const result = await call('GET', { ...actor, role });
++    assert.equal(result.status, 200);
++    assert.equal(result.headers['Cache-Control'], 'private, no-store');
++    assert.equal(result.body.items[0].cardNumber, f.number);
++  }
++});
++
++test('classification and archived-card changes participate in the reconciliation revision', () => {
++  const f = reconciliationFixture();
++  assert.equal(reconciliationVersion(f.store), '2:1');
++  f.types.version++;
++  assert.equal(reconciliationVersion(f.store), '3:1');
++  f.archive.version++;
++  assert.equal(reconciliationVersion(f.store), '3:2');
++});
+diff --git a/test/helpers/reconciliation-fixture.mjs b/test/helpers/reconciliation-fixture.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7577de25a49794c799f20920d8826b18c8286633
+--- /dev/null
++++ b/test/helpers/reconciliation-fixture.mjs
+@@ -0,0 +1,43 @@
++// Synthetic records only. This fixture never opens a database or an HTTP server.
++export function reconciliationFixture(count = 1) {
++  const number = '0000000000002468', otherNumber = '0000000000001357';
++  const types = { version: 2, data: { items: [{ id: 'vcc', name: '样例虚拟卡', active: true },
++    { id: 'wise', name: '样例 Wise 卡', active: true }], assignments: { 'recharge:1': 'vcc', 'recharge:2': 'wise' } } };
++  const archive = { version: 1, data: { cards: {} } };
++  const state = { failCards: false, failBilling: false,
++    cards: [{ id: 1, card_number: number, last4: '2468' }, { id: 2, card_number: otherNumber, last4: '1357' }],
++    records: Array.from({ length: count }, (_, index) => ({ id: index + 1,
++      payment_time: new Date(Date.UTC(2026, 10, 14, 6, -index)).toISOString(),
++      card_number: index % 2 ? otherNumber : number, card_last4: index % 2 ? '1357' : '2468',
++      email: 'recharge-' + (index + 1) + '@example.test',
++      plan_type: ['plus', 'pro100', 'pro200', 'pro500'][index % 4],
++      amount: index % 3 === 1 ? '0.00' : '20.00', currency: 'USD',
++      status: ['success', 'failed', 'pending'][index % 3],
++      stripe_session_id: 'cs_test_reconciliation_' + (index + 1),
++      error_code: index % 3 === 1 ? 'card_declined' : '' })) };
++  const calls = [];
++  const client = { async get(path) {
++    calls.push(path);
++    const url = new URL(path, 'https://fixture.invalid');
++    if (url.pathname === '/api/admin/cards') {
++      if (state.failCards) throw new Error('fixture pool unavailable');
++      return { cards: structuredClone(state.cards) };
++    }
++    if (url.pathname !== '/api/admin/billing') throw new Error('unexpected fixture request');
++    if (state.failBilling) throw new Error('fixture billing unavailable');
++    const p = url.searchParams;
++    const time = value => value ? Date.parse(value.replace(' ', 'T') + 'Z') : undefined;
++    const since = time(p.get('start_date')), until = time(p.get('end_date'));
++    const rows = state.records.filter(row => (!p.get('card_last4') || row.card_last4 === p.get('card_last4')) &&
++      (!p.get('plan_type') || row.plan_type === p.get('plan_type')) && (!p.get('status') || row.status === p.get('status')) &&
++      (since === undefined || Date.parse(row.payment_time) >= since) && (until === undefined || Date.parse(row.payment_time) <= until));
++    const page = Number(p.get('page') || 1);
++    return { records: structuredClone(rows.slice((page - 1) * 20, page * 20)), total: rows.length };
++  } };
++  const store = { featureDocument(name) {
++    if (name === 'card-types') return structuredClone(types);
++    if (name === 'order-card-archive') return structuredClone(archive);
++    throw new Error('unexpected fixture document');
++  } };
++  return { state, client, store, types, archive, calls, number, otherNumber };
++}
+diff --git a/test/recharge-card-pool-entry.browser.mjs b/test/recharge-card-pool-entry.browser.mjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2250c321bc66d5062815462ab60ac8da29342b1d
+--- /dev/null
++++ b/test/recharge-card-pool-entry.browser.mjs
+@@ -0,0 +1,250 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { mkdir, writeFile } from 'node:fs/promises';
++import { join } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { interceptDesign, origin, root, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
++
++const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT ||
++  join(root, 'node_modules/playwright/index.mjs')).href);
++const route = 'staff/finance/cards';
++const frameSelector = '[data-page-region="staff/finance/cards"] iframe[data-view="cards"]:visible';
++const output = process.env.ID_LAYOUT_QA_OUTPUT;
++const sampleCards = [
++  { id: 1, last4: '2468', card_number: '****2468', card_expiry: '10/31', is_active: 1,
++    usage_count: 2, allowed_plans: ['plus'], card_holder: 'Sample Holder' },
++  { id: 2, last4: '1357', card_number: '****1357', card_expiry: '06/30', is_active: 1,
++    usage_count: 0, allowed_plans: ['pro200'] }
++];
++
++async function prepare(browser, { role = 'super', viewport = { width: 1440, height: 1000 }, pending = [] } = {}) {
++  const context = await browser.newContext({ viewport, hasTouch: viewport.width < 901 });
++  const snapshot = { version: 3, strict: false, items: sampleCards.map(card => ({ id: card.id,
++    last4: card.last4, active: true, plans: card.allowed_plans, uses: card.usage_count })), pending };
++  const types = { version: 1, items: [{ id: 'sample', name: '样例虚拟卡', active: true }],
++    assignments: { 'recharge:1': 'sample', 'recharge:2': 'sample' } };
++  const traffic = await interceptDesign(context, { actor: { id: 'card-entry-' + role,
++    name: '离线验收账号', email: 'card-entry@example.test', role },
++    localFixtures: { 'staff/finance/cards': snapshot, 'card-types': types } });
++  const reads = [], writes = [];
++  const state = { ready: true, admin: role === 'super', status: 200, cards: structuredClone(sampleCards),
++    policy: { version: 3, strict: false } };
++  await context.route('**/integrations/codexdaichong/status', request =>
++    request.fulfill({ status: state.status, json: state }));
++  await context.route('**/integrations/codexdaichong/api/admin/cards', request => {
++    reads.push('cards');
++    return request.fulfill({ json: { success: true, cards: state.cards, planPolicy: state.policy } });
++  });
++  await context.route('**/integrations/codexdaichong/api/admin/cards/plan-policy', request => {
++    const command = request.request().postDataJSON();
++    writes.push(command);
++    if (command.cardIds) for (const card of state.cards)
++      if (command.cardIds.includes(card.id)) card.allowed_plans = command.allowedPlans;
++    state.policy = { version: state.policy.version + 1, strict: command.strict ?? state.policy.strict };
++    return request.fulfill({ json: { success: true, planPolicy: state.policy } });
++  });
++  const page = await context.newPage();
++  const errors = [];
++  page.on('pageerror', error => errors.push(error.message));
++  page.setDefaultTimeout(7000);
++  return { context, page, traffic, errors, reads, writes, state };
++}
++
++async function open(page) {
++  await page.goto(origin + '/#/' + route);
++  const frame = page.frameLocator(frameSelector);
++  await frame.locator('#card_pool_list_body tr').first().waitFor();
++  await settle(page);
++  return frame;
++}
++
++function healthy(fixture) {
++  assert.deepEqual(fixture.errors, []);
++  assert.deepEqual(fixture.traffic.external, []);
++  assert.deepEqual(fixture.traffic.unavailable, []);
++}
++
++test('自动代充银行卡复用完整卡池，旧页签回到同一个运行页面并保留编辑状态', { timeout: 45_000 }, async t => {
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  const fixture = await prepare(browser);
++  t.after(() => fixture.context.close());
++  const { page, writes } = fixture;
++  const frame = await open(page);
++  assert.equal(await page.getByRole('heading', { name: '自动代充银行卡', exact: true }).count(), 1);
++  assert.equal(await page.locator('[data-staff-action="card-import-open"]').count(), 0);
++  assert.equal(await frame.locator('#cards [data-switch-panel="local"] th').count(), 12);
++  for (const name of ['银行卡列表', 'Orbitcard 用卡记录', 'Orbitcard 开卡策略'])
++    await frame.getByRole('tab', { name, exact: true }).waitFor();
++  await frame.getByRole('button', { name: '批量导入', exact: true }).click();
++  const importBox = frame.locator('#card_pool_import_box');
++  await importBox.getByRole('combobox', { name: '银行卡类型', exact: true }).waitFor();
++  await importBox.getByRole('textbox', { name: '待导入银行卡资料', exact: true }).waitFor();
++  assert.equal(await importBox.getByRole('checkbox').count(), 4);
++  await frame.getByRole('button', { name: '批量导入', exact: true }).click();
++  await frame.locator('[data-card-plan-select][value="1"]').check();
++  await frame.locator('[data-card-plan-select][value="2"]').check();
++  await frame.getByRole('button', { name: '设置所选 2 张卡' }).click();
++  const dialog = frame.getByRole('dialog', { name: '设置允许套餐' });
++  await dialog.getByRole('checkbox', { name: 'Pro 500', exact: true }).check();
++  await dialog.getByRole('button', { name: '取消', exact: true }).click();
++  await page.locator(frameSelector).evaluate(node => { node.contentWindow.cardEntryIdentity = 'same-runtime'; });
++  for (let index = 0; index < 3; index++) {
++    await page.evaluate(() => window.IDDesignAPI.go('online-recharge/chatgpt'));
++    await page.locator('[data-action="ops-integrated-view"][data-view="cards"]:visible').click();
++    await page.waitForURL('**/#/' + route);
++    await frame.locator('#card_pool_list_body tr').first().waitFor();
++  }
++  assert.equal(await page.locator('iframe[data-view="cards"]').count(), 1);
++  assert.equal(await page.locator(frameSelector).evaluate(node => node.contentWindow.cardEntryIdentity), 'same-runtime');
++  await frame.getByRole('button', { name: '设置所选 2 张卡' }).click();
++  assert.equal(await dialog.getByRole('checkbox', { name: 'Pro 500', exact: true }).isChecked(), true);
++  await dialog.getByRole('button', { name: '保存', exact: true }).click();
++  await frame.locator('[data-card-plan-edit="1"]').getByText('Pro 500').waitFor();
++  assert.deepEqual(writes, [{ version: 3, cardIds: [1, 2], allowedPlans: ['pro500'] }]);
++  await frame.locator('[data-edit-recharge-card-type="recharge:1"]').click();
++  await page.locator('#drawer[open]').getByRole('heading', { name: '设置银行卡类型' }).waitFor();
++  await page.locator('#drawer[open]').getByRole('button', { name: '取消', exact: true }).click();
++  await frame.locator('#card_pool_list_body tr').first().getByTitle('删除', { exact: true }).click();
++  await frame.locator('#admin_confirm_cancel').click();
++  await frame.getByRole('button', { name: '仅使用已设置套餐的卡' }).click();
++  await frame.locator('#admin_confirm_cancel').click();
++  await frame.getByRole('tab', { name: 'Orbitcard 用卡记录', exact: true }).click();
++  await frame.locator('#orbitcard_usage_filters').waitFor();
++  await frame.getByRole('tab', { name: 'Orbitcard 开卡策略', exact: true }).click();
++  await frame.locator('#orbitcard_strategy_product_code').waitFor();
++  await frame.getByRole('tab', { name: '银行卡列表', exact: true }).click();
++  const reads = fixture.reads.length;
++  const reloaded = page.waitForResponse(response => new URL(response.url()).pathname ===
++    '/integrations/codexdaichong/api/admin/cards');
++  await page.getByRole('button', { name: '刷新', exact: true }).click();
++  await reloaded;
++  await page.locator('[data-recharge-module="cards"] .recharge-integration__view[aria-busy="false"]').waitFor();
++  await frame.locator('#card_pool_list_body tr').first().waitFor();
++  assert(fixture.reads.length > reads);
++  assert.equal(await page.locator('iframe[data-view="cards"]').count(), 1);
++  const retained = await page.locator(frameSelector).elementHandle();
++  await page.evaluate(() => window.IDDesignAPI.clearPageRegions());
++  assert.equal(await retained.evaluate(node => node.isConnected), false);
++  assert.equal(await page.locator('#main iframe').count(), 0);
++  await retained.dispose();
++  healthy(fixture);
++});
++
++test('待核对记录读取缓慢时完整银行卡池仍能加载和刷新', { timeout: 20_000 }, async t => {
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  const fixture = await prepare(browser);
++  let release;
++  t.after(async () => { release?.(); await fixture.context.close(); });
++  await fixture.context.route('**/api/local/staff/finance/cards', async request => {
++    await new Promise(resolve => { release = resolve; });
++    await request.fulfill({ json: { version: 3, strict: false, items: [], pending: [] } });
++  });
++  const frame = await open(fixture.page);
++  const reads = fixture.reads.length;
++  const reloaded = fixture.page.waitForResponse(response => new URL(response.url()).pathname ===
++    '/integrations/codexdaichong/api/admin/cards');
++  await fixture.page.getByRole('button', { name: '刷新', exact: true }).click();
++  await reloaded;
++  assert(fixture.reads.length > reads);
++  release();
++  await frame.locator('#card_pool_list_body tr').first().waitFor();
++  healthy(fixture);
++});
++
++test('银行卡入口保留待核对记录，服务失败可以重试且刷新失败保留完整卡池', { timeout: 30_000 }, async t => {
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  const fixture = await prepare(browser, { pending: [{ id: 'pending-sample', label: '设置套餐',
++    submittedBy: '样例财务', at: '2026-11-14T00:00:00Z', canReview: true }] });
++  t.after(() => fixture.context.close());
++  const { page, state } = fixture;
++  state.status = 503;
++  state.ready = false;
++  await page.goto(origin + '/#/' + route);
++  await page.getByText('ChatGPT 充值服务未就绪', { exact: true }).waitFor();
++  await page.getByRole('button', { name: '核对上次操作', exact: true }).waitFor();
++  await page.getByRole('button', { name: '登记未确认', exact: true }).waitFor();
++  state.status = 200;
++  state.ready = true;
++  await page.getByRole('button', { name: '刷新', exact: true }).click();
++  const frame = page.frameLocator(frameSelector);
++  await frame.locator('#card_pool_list_body tr').first().waitFor();
++  state.status = 503;
++  state.ready = false;
++  await page.getByRole('button', { name: '刷新', exact: true }).click();
++  await page.getByText('ChatGPT 充值服务未就绪，已保留当前内容。', { exact: true }).waitFor();
++  assert.equal(await frame.locator('#card_pool_list_body tr').count(), 2);
++  assert.equal(await page.getByRole('button', { name: '核对上次操作', exact: true }).count(), 1);
++  healthy(fixture);
++});
++
++test('财务账号保持原有授权入口，普通管理员不能打开该页面', { timeout: 25_000 }, async t => {
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  for (const role of ['finance', 'admin']) {
++    const fixture = await prepare(browser, { role });
++    try {
++      await fixture.page.goto(origin + '/#/' + route);
++      if (role === 'finance') {
++        await fixture.page.getByRole('button', { name: '导入银行卡', exact: true }).waitFor();
++        await fixture.page.getByText('2468', { exact: true }).waitFor();
++      } else await fixture.page.getByRole('heading', { name: '访问受限' }).waitFor();
++      assert.equal(await fixture.page.locator('iframe').count(), 0);
++      assert.deepEqual(fixture.reads, []);
++      healthy(fixture);
++    } finally { await fixture.context.close(); }
++  }
++});
++
++test('完整银行卡入口在深浅主题、宽窄屏和空结果下保持可操作', { timeout: 100_000 }, async t => {
++  const browser = await chromium.launch();
++  t.after(() => browser.close());
++  if (output) await mkdir(output, { recursive: true });
++  const measurements = [];
++  for (const theme of ['light', 'dark']) for (const width of [1920, 1440, 1024, 901, 900, 768, 390, 320]) {
++    await t.test(theme + '-' + width, async () => {
++      const fixture = await prepare(browser, { viewport: { width, height: 950 } });
++      try {
++        const { page, state } = fixture;
++        const frame = await open(page);
++        if (theme === 'dark') await toggleDesignTheme(page);
++        const help = page.getByLabel('查看自动代充银行卡说明', { exact: true });
++        const before = await page.locator(frameSelector).boundingBox();
++        await help.click();
++        await page.keyboard.press('Escape');
++        assert.deepEqual(await page.locator(frameSelector).boundingBox(), before);
++        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
++        assert(await frame.locator('body').evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
++        await frame.locator('[data-card-plan-edit="1"]').click();
++        const dialog = frame.getByRole('dialog', { name: '设置允许套餐' });
++        const geometry = await dialog.evaluate(node => {
++          const rect = node.getBoundingClientRect();
++          return { width: innerWidth, dialog: rect.toJSON(), overflow: node.scrollWidth > node.clientWidth,
++            choices: [...node.querySelectorAll('.card-plan-choice')].map(label => label.getBoundingClientRect().height) };
++        });
++        assert.equal(geometry.overflow, false);
++        assert(geometry.choices.every(height => height >= 44));
++        measurements.push({ theme, width, ...geometry });
++        if (output && [1920, 1440, 390].includes(width))
++          await page.screenshot({ path: join(output, theme + '-' + width + '-dialog.png') });
++        await dialog.getByRole('button', { name: '关闭套餐设置', exact: true }).click();
++        await frame.getByRole('button', { name: '批量导入', exact: true }).click();
++        await frame.locator('#card_pool_import_box').getByRole('checkbox', { name: 'Pro 500', exact: true }).check();
++        await frame.getByRole('button', { name: '批量导入', exact: true }).click();
++        if (output && [1920, 1440, 390].includes(width)) {
++          await frame.locator('#cards [data-switch-panel="local"] .table-container').evaluate(node => { node.scrollLeft = 0; });
++          await page.evaluate(() => window.scrollTo(0, 0));
++          await page.screenshot({ path: join(output, theme + '-' + width + '.png') });
++        }
++        state.cards = [];
++        await page.getByRole('button', { name: '刷新', exact: true }).click();
++        await frame.locator('#card_pool_list_body').getByText(/暂无/).waitFor();
++        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
++        healthy(fixture);
++      } finally { await fixture.context.close(); }
++    });
++  }
++  if (output) await writeFile(join(output, 'layout.json'), JSON.stringify(measurements, null, 2));
++});
