@@ -30,8 +30,10 @@ STOCK_PATH = '/api/admin/cdks/returns/stock'
 ROUTING_PATH = '/api/admin/recharge-routing'
 PROXY_IMPORT_PATH = '/api/admin/proxies'
 CARD_STOP_PATH = '/api/admin/cards/stop-use'
+APPROVAL_MODE_PATH = '/api/admin/payment-approvals/mode'
 PROXY_LABEL_PATH = re.compile(ROUTING_PATH + r'/proxies/[1-9][0-9]{0,15}/(?:country|type)')
-ALLOWED_GETS = RETURN_PATHS | {STOCK_PATH, '/api/public/runtime', '/api/admin/session', '/api/admin/cards', ROUTING_PATH}
+ALLOWED_GETS = RETURN_PATHS | {STOCK_PATH, '/api/public/runtime', '/api/admin/session', '/api/admin/cards',
+                              ROUTING_PATH, APPROVAL_MODE_PATH}
 PRIVATE_NETWORKS = tuple(ipaddress.ip_network(value) for value in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 
 
@@ -256,7 +258,8 @@ class Canary:
             ['pricing-checkout.js', 'region-config.js', 'server.js'] or result.get('returnFiles') != ['mysql-store.js', 'server.js'] or
             result.get('providerRetirementFiles') != ['mysql-store.js', 'server.js'] or
             result.get('cardPlanFiles') != ['mysql-store.js', 'payment-retry.js', 'server.js'] or
-            result.get('plusTrialFiles') != ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'] or result.get('retryFiles') != ['server.js']):
+            result.get('plusTrialFiles') != ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'] or result.get('retryFiles') != ['server.js'] or
+            result.get('paymentApprovalFiles') != ['payment-retry.js', 'server.js', 'stripe-payment.js']):
             raise CanaryError('pristine_source_mismatch')
         self.checks.append(code)
 
@@ -266,9 +269,10 @@ class Canary:
         result = self.command(['docker', 'exec', '-i', native, 'node',
             '/candidate/deploy/recharge-core/card-plans-canary.mjs'], input=(self.password + '\n').encode(),
             timeout=35, step='card_plans_canary_exec')
-        if result != 'card_plan_mysql_transactions_passed':
+        checks = ['card_plan_mysql_transactions_passed', 'payment_approval_mysql_transactions_passed']
+        if result.splitlines() != checks:
             raise CanaryError('card_plan_mysql_transactions_failed')
-        self.checks.append(result)
+        self.checks.extend(checks)
 
     def check_card_stop(self, mysql, adapter_url, privileged):
         number = '4242424242424242'
@@ -496,6 +500,11 @@ class Canary:
             self.source_check(adapter, 'source_203_adapter')
             self.checks.append('no_payment_or_activation_requests')
             return
+        status, policy = http_json(adapter_url, APPROVAL_MODE_PATH, headers(APPROVAL_MODE_PATH, privileged))
+        denied, _ = http_json(adapter_url, APPROVAL_MODE_PATH, headers(APPROVAL_MODE_PATH, customer))
+        if status != 200 or policy != {'automatic': False, 'version': 0} or denied != 403:
+            raise CanaryError('payment_approval_mode_readback_failed')
+        self.checks.append('payment_approval_manual_default_and_customer_denied')
         self.check_card_plans(native)
         route_path = ROUTING_PATH
         def routing_request(path, actor, method='GET', body=None):
