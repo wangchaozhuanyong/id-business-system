@@ -759,7 +759,7 @@ async function launchOwnedBrowser({
   }
   for (const item of Array.isArray(extraCookies) ? extraCookies : []) {
     const bare = String(item?.domain || 'chatgpt.com').toLowerCase().replace(/^\./, '');
-    if (bare && !bare.endsWith('chatgpt.com')) continue;
+    if (bare && bare !== 'chatgpt.com' && !bare.endsWith('.chatgpt.com')) continue;
     const spec = cdpCookie(item);
     if (spec) cookiesToSet.push(spec);
   }
