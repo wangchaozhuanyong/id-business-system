@@ -1,6 +1,7 @@
 """Read-only production diagnostics over SSM. Never writes business data or restarts anything."""
 import base64
 import json
+import re
 import subprocess
 import sys
 import time
@@ -11,22 +12,25 @@ SHELL = r"""
 set +e
 echo '=== HOST MEMORY ==='
 free -m
-echo '=== HOST OOM (dmesg, last 48h window best effort) ==='
-dmesg -T 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' | tail -30
-echo '=== DOCKER PS ==='
-docker ps --format '{{.Names}}|{{.Status}}'
+echo '=== HOST OOM (dmesg best effort) ==='
+dmesg -T 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' | tail -20
 echo '=== DOCKER MEMORY ==='
 docker stats --no-stream --format '{{.Name}}|{{.MemUsage}}|{{.MemPerc}}'
-echo '=== MANUAL WORKSPACE UNITS (48h) ==='
-journalctl --unit 'id-manual-workspace@*' --since '-48h' --no-pager 2>/dev/null | tail -120
+echo '=== MANUAL WORKSPACE UNITS (24h) ==='
+journalctl --unit 'id-manual-workspace@*' --since '-24h' --no-pager 2>/dev/null | tail -60
+echo '=== RECHARGE TASK MARKERS (12h) ==='
+docker logs --since 12h id-business-independent-recharge-native 2>&1 | grep -E '\[Task ' | tail -60
+echo '=== RECHARGE TASK RESULT LINES (12h) ==='
+docker logs --since 12h id-business-independent-recharge-native 2>&1 \
+  | grep -E '\[PaymentRetry\]|\[Stripe\]|支付|成功|失败|待核对|待确认|订阅|Checkout|SESSION_TIMEOUT|CHECKOUT_SOURCE' | tail -140
+echo '=== TASK MATCH __TASK_FILTER__ ==='
+if [ -n "__TASK_FILTER__" ]; then
+  docker logs --since 12h id-business-independent-recharge-native 2>&1 | grep -E "__TASK_FILTER__" | tail -220
+fi
 echo '=== APP LOG: manual recharge / cookie lines ==='
-docker logs --tail 1200 id-business-independent-app 2>&1 | grep -E '手动充值|登录自检|sessionCheck|Cookie|未登录' | tail -100
-echo '=== APP LOG TAIL ==='
-docker logs --tail 120 id-business-independent-app 2>&1 | tail -80
-echo '=== RECHARGE NATIVE LOG TAIL ==='
-docker logs --tail 200 id-business-independent-recharge-native 2>&1 | tail -80
-echo '=== RECHARGE ADAPTER LOG TAIL ==='
-docker logs --tail 200 id-business-independent-recharge 2>&1 | tail -80
+docker logs --since 12h id-business-independent-app 2>&1 | grep -E '手动充值|登录自检|sessionCheck|未登录' | tail -60
+echo '=== ADAPTER LOG TAIL ==='
+docker logs --tail 80 id-business-independent-recharge 2>&1 | tail -60
 echo '=== DISK ==='
 df -h /opt /var
 """
@@ -38,7 +42,12 @@ def aws(*args, timeout=30):
 
 def main():
     instance = sys.argv[1] if len(sys.argv) > 1 else INSTANCE
-    encoded = base64.b64encode(SHELL.encode("utf-8")).decode("ascii")
+    task = sys.argv[2] if len(sys.argv) > 2 else ""
+    if task and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", task):
+        print("invalid task pattern", file=sys.stderr)
+        return 2
+    shell = SHELL.replace("__TASK_FILTER__", task)
+    encoded = base64.b64encode(shell.encode("utf-8")).decode("ascii")
     sent = aws("ssm", "send-command", "--instance-ids", instance,
                "--document-name", "AWS-RunShellScript",
                "--comment", "read-only recharge diagnostics",
@@ -61,7 +70,7 @@ def main():
         if status in ("Pending", "InProgress", "Delayed"):
             continue
         print("status:", status)
-        print(stdout[:20000])
+        print(stdout)
         if stderr:
             print("--- stderr ---")
             print(stderr[:4000])

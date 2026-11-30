@@ -2,6 +2,11 @@ name: Production Read-only Recharge Diagnostics
 
 on:
   workflow_dispatch:
+    inputs:
+      task:
+        description: 可选任务号片段，只用于过滤容器日志
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -33,4 +38,6 @@ jobs:
               {"Effect":"Allow","Action":["ssm:GetCommandInvocation","ssm:ListCommands"],"Resource":"*"}
             ]}
       - name: Collect read-only host evidence
-        run: python3 -B deploy/website/readonly_diagnostics.py
+        env:
+          TASK_PATTERN: ${{ inputs.task }}
+        run: python3 -B deploy/website/readonly_diagnostics.py i-0838cebf64f0e2a89 "$TASK_PATTERN"
