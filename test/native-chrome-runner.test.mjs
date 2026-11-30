@@ -136,6 +136,79 @@ test('cookie and navigation setup settles if the debugger closes or stops replyi
   }
 });
 
+test('cookie injection keeps Cloudflare clearance, rewrites session cookies and verifies login after load', async () => {
+  const commands = [];
+  const deleted = [];
+  const server = http.createServer((req, res) => {
+    if (req.url === '/json/version') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ webSocketDebuggerUrl: 'ws://' + req.headers.host + newBrowser }));
+      return;
+    }
+    if (req.url === '/json/list') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([{ type: 'page', webSocketDebuggerUrl: 'ws://' + req.headers.host + '/devtools/page/fixture' }]));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.on('upgrade', (request, socket, head) => {
+    const ws = acceptWebSocketUpgrade(request, socket, head);
+    if (!ws) return;
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(raw);
+      commands.push(msg.method);
+      const reply = (result) => ws.sendJson({ id: msg.id, result });
+      if (msg.method === 'Network.getCookies') {
+        reply({ cookies: [
+          { name: '__Secure-next-auth.session-token.0', domain: '.chatgpt.com', path: '/' },
+          { name: 'cf_clearance', domain: '.chatgpt.com', path: '/' },
+          { name: '__cf_bm', domain: '.chatgpt.com', path: '/' },
+          { name: 'oai-did', domain: 'chatgpt.com', path: '/' }
+        ] });
+        return;
+      }
+      if (msg.method === 'Network.deleteCookies') {
+        deleted.push(msg.params.name);
+        reply({});
+        return;
+      }
+      if (msg.method === 'Page.navigate') {
+        reply({ frameId: 'fixture' });
+        ws.sendJson({ method: 'Page.loadEventFired', params: { timestamp: 1 } });
+        return;
+      }
+      if (msg.method === 'Runtime.evaluate') {
+        reply({ result: { value: {
+          status: 200,
+          body: JSON.stringify({ user: { email: 'probe@example.test' }, accessToken: 'header.payload.sig' })
+        } } });
+        return;
+      }
+      reply({});
+    });
+  });
+  const port = await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+  try {
+    const result = await injectCookiesAndNavigate(
+      'ws://127.0.0.1:' + port + '/devtools/page/fixture',
+      [{ name: '__Secure-next-auth.session-token', value: 'fresh-token', url: 'https://chatgpt.com/', secure: true, httpOnly: true, sameSite: 'Lax' }],
+      'https://chatgpt.com/', 5000
+    );
+    assert.deepEqual(result, {
+      ok: true,
+      sessionCheck: { ok: true, status: 200, email: 'probe@example.test' }
+    });
+    assert.deepEqual(deleted.sort(), ['__Secure-next-auth.session-token.0', 'oai-did']);
+    assert.ok(commands.includes('Page.enable'), 'Page.enable is required before waiting for the load event');
+    assert.ok(commands.indexOf('Network.setCookies') < commands.indexOf('Page.navigate'));
+    assert.ok(commands.indexOf('Page.navigate') < commands.indexOf('Runtime.evaluate'));
+  } finally {
+    server.close();
+  }
+});
+
 test('resolveDynamicProxySession rotates dynamic mobile proxy session IDs with CSPRNG', () => {
   const tpl = 'user-session-{session}';
   const out1 = resolveDynamicProxySession(tpl);
