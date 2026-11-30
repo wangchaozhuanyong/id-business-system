@@ -254,12 +254,14 @@ class Canary:
         result = json.loads(self.command(['docker', 'exec', identity, 'node', '--input-type=module', '-e', script],
                                          timeout=30, step=f'{code}_exec'))
         if (result.get('revision') != REVISION or result.get('files') != 203 or
-            result.get('originalFiles') != 194 or result.get('routingFiles') !=
+            result.get('originalFiles') != 193 or result.get('routingFiles') !=
             ['pricing-checkout.js', 'region-config.js', 'server.js'] or result.get('returnFiles') != ['mysql-store.js', 'server.js'] or
             result.get('providerRetirementFiles') != ['mysql-store.js', 'server.js'] or
             result.get('cardPlanFiles') != ['mysql-store.js', 'payment-retry.js', 'server.js'] or
             result.get('plusTrialFiles') != ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'] or result.get('retryFiles') != ['server.js'] or
-            result.get('paymentApprovalFiles') != ['payment-retry.js', 'server.js', 'stripe-payment.js']):
+            result.get('submitWaitFiles') != ['stripe-payment.js'] or
+            result.get('paymentApprovalFiles') != ['payment-retry.js', 'server.js', 'stripe-payment.js'] or
+            result.get('sessionRefreshFiles') != ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js']):
             raise CanaryError('pristine_source_mismatch')
         self.checks.append(code)
 
