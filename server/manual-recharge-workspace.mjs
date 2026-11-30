@@ -10,9 +10,66 @@ const methods = {
   release: ['POST'], 'release-legacy': ['POST'], window: ['PATCH', 'DELETE'],
 };
 const keys = {
-  probe: ['email', 'plan', 'proxyId'], launch: ['email', 'plan', 'ticket', 'notes'],
+  probe: ['email', 'plan', 'proxyId'], launch: ['email', 'plan', 'ticket', 'notes', 'session'],
   release: ['id', 'runId'], 'release-legacy': ['email'], window: ['id', 'revision', 'notes'],
 };
+const sessionKeys = ['token', 'email', 'cookies', 'cookieHeader', 'csrfToken', 'deviceId', 'accountId'];
+const cookieNamePattern = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$/;
+const sameSiteValues = new Set(['Strict', 'Lax', 'None']);
+
+function cleanText(value, limit) {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') throw new ManualRenewalError(400, '授权会话资料无效');
+  const text = value.replace(/[\r\n\0]/g, '').trim();
+  if (text.length > limit) throw new ManualRenewalError(400, '授权会话资料超出限制');
+  return text;
+}
+
+/** Cookies and the NextAuth token stay in memory; only the launch call carries them. */
+export function manualRechargeSession(value, email) {
+  if (value === undefined) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !sessionKeys.includes(key)))
+    throw new ManualRenewalError(400, '授权会话资料无效');
+  const session = {
+    token: cleanText(value.token, 16_384),
+    email: cleanText(value.email, 254).toLowerCase(),
+    cookieHeader: cleanText(value.cookieHeader, 16_384),
+    csrfToken: cleanText(value.csrfToken, 4096),
+    deviceId: cleanText(value.deviceId, 256),
+    accountId: cleanText(value.accountId, 256),
+  };
+  const source = value.cookies === undefined ? [] : value.cookies;
+  if (!Array.isArray(source) || source.length > 80)
+    throw new ManualRenewalError(400, '授权会话资料超出限制');
+  session.cookies = source.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item))
+      throw new ManualRenewalError(400, '授权会话资料无效');
+    const name = cleanText(item.name, 256);
+    const cookie = {
+      name,
+      value: cleanText(item.value, 8192),
+      domain: cleanText(item.domain, 256).toLowerCase(),
+      path: cleanText(item.path, 256) || '/',
+    };
+    if (!cookieNamePattern.test(name) || !cookie.value)
+      throw new ManualRenewalError(400, '授权会话资料无效');
+    if (item.sameSite !== undefined && item.sameSite !== null) {
+      const sameSite = String(item.sameSite);
+      if (!sameSiteValues.has(sameSite)) throw new ManualRenewalError(400, '授权会话资料无效');
+      cookie.sameSite = sameSite;
+    }
+    for (const flag of ['secure', 'httpOnly', 'hostOnly']) {
+      if (item[flag] === undefined || item[flag] === null) continue;
+      if (typeof item[flag] !== 'boolean') throw new ManualRenewalError(400, '授权会话资料无效');
+      cookie[flag] = item[flag];
+    }
+    return cookie;
+  });
+  if (session.email !== email) throw new ManualRenewalError(400, '授权 JSON 与账号邮箱不一致');
+  if (!session.token && !session.cookieHeader && !session.cookies.length) return null;
+  return session;
+}
 
 function validRun(value) {
   return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value);
@@ -25,6 +82,7 @@ export function createManualRechargeHandler({ routes, remote, store, publicOrigi
   async function launch(request, actor, body) {
     const email = manualBrowserEmail(body.email);
     const plan = requireManualPlan(body.plan);
+    const session = manualRechargeSession(body.session, email);
     const notes = body.notes === undefined ? undefined : manualBrowserNotes(body.notes);
     if (typeof body.ticket !== 'string' || !body.ticket || body.ticket.length > 256)
       throw new ManualRenewalError(400, '请先测速');
@@ -44,7 +102,8 @@ export function createManualRechargeHandler({ routes, remote, store, publicOrigi
     const runId = randomUUID();
     const id = store.stageManualBrowser({ runId, email, plan, notes, routeBinding }, actor);
     const opened = await remote.prepareRecharge(request, { email, runId, proxyUrl: selection.proxyUrl,
-      expectedCountry: selection.expectedCountry, expectedIp: selection.expectedIp });
+      expectedCountry: selection.expectedCountry, expectedIp: selection.expectedIp,
+      ...(session ? { session } : {}) });
     if (opened.runId !== runId || opened.country !== selection.expectedCountry ||
         canonicalIp(opened.exitIp) !== expected) {
       await remote.releaseRecharge(request, { id, runId });
@@ -59,7 +118,7 @@ export function createManualRechargeHandler({ routes, remote, store, publicOrigi
       const active = await remote.rechargeOccupancy(request);
       return { active: active && { ...active, email: store.manualBrowserOwnerEmail(active.id, active.runId, actor) || '' } };
     }
-    const body = await readJson(request, 16_384);
+    const body = await readJson(request, action === 'launch' ? 96 * 1024 : 16_384);
     if (!body || typeof body !== 'object' || Array.isArray(body) ||
         Object.keys(body).some(key => !keys[action].includes(key)))
       throw new ManualRenewalError(400, '提交的工作区资料无效');

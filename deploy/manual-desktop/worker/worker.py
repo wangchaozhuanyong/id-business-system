@@ -22,6 +22,21 @@ import time
 from urllib.parse import unquote, urlsplit
 
 
+def _load_session_apply():
+    # 镜像用 python3 -I 运行：隔离模式不把脚本目录放进 sys.path，
+    # 因此按文件路径加载同目录模块，而不是 import session_apply。
+    spec = util.spec_from_file_location("manual_session_apply", Path(__file__).with_name("session_apply.py"))
+    module = util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_SESSION_APPLY = _load_session_apply()
+apply_workspace_session = _SESSION_APPLY.apply_workspace_session
+session_cookie_specs = _SESSION_APPLY.session_cookie_specs
+
+
 PROFILE = Path("/profile")
 RUNTIME = Path("/run/workspace")
 SOCKET = RUNTIME / "rfb.sock"
@@ -117,11 +132,12 @@ def stop_process(process, sig):
 
 class BrowserProof:
     """A private pipe to the running Chromium. Only the fixed IP-check target is inspected."""
-    def __init__(self, proxy, loop, module, config):
+    def __init__(self, proxy, loop, module, config, session=None):
         self.proxy = proxy
         self.loop = loop
         self.module = module
         self.config = config
+        self.session = session or {}
         self.lock = threading.Lock()
         self.sequence = 0
         self.buffer = b''
@@ -234,13 +250,9 @@ class BrowserProof:
         server = asyncio.run_coroutine_threadsafe(listen(), self.loop).result(3)
         cleanup.callback(remove_owned_socket, path)
         cleanup.callback(self.loop.call_soon_threadsafe, server.close)
-        if getattr(self, 'startup_target', None):
-            # Keep the original profile and its login cookies, but never restore pages
-            # from a previous run before this Chromium has attested its new route.
-            with self.lock:
-                self.command('Target.createTarget', {'url': 'https://chatgpt.com/'}, time.monotonic()+5)
-                self.command('Target.closeTarget', {'targetId': self.startup_target}, time.monotonic()+2)
-                self.startup_target = None
+        # Keep the original profile and its login cookies, but never restore pages
+        # from a previous run before this Chromium has attested its new route.
+        apply_workspace_session(self)
 
 
 def run_desktop(private_tmp, proxy_port=None, report_ready=None):
@@ -342,16 +354,40 @@ def run_desktop(private_tmp, proxy_port=None, report_ready=None):
             time.sleep(0.2)
 
 
+SESSION_KEYS = {"token", "email", "cookies", "cookieHeader", "csrfToken", "deviceId", "accountId"}
+
+
+def workspace_session(value):
+    if not isinstance(value, dict) or set(value) - SESSION_KEYS:
+        raise ValueError
+    for key in ("token", "email", "cookieHeader", "csrfToken", "deviceId", "accountId"):
+        item = value.get(key)
+        if item is not None and (not isinstance(item, str) or len(item) > 16384):
+            raise ValueError
+    cookies = value.get("cookies", [])
+    if not isinstance(cookies, list) or len(cookies) > 80:
+        raise ValueError
+    for cookie in cookies:
+        if (not isinstance(cookie, dict) or not isinstance(cookie.get("name"), str) or
+                not isinstance(cookie.get("value"), str)):
+            raise ValueError
+    return value
+
+
 def workspace_settings(source):
     try:
-        line = source.readline(8193)
-        if len(line) > 8192 or not line.endswith(b"\n"):
+        line = source.readline(96 * 1024 + 1)
+        if len(line) > 96 * 1024 or not line.endswith(b"\n"):
             raise ValueError
         data = json.loads(line)
         if data == {"mode": "renewal"}:
-            return "renewal", None, None, None
+            return "renewal", None, None, None, None
         base = {"email", "proxyUrl", "expectedCountry"}
-        if not isinstance(data, dict) or set(data) not in (base, base | {'id', 'runId', 'expectedIp'}):
+        managed = base | {"id", "runId", "expectedIp"}
+        if not isinstance(data, dict) or not (set(data) == base
+                                              or set(data) == managed
+                                              or set(data) == base | {"session"}
+                                              or set(data) == managed | {"session"}):
             raise ValueError
         email, url, country = data["email"], data["proxyUrl"], data["expectedCountry"]
         if (not isinstance(email, str) or len(email) > 254 or
@@ -374,8 +410,11 @@ def workspace_settings(source):
             if not country or not ipaddress.ip_address(data['expectedIp']).is_global:
                 raise ValueError
             binding = {k: data[k] for k in ('runId', 'expectedCountry', 'expectedIp')}
+        session = data.get("session")
+        if session is not None:
+            session = workspace_session(session)
         credentials = (username, password) if username and parsed.scheme in ("http", "https") else None
-        return "recharge", credentials, country, binding
+        return "recharge", credentials, country, binding, session
     except (ValueError, TypeError, UnicodeError):
         raise RuntimeError("工作区收到无效的代理启动资料") from None
 
@@ -396,7 +435,7 @@ def workspace_proxy_context():
         bootstrap.settimeout(20)
         bootstrap.connect(str(INPUT / "bootstrap.sock"))
         with bootstrap.makefile("rb") as source:
-            mode, authorization, expected_country, binding = workspace_settings(source)
+            mode, authorization, expected_country, binding, session = workspace_settings(source)
         loop = asyncio.new_event_loop()
         proxy = None
         runner = None
@@ -431,7 +470,7 @@ def workspace_proxy_context():
             bootstrap.close()
 
         try:
-            yield BrowserProof(proxy, loop, module, binding) if binding else proxy.port, report_ready
+            yield BrowserProof(proxy, loop, module, binding, session) if binding else proxy.port, report_ready
         finally:
             closing = asyncio.run_coroutine_threadsafe(proxy.close(), loop)
             try:

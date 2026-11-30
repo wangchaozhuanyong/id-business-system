@@ -1,0 +1,345 @@
+diff --git a/index.js b/index.js
+index aee0141..120a2eb 100644
+--- a/index.js
++++ b/index.js
+@@ -4,6 +4,7 @@ const { openPricingCheckout } = require('./pricing-checkout');
+ const { openApiCheckout, verifyCheckoutDebugPage } = require('./chatgpt');
+ const { sanitizeCheckoutDiagnostic } = require('./checkout-api-diagnostic');
+ const store = require('./mysql-store');
++const { persistRefreshedSession } = require('../../modules/recharge/codexdaichong/session-writeback.cjs');
+ const { getRegionConfig, getRegionBrowserProfile } = require('./region-config');
+ const { installChatGptSession, bootstrapChatGptSession } = require('./session-auth');
+ const { connectTaskBrowser, applyCdpEnv, closeTaskBrowser } = require('./browser-runtime');
+@@ -632,6 +633,9 @@ async function run() {
+         process.exitCode = 1;
+     } finally {
+         console.log("👋 [系统] 流程结束，正在关闭浏览器...");
++        // 先回写会话再关闭 context，轮换后的 Cookie 才会留给下一次任务。
++        const persisted = await persistRefreshedSession(store, process.env.JOB_KEY, context, sessionData);
++        if (persisted) console.log(`[Session] 已回写最新会话（${persisted.cookies.length} 个 Cookie），下次任务直接复用`);
+         // 先关闭 context 以 flush 录像并取回路径，再关浏览器
+         await finalizeVideo(context, page, { deleteOnSuccess: paymentSucceeded }).catch(() => { });
+         await closeTaskBrowser(browserSession, browser);
+diff --git a/mysql-store.js b/mysql-store.js
+index 4347510..02f0c2d 100644
+--- a/mysql-store.js
++++ b/mysql-store.js
+@@ -388,6 +388,75 @@ async function ensureOrbitcardUsageTable() {
+ }
+ 
+ // mysql-schema.sql 没有挂载进 app 容器，新表必须在运行时创建
++async function ensureActivationAccountLockTable() {
++    await runQuery(`
++        CREATE TABLE IF NOT EXISTS activation_account_locks (
++            account_key VARCHAR(255) NOT NULL PRIMARY KEY,
++            job_key VARCHAR(64) NOT NULL,
++            acquired_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
++            expires_at TIMESTAMP NOT NULL,
++            KEY idx_activation_account_lock_expiry (expires_at)
++        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
++    `);
++}
++
++function accountLockTtlSeconds(ttlMs) {
++    const value = Number(ttlMs);
++    const bounded = Number.isFinite(value) && value > 0 ? value : 45 * 60 * 1000;
++    return Math.max(60, Math.min(Math.round(bounded / 1000), 6 * 60 * 60));
++}
++
++async function acquireActivationAccountLock(accountKey, jobKey, ttlMs) {
++    const key = String(accountKey || '').trim();
++    const owner = String(jobKey || '').trim();
++    if (!key || !owner) return false;
++    const ttlSeconds = accountLockTtlSeconds(ttlMs);
++    return withTransaction(async (connection) => {
++        // 过期的锁（任务崩溃或进程被杀）视为无人持有，避免账号被永久占住。
++        await runExecute(
++            'DELETE FROM activation_account_locks WHERE account_key = ? AND expires_at < NOW()',
++            [key],
++            { connection }
++        );
++        const inserted = await runExecute(
++            `INSERT IGNORE INTO activation_account_locks (account_key, job_key, expires_at)
++             VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? SECOND))`,
++            [key, owner, ttlSeconds],
++            { connection }
++        );
++        if (inserted.affectedRows === 1) return true;
++        const rows = await runQuery(
++            'SELECT job_key FROM activation_account_locks WHERE account_key = ?',
++            [key],
++            { connection }
++        );
++        return rows.length === 1 && String(rows[0].job_key) === owner;
++    });
++}
++
++async function adoptActivationAccountLock(accountKey, previousJobKey, jobKey) {
++    const key = String(accountKey || '').trim();
++    const previous = String(previousJobKey || '').trim();
++    const owner = String(jobKey || '').trim();
++    if (!key || !previous || !owner) return false;
++    const result = await runExecute(
++        'UPDATE activation_account_locks SET job_key = ? WHERE account_key = ? AND job_key = ?',
++        [owner, key, previous]
++    );
++    return result.affectedRows > 0;
++}
++
++async function releaseActivationAccountLock(accountKey, jobKey) {
++    const key = String(accountKey || '').trim();
++    const owner = String(jobKey || '').trim();
++    if (!key || !owner) return false;
++    const result = await runExecute(
++        'DELETE FROM activation_account_locks WHERE account_key = ? AND job_key = ?',
++        [key, owner]
++    );
++    return result.affectedRows > 0;
++}
++
+ async function ensureIpBanTable() {
+     await runQuery(`
+         CREATE TABLE IF NOT EXISTS ip_bans (
+@@ -775,6 +844,7 @@ async function ensureReady() {
+     await ensureGptApiColumns();
+     await ensureOrbitcardUsageTable();
+     await ensureActivationManualHoldTable();
++    await ensureActivationAccountLockTable();
+     await ensureIpBanTable();
+     await initializeBaseData();
+     await ensureAdminSecurityDefaults();
+@@ -4660,6 +4730,9 @@ module.exports = {
+     runQuery,
+     runExecute,
+     ensureReady,
++    acquireActivationAccountLock,
++    adoptActivationAccountLock,
++    releaseActivationAccountLock,
+     getAdminData,
+     listAdminTaskLogs,
+     getResumableAdminProductGeneration,
+diff --git a/server.js b/server.js
+index e055fc4..0cd8255 100644
+--- a/server.js
++++ b/server.js
+@@ -10,6 +10,9 @@ const axios = require('axios');
+ const store = require('./mysql-store');
+ const { createPaymentApprovals, waitingLabel, endedLabel } = require('../../modules/recharge/codexdaichong/payment-approval.mjs');
+ const paymentApprovals = createPaymentApprovals(store.withTransaction);
++const { createAccountSerializer } = require('../../modules/recharge/codexdaichong/account-serializer.cjs');
++// 进程内串行：同一邮箱或账号 ID 同时只允许一个自动充值任务。
++const accountSerializer = createAccountSerializer();
+ // User-authorized startup routing only; the payment worker remains pinned upstream.
+ let rechargeRoutingPromise;
+ function getRechargeRouting() {
+@@ -4557,6 +4560,9 @@ function spawnActivationWorker({ task, token, sessionRaw, cdk, cdkDetails, clien
+             }
+         } finally {
+             releaseForegroundSlot(task.jobKey);
++            accountSerializer.release(getActivationAccountKey(sessionRaw, token), task.jobKey);
++            await store.releaseActivationAccountLock(getActivationAccountKey(sessionRaw, token), task.jobKey)
++                .catch(() => { });
+             if (getTotalActiveJobs() === 0) {
+                 const maintenanceModeState = await store.getMaintenanceModeState();
+                 if (maintenanceModeState.enabled && maintenanceModeState.drain) {
+@@ -4585,6 +4591,9 @@ async function handleActivationRequest(req, res) {
+         return res.status(400).json({ success: false, message: tokenCheck.message });
+     }
+ 
++    let accountKey = '';
++    let accountPlaceholder = '';
++
+     try {
+         await ensureStoreReady();
+         const maintenanceModeState = await store.getMaintenanceModeState();
+@@ -4671,8 +4680,43 @@ async function handleActivationRequest(req, res) {
+ 
+         const paymentMode = await paymentApprovals.policy().catch(() => ({ automatic: false }));
+         const admissionVersion = paymentMode.automatic ? paymentMode.version : 0;
++        // 同一账号串行：邮箱或账号 ID 相同的自动充值任务不能同时运行。
++        accountKey = getActivationAccountKey(rawSession, token);
++        accountPlaceholder = accountKey ? `pending:${crypto.randomUUID()}` : '';
++        if (accountKey && !accountSerializer.acquire(accountKey, accountPlaceholder)) {
++            return res.status(409).json({
++                success: false,
++                code: 'account_task_running',
++                execution_started: false,
++                message: '该账号已有充值任务正在进行，请等待完成后再提交'
++            });
++        }
++        // 数据库锁提供跨实例的同一账号互斥；锁表不可用时保留进程内串行。
++        let databaseLock = 'skipped';
++        if (accountKey && accountPlaceholder) {
++            try {
++                databaseLock = await store.acquireActivationAccountLock(accountKey, accountPlaceholder)
++                    ? 'held' : 'busy';
++            } catch (lockError) {
++                databaseLock = 'unavailable';
++                console.warn(`[Activation] 账号锁表不可用，仅使用进程内串行: ${lockError.message}`);
++            }
++            if (databaseLock === 'busy') {
++                accountSerializer.release(accountKey, accountPlaceholder);
++                return res.status(409).json({
++                    success: false,
++                    code: 'account_task_running',
++                    execution_started: false,
++                    message: '该账号已有充值任务正在进行，请等待完成后再提交'
++                });
++            }
++        }
+         const lockSuccess = await store.markCdkUsed(cdk);
+         if (!lockSuccess) {
++            accountSerializer.release(accountKey, accountPlaceholder);
++            if (databaseLock === 'held') {
++                await store.releaseActivationAccountLock(accountKey, accountPlaceholder).catch(() => { });
++            }
+             return res.status(403).json({ success: false, message: 'CDK 不可用或正在被他人使用' });
+         }
+ 
+@@ -4686,6 +4730,18 @@ async function handleActivationRequest(req, res) {
+             status: 'running',
+             progress: 3
+         });
++        if (accountKey) {
++            const adopted = accountSerializer.adopt(accountKey, accountPlaceholder, task.jobKey);
++            if (!adopted) {
++                accountSerializer.release(accountKey, accountPlaceholder);
++                if (databaseLock === 'held') {
++                    await store.releaseActivationAccountLock(accountKey, accountPlaceholder).catch(() => { });
++                }
++                console.warn(`[Activation] 账号串行占位替换失败 key=${accountKey.slice(0, 10)}…`);
++            } else if (databaseLock === 'held') {
++                await store.adoptActivationAccountLock(accountKey, accountPlaceholder, task.jobKey).catch(() => { });
++            }
++        }
+ 
+         logTask(task.jobKey, `任务已创建，CDK=${cdk} mode=local`);
+         reserveForegroundSlot(task.jobKey);
+@@ -4699,6 +4755,10 @@ async function handleActivationRequest(req, res) {
+         });
+     } catch (error) {
+         try { await store.markCdkUnused(cdk); } catch (_) { }
++        accountSerializer.release(accountKey, accountPlaceholder);
++        if (accountKey && accountPlaceholder) {
++            try { await store.releaseActivationAccountLock(accountKey, accountPlaceholder); } catch (_) { }
++        }
+         return res.status(500).json({ success: false, message: error.message });
+     }
+ }
+diff --git a/session-auth.js b/session-auth.js
+index 3f6ff78..41385d5 100644
+--- a/session-auth.js
++++ b/session-auth.js
+@@ -486,7 +486,6 @@ async function installChatGptSession(context, sessionRaw) {
+     }
+ 
+     const { accessToken: token, sessionData, sessionJson } = resolved;
+-    const sessionBody = JSON.stringify(sessionData);
+     const cookieSpecs = collectCookieSpecs(sessionData, sessionJson);
+ 
+     const sessionTokenValue = String(
+@@ -530,7 +529,20 @@ async function installChatGptSession(context, sessionRaw) {
+         const apiCheck = await verifyRealSessionApi(context);
+         if (apiCheck.ok) {
+             cookieVerified = true;
+-            const email = apiCheck.data?.user?.email || '';
++            // Adopt the session the server just issued. The exported accessToken is often
++            // minutes away from expiry, and a stale bootstrap makes the page sign itself
++            // out in the middle of checkout.
++            const fresh = apiCheck.data || {};
++            if (typeof fresh.accessToken === 'string' && fresh.accessToken) {
++                sessionData.accessToken = fresh.accessToken;
++            }
++            if (fresh.user && typeof fresh.user === 'object' && !Array.isArray(fresh.user)) {
++                sessionData.user = { ...(sessionData.user || {}), ...fresh.user };
++            }
++            if (typeof fresh.expires === 'string' && fresh.expires) {
++                sessionData.expires = fresh.expires;
++            }
++            const email = sessionData?.user?.email || '';
+             console.log(`[Session] Cookie 校验通过${email ? `: ${email}` : ''}`);
+         } else if (apiCheck.error && !/cloudflare|challenge|captcha/i.test(apiCheck.error)) {
+             throw new Error(
+@@ -541,8 +553,7 @@ async function installChatGptSession(context, sessionRaw) {
+         }
+     }
+ 
+-    await context.addInitScript((payload) => {
+-        const sessionStr = JSON.stringify(payload);
++    await context.addInitScript((payload) => {        const sessionStr = JSON.stringify(payload);
+         try {
+             window.__CHATGPT_BOOTSTRAP_SESSION__ = payload;
+             localStorage.setItem('oai/apps/chat/bootstrap-session', sessionStr);
+@@ -552,12 +563,26 @@ async function installChatGptSession(context, sessionRaw) {
+         window.fetch = async function patchedFetch(input, init) {
+             const url = typeof input === 'string' ? input : (input && input.url) || '';
+             if (url.includes('/api/auth/session')) {
++                // Real session answers always win: the browser keeps NextAuth's rotated
++                // token instead of a frozen snapshot, which is what stops the page from
++                // logging itself out once the exported token expires.
++                try {
++                    const live = await originalFetch(input, init);
++                    const body = await live.clone().text();
++                    if (live.ok && /"accessToken"|"user"/.test(body)) {
++                        return new Response(body, { status: live.status, headers: live.headers });
++                    }
++                } catch (_) { /* fall through to the exported snapshot */ }
+                 return new Response(sessionStr, {
+                     status: 200,
+                     headers: { 'Content-Type': 'application/json' }
+                 });
+             }
+             if (url.includes('/api/auth/csrf')) {
++                try {
++                    const live = await originalFetch(input, init);
++                    if (live.ok) return live;
++                } catch (_) { /* fall through to the bootstrap token */ }
+                 return new Response(JSON.stringify({ csrfToken: 'bootstrap-csrf-token' }), {
+                     status: 200,
+                     headers: { 'Content-Type': 'application/json' }
+@@ -567,22 +592,6 @@ async function installChatGptSession(context, sessionRaw) {
+         };
+     }, sessionData);
+ 
+-    await context.route(/\/api\/auth\/session(\?.*)?$/, async (route) => {
+-        await route.fulfill({
+-            status: 200,
+-            contentType: 'application/json',
+-            body: sessionBody
+-        });
+-    });
+-
+-    await context.route(/\/api\/auth\/csrf(\?.*)?$/, async (route) => {
+-        await route.fulfill({
+-            status: 200,
+-            contentType: 'application/json',
+-            body: JSON.stringify({ csrfToken: 'bootstrap-csrf-token' })
+-        });
+-    });
+-
+     await context.route('**/*', async (route) => {
+         const url = route.request().url();
+         const resourceType = route.request().resourceType();
+@@ -594,11 +603,19 @@ async function installChatGptSession(context, sessionRaw) {
+             await route.continue();
+             return;
+         }
+-        if (url.includes('auth.openai.com') || url.includes('chatgpt.com') || url.includes('openai.com') || url.includes('pay.openai.com')) {
++        // Stripe's hosted pages reject an OpenAI bearer token, and a page-provided
++        // authorization header already carries the rotated token, so only fill it in
++        // when the request has none.
++        let host = '';
++        try { host = new URL(url).hostname; } catch (_) { /* keep host empty */ }
++        const carriesSession = host === 'chatgpt.com' || host.endsWith('.chatgpt.com')
++            || host === 'openai.com' || (host.endsWith('.openai.com') && host !== 'pay.openai.com');
++        const headers = route.request().headers();
++        if (carriesSession && !headers.authorization) {
+             await route.continue({
+                 headers: {
+-                    ...route.request().headers(),
+-                    Authorization: `Bearer ${token}`
++                    ...headers,
++                    Authorization: `Bearer ${sessionData.accessToken || token}`
+                 }
+             });
+             return;

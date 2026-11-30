@@ -88,3 +88,12 @@
 - 本次批准的执行器差异仅在 `payment-approval/upstream-payment-approval.patch`，以现有六份补丁的输出为输入。准备及启动继续核验 203 份上游文件，并核验付款确认模块摘要。复用充值 MySQL 的 `app_config` 保存模式版本、短期待办和操作回执。
 - 人工等待上限为两分钟，卡占用剩余时间或结账页失效可提前结束。只授权一次提交，金额变化须重新确认，点击后的不确定结果转对账。待办通过站内右下角、中文语音及系统监控已验证的 Telegram 代充渠道提醒。财务操作须在已登录的后台执行。
 - 离线回归使用 `test/recharge-payment-approval.test.mjs`、`test/recharge-payment-approval.browser.mjs` 和 `test/codexdaichong-upstream-parity.test.mjs`。真实支付、生产消息发送及发布按各自授权办理。
+
+## 2026-11-30 授权会话注入与自动登出修复
+
+- 手动充值的服务器工作区现在接收授权 JSON 的会话材料：sessionToken、cookies[]、cookieHeader、csrfToken、oai-did 和 _account。前端只随 launch 请求提交，服务端与 broker 分别校验字段与长度；凭据只在内存传递，不进入回执、日志、数据库或页面草稿。
+- worker 在打开 ChatGPT 之前通过 CDP `Network.setCookie` 写入 Cookie（`__Host-`/`__Secure-` 用 url 形式，session-token 超过 3936 字符按 NextAuth 分块），之后才导航；Cookie 不可用时页面停在登录界面，不再静默显示已登录。
+- 线上自动代充新增 `session/session-refresh.patch`，基准分别是 0 元试用补丁后的 `session-auth.js`、付款前确认补丁后的 `server.js`、银行卡套餐补丁后的 `mysql-store.js` 与原版 `index.js`。在线校验通过后采用服务端新签发的 accessToken、user 与 expires；`/api/auth/session` 与 csrf 改为真实优先、失败才回退快照；`Authorization` 只补缺失的请求头且不再注入 Stripe 托管页。该项针对“操作后自动登出”。
+- `index.js` 只增加任务结束前的会话回写：关闭 context 前读取 storageState，按域过滤后把最新 Cookie 与拼回的 sessionToken 写回当前任务的 `task_logs.session_payload`；逻辑在 `session-writeback.cjs` 并按摘要核验，失败不改任务结果。
+- `server.js` 增加账号串行：进程内串行器 + 数据库锁。同一账号 ID（优先）或邮箱同时只允许一个自动充值任务，在占用 CDK 之前抢占，被占用时返回 409 `account_task_running`；任务 `finally` 按 `jobKey` 释放，迟到的旧任务不能释放新任务。串行器在 `account-serializer.cjs` 按摘要核验；`mysql-store.js` 在 `ensureReady()` 幂等创建 `activation_account_locks`（45 分钟 TTL，过期自动回收）。锁表不可用时回退为进程内串行，不阻断业务。
+- 203 份上游文件继续全量核验：193 份完全不变，10 份按既有六份补丁加本次会话补丁的精确哈希串联核验。本次改动不提交、不推送、不部署，真实支付与发布另行授权。

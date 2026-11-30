@@ -89,6 +89,65 @@ test('only actual connections publish a window; edits, deletion and repeated cal
   assert.throws(() => list({ ...actor, role: 'finance' }), { status: 403 });
 });
 
+test('launch normalizes the exported browser session and refuses tampered material', async t => {
+  const store = isolatedStore(t);
+  const binding = { planType: 'plus', region: 'PH', configVersion: 1, proxyId: 'line-a',
+    proxyType: 'http', labelCountryCode: 'PH', configHash: 'hash' };
+  const session = {
+    token: 't'.repeat(64),
+    email,
+    cookies: [{ name: '__Secure-next-auth.session-token', value: 'v'.repeat(64),
+      domain: '.chatgpt.com', path: '/', secure: true, httpOnly: true, sameSite: 'Lax' }],
+    cookieHeader: 'oai-did=did-1', csrfToken: 'csrf', deviceId: 'did-1', accountId: 'acct-1'
+  };
+  let received = null, released = 0;
+  const routes = {
+    async consume() {
+      return { expectedIp: '1.1.1.1', expectedCountry: 'PH',
+        proxyUrl: 'http://proxy.example.test:8080', routeBinding: binding };
+    }
+  };
+  const remote = {
+    rechargeReady: async () => true,
+    async prepareRecharge(req, spec) {
+      received = spec;
+      return { runId: spec.runId, viewerUrl: '/manual-workspaces/recharge-' + 'a'.repeat(64) + '/?run=' + spec.runId,
+        country: 'PH', exitIp: '1.1.1.1' };
+    },
+    async releaseRecharge() { released++; }
+  };
+  const handle = createManualRechargeHandler({ store, routes, remote, publicOrigin: origin, readJson });
+  async function call(action, method, body, owner = actor, from = origin) {
+    const req = Object.assign(Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []), {
+      url: manualRechargePrefix + action, method, headers: { 'content-type': 'application/json', origin: from }
+    });
+    const result = {};
+    await handle(req, { writeHead(status) { result.status = status; }, end(data) { result.data = JSON.parse(data); } }, owner, action);
+    return result;
+  }
+  const launch = { email, plan: 'plus', ticket: 'ticket-1', session };
+  for (const broken of [
+    { ...session, email: 'other@example.test' },
+    { ...session, cookies: [{ name: 'bad name', value: 'v' }] },
+    { ...session, token: 'x'.repeat(20_000) },
+    { ...session, extra: 'x' },
+    { token: 'x' }
+  ]) {
+    const result = await call('launch', 'POST', { ...launch, session: broken });
+    assert.equal(result.status, 400, JSON.stringify(broken).slice(0, 80));
+  }
+  assert.equal(received, null);
+  assert.equal(released, 0);
+  const opened = await call('launch', 'POST', launch);
+  assert.equal(opened.status, 200, opened.data.error);
+  assert.deepEqual(received.session, session);
+  assert.equal(received.email, email);
+  assert.equal(released, 0);
+  const sessionless = await call('launch', 'POST', { email, plan: 'plus', ticket: 'ticket-2' });
+  assert.equal(sessionless.status, 200);
+  assert.equal(received.session, undefined);
+});
+
 test('application routes bind measurement to launch, return only display fields and fail closed for same-country IP drift', async t => {
   const store = isolatedStore(t);
   // Only the external pool, network observations and OS desktop are fixtures.

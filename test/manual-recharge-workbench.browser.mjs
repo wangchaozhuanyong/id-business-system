@@ -426,7 +426,10 @@ test(
         assert.equal(accepted.email, email);
         assert.equal(accepted.notes, '本次');
         assert.equal(accepted.plan, 'pro100');
-        assert.ok(!JSON.stringify(writes).includes('synthetic-session'));
+        assert.equal(accepted.session.token, 'synthetic-session');
+        assert.equal(accepted.session.email, email);
+        assert.ok(!JSON.stringify(writes.filter(x => x.part !== 'launch')).includes('synthetic-session'),
+          '授权会话只随 launch 请求提交');
         activeSlot = { id, email, runId, viewerUrl };
         await p.goBack();
         await el('mr-release').waitFor();

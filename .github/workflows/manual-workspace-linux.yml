@@ -10,6 +10,10 @@ on:
       - 'server/access-roles.mjs'
       - 'server/manual-*.mjs'
       - 'test/manual-renewal-roles.integration.mjs'
+      - 'test/manual-remote-access.test.mjs'
+      - 'test/manual-remote-access.integration.test.mjs'
+      - 'test/manual-recharge*.mjs'
+      - 'test/manual-ip-library.test.mjs'
       - 'test/manual-remote-desktop-linux/**'
 
 permissions:
@@ -113,5 +117,19 @@ jobs:
           node-version: '24.22.1'
       - name: Verify real platform sessions with isolated business records
         run: node --test test/manual-renewal-roles.integration.mjs
+      - name: Install the workspace broker test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/broker-venv"
+          "$RUNNER_TEMP/broker-venv/bin/pip" install --quiet 'aiohttp==3.13.5' 'yarl==1.22.0'
+      - name: Run the broker and worker unit tests
+        run: |
+          set -euo pipefail
+          export PATH="$RUNNER_TEMP/broker-venv/bin:$PATH"
+          cd deploy/manual-desktop
+          python3 -B -m unittest test_broker -v
+          cd worker
+          python3 -B -m unittest test_worker test_session_apply -v
+      - name: Run the manual workspace socket tests
+        run: node --test test/manual-remote-access.test.mjs test/manual-remote-access.integration.test.mjs
       - name: Verify the isolated browser container and its memory limit
         run: bash test/manual-remote-desktop-linux/container-check.sh --host-fixture

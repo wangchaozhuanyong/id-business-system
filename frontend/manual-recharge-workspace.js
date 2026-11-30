@@ -76,6 +76,7 @@
       addressMounted = Boolean(el('bit-addresses-panel'));
     let account = '',
       restored = '',
+      credentials = null,
       notesEdited = false,
       routesReady = false;
     let countries = {},
@@ -134,18 +135,54 @@
       message('mr-result', text);
       controls();
     }
+    function sessionFromJson(data) {
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+      const text = value => (typeof value === 'string' ? value.trim() : '');
+      const cookies = Array.isArray(data.cookies)
+        ? data.cookies
+            .filter(item => item && typeof item === 'object' && text(item.name) && text(item.value))
+            .slice(0, 80)
+            .map(item => ({
+              name: text(item.name),
+              value: String(item.value),
+              domain: text(item.domain),
+              path: text(item.path) || '/',
+              secure: item.secure,
+              httpOnly: item.httpOnly,
+              sameSite: item.sameSite,
+              hostOnly: item.hostOnly === true
+            }))
+        : [];
+      const session = {
+        token: text(data.sessionToken ?? data.session_token ?? data['__Secure-next-auth.session-token']),
+        email: text(data.user?.email).toLowerCase(),
+        cookies,
+        cookieHeader: text(data.cookieHeader ?? data.cookie_header),
+        csrfToken: text(data.csrfToken ?? data.csrf_token ?? data['__Host-next-auth.csrf-token']),
+        deviceId: text(
+          data.statsigContext?.deviceId ?? data.deviceId ?? data.device_id
+        ),
+        accountId: text(data.account?.id ?? data.account?.account_id)
+      };
+      return session.token || session.cookies.length || session.cookieHeader ? session : null;
+    }
     function readAccount() {
       const raw = el('mr-json').value;
       let email = restored,
         error = '';
+      credentials = null;
       if (raw.trim()) {
         try {
           if (new TextEncoder().encode(raw).length > 65_000) throw new RangeError();
-          const value = JSON.parse(raw)?.user?.email;
+          const data = JSON.parse(raw);
+          const value = data?.user?.email;
           email = typeof value === 'string' ? value.trim().toLowerCase() : '';
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
             email = '';
             error = '授权 JSON 缺少有效邮箱。';
+          } else {
+            credentials = sessionFromJson(data);
+            if (!credentials) error = '该 JSON 不含登录会话，窗口将使用工作区已有登录。';
           }
         } catch (e) {
           email = '';
@@ -168,6 +205,7 @@
     function clearEntry() {
       inputVersion++;
       restored = '';
+      credentials = null;
       el('mr-json').value = '';
       el('mr-notes').value = '';
       notesEdited = false;
@@ -365,7 +403,8 @@
           email: account,
           plan: el('mr-plan').value,
           ticket: selected,
-          ...(notesEdited ? { notes: el('mr-notes').value } : {})
+          ...(notesEdited ? { notes: el('mr-notes').value } : {}),
+          ...(credentials ? { session: credentials } : {})
         });
         if (current() && version === inputVersion) openViewer(data.viewerUrl);
       } catch (err) {
