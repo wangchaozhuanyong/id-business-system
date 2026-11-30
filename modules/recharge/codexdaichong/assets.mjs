@@ -9,7 +9,7 @@ import { workspaceGuide, workspaceIcon } from './workspace-guide.mjs';
 import { normalizeRechargeProxyInput } from './proxy-input.mjs';
 import { proxyTypeLabels } from '../bitbrowser/proxy-types.mjs';
 import { RECHARGE_STAGE_LABELS, RECHARGE_STEP_LABELS } from './progress-presentation.mjs';
-import { checkoutServerDiagnostic, routingAdminPanel } from './routing-admin-ui.mjs';
+import { checkoutServerDiagnostic, paymentApprovalPanel, routingConfigPanel } from './routing-admin-ui.mjs';
 import { createRechargeCardTypeOverlay } from './card-type-overlay.mjs';
 import { describeCardImport, inspectCardImport } from './card-import-preview.mjs';
 import { cardPlanAdminScript, cardPlanEditor, cardPlanImportFields, cardPlanLabels, cardPlanToolbar } from './card-plan-admin.mjs';
@@ -2363,6 +2363,198 @@ function adaptSubscriptionPage(source) {
   return source;
 }
 
+function adaptAdminConfigSection(source) {
+  const telegramMarker = '<div class="panel" style="margin-top: 24px;">\n                <h2 class="panel-title">Telegram 通知</h2>';
+  const hcaptchaMarker = '<div class="panel" style="margin-top: 24px;">\n                <h2 class="panel-title">hCaptcha 自动求解</h2>';
+  const telegramStart = source.indexOf(telegramMarker);
+  const telegramEnd = source.indexOf(hcaptchaMarker, telegramStart + telegramMarker.length);
+  if (telegramStart < 0 || telegramEnd < 0) throw new Error('上游界面缺少 Telegram 配置区块');
+  const telegramPanel = source.slice(telegramStart, telegramEnd).trimEnd()
+    .replace('class="panel"', 'class="panel" data-recharge-telegram-form');
+  const regionSelect = source.match(/<select id="region_selector" class="asset-input">[\s\S]*?<\/select>/)?.[0];
+  if (!regionSelect) throw new Error('上游界面缺少默认支付地区选择框');
+  const configBody = `            <div class="config-sections">
+                <div class="config-grid config-top-grid">
+                    <div class="panel config-panel config-panel--runtime">
+                        <div class="panel-header config-panel-header">
+                            <h2 class="panel-title">并发与维护</h2>
+                        </div>
+                        <div class="config-panel-body">
+                            <div class="form-group config-field config-field--compact">
+                                <label for="max_concurrent_activations">最大并发激活数</label>
+                                <input type="number" id="max_concurrent_activations" min="1" step="1" class="asset-input" placeholder="1">
+                                <p class="config-field-hint">超过该数量时，前台将提示「当前任务过多，请稍后再试」。</p>
+                            </div>
+                            <div class="form-group config-toggle-group">
+                                <div class="toggle-field config-toggle-card">
+                                    <label class="toggle-label" for="maintenance_mode">
+                                        <span>维护模式</span>
+                                        <p id="maintenance_mode_hint" class="config-field-hint">开启后立即拒绝所有新任务。</p>
+                                    </label>
+                                    <span class="toggle-control">
+                                        <input type="checkbox" id="maintenance_mode" class="toggle-input">
+                                        <span class="toggle-switch"></span>
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="config-panel-footer">
+                            <span class="config-footer-note">保存后立即生效，无需重启服务</span>
+                            <button type="button" class="btn btn-primary" onclick="saveAllConfigs()">
+                                <i data-lucide="save"></i>
+                                保存全局配置
+                            </button>
+                        </div>
+                    </div>
+                    ${paymentApprovalPanel}
+                </div>
+
+                <div class="config-grid config-routing-grid">
+                    ${routingConfigPanel}
+                    <div class="panel config-panel config-panel--region" id="config-default-region-panel">
+                        <div class="panel-header config-panel-header">
+                            <h2 class="panel-title">其他流程默认地区</h2>
+                            <span id="region_current_badge" class="status-badge status-success config-status-badge" role="status"></span>
+                        </div>
+                        <p>此设置保留给其他原有流程。自动充值和支付页面调试统一使用上方套餐线路配置；账单地址仍沿用美国地址库。</p>
+                        <div class="config-panel-body">
+                            <div class="form-group config-field">
+                                <label for="region_selector">默认地区</label>
+                                ${regionSelect}
+                            </div>
+                        </div>
+                        <div class="config-panel-footer">
+                            <button type="button" class="btn btn-primary" onclick="savePaymentRegion()">
+                                <i data-lucide="save"></i>
+                                保存地区
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel config-panel config-panel--hcaptcha" id="config-hcaptcha-panel">
+                    <div class="panel-header config-panel-header">
+                        <h2 class="panel-title">hCaptcha 自动求解</h2>
+                    </div>
+                    <p>支付时遇到 Stripe「One more step」人机验证：优先使用打码平台（createTask/getTaskResult）兜底 passive checkbox；图片题可继续尝试内置视觉求解器（VLM + CLIP/OpenCV）。</p>
+                    <div class="config-panel-body config-hcaptcha-body">
+                        <div class="config-toggle-grid">
+                            <div class="toggle-field config-toggle-card">
+                                <label class="toggle-label" for="hcaptcha_enabled">
+                                    <span>启用自动求解</span>
+                                </label>
+                                <span class="toggle-control">
+                                    <input type="checkbox" id="hcaptcha_enabled" class="toggle-input" checked>
+                                    <span class="toggle-switch"></span>
+                                </span>
+                            </div>
+                            <div class="toggle-field config-toggle-card">
+                                <label class="toggle-label" for="hcaptcha_no_vlm">
+                                    <span>禁用 VLM（仅用 CLIP/OpenCV）</span>
+                                    <p class="config-field-hint">无 API Key 或想省费用时可开启，成功率较低</p>
+                                </label>
+                                <span class="toggle-control">
+                                    <input type="checkbox" id="hcaptcha_no_vlm" class="toggle-input">
+                                    <span class="toggle-switch"></span>
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="config-hcaptcha-groups">
+                            <section class="config-subcard" aria-labelledby="hcaptcha-platform-group-title">
+                                <h3 class="config-subcard-title" id="hcaptcha-platform-group-title">打码平台（推荐）</h3>
+                                <div class="form-group config-field">
+                                    <label for="hcaptcha_captcha_platform_api_key">打码平台 API Key（推荐）</label>
+                                    <input type="password" id="hcaptcha_captcha_platform_api_key" class="asset-input" placeholder="Capsolver / 2Captcha clientKey" autocomplete="off">
+                                    <p class="config-field-hint">
+                                        与 <a href="https://anti-captcha.com/zh/apidoc/methods/createTask" target="_blank" rel="noopener">Anti-Captcha API</a>
+                                        相同协议（createTask / getTaskResult / getBalance）。程序请求
+                                        <code>https://api.anti-captcha.com</code>，不是官网首页。
+                                        填错 Capsolver 地址时会根据 Key 自动纠正。
+                                    </p>
+                                </div>
+                                <div class="config-subgrid config-subgrid--2">
+                                    <div class="form-group config-field">
+                                        <label for="hcaptcha_captcha_platform_api_url">打码平台 API URL</label>
+                                        <input type="text" id="hcaptcha_captcha_platform_api_url" class="asset-input" placeholder="https://api.anti-captcha.com">
+                                    </div>
+                                    <div class="form-group config-field">
+                                        <label for="hcaptcha_captcha_platform_timeout">打码平台超时（秒）</label>
+                                        <input type="number" id="hcaptcha_captcha_platform_timeout" min="30" step="10" class="asset-input" value="180">
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section class="config-subcard" aria-labelledby="hcaptcha-vlm-group-title">
+                                <h3 class="config-subcard-title" id="hcaptcha-vlm-group-title">视觉模型（VLM）与求解参数</h3>
+                                <div class="form-group config-field">
+                                    <label for="hcaptcha_vlm_api_key">VLM API Key（可选）</label>
+                                    <input type="password" id="hcaptcha_vlm_api_key" class="asset-input" placeholder="sk-..." autocomplete="off">
+                                </div>
+                                <div class="config-subgrid config-subgrid--2">
+                                    <div class="form-group config-field">
+                                        <label for="hcaptcha_vlm_base_url">VLM Base URL</label>
+                                        <input type="text" id="hcaptcha_vlm_base_url" class="asset-input" placeholder="https://api.openai.com/v1">
+                                    </div>
+                                    <div class="form-group config-field">
+                                        <label for="hcaptcha_vlm_model">VLM 模型</label>
+                                        <input type="text" id="hcaptcha_vlm_model" class="asset-input" placeholder="gpt-5.5">
+                                    </div>
+                                </div>
+                                <div class="config-subgrid config-subgrid--3">
+                                    <div class="form-group config-field">
+                                        <label for="hcaptcha_vlm_timeout">VLM 超时（秒）</label>
+                                        <input type="number" id="hcaptcha_vlm_timeout" min="10" step="1" class="asset-input" value="45">
+                                    </div>
+                                    <div class="form-group config-field">
+                                        <label for="hcaptcha_solver_timeout">求解总超时（秒）</label>
+                                        <input type="number" id="hcaptcha_solver_timeout" min="60" step="10" class="asset-input" value="240">
+                                    </div>
+                                    <div class="form-group config-field">
+                                        <label for="hcaptcha_cdp_port">CDP 调试端口</label>
+                                        <input type="number" id="hcaptcha_cdp_port" min="1024" max="65535" step="1" class="asset-input" value="9222">
+                                    </div>
+                                </div>
+                            </section>
+                        </div>
+
+                        <p id="hcaptcha_status_hint" class="config-status-banner" role="status"></p>
+                        <div id="hcaptcha_log_panel" class="config-log-panel" style="display: none;">
+                            <div class="config-log-label">验证 / Solver 日志</div>
+                            <pre id="hcaptcha_log_output" class="config-log-pre"></pre>
+                        </div>
+                    </div>
+                    <div class="config-panel-footer config-panel-footer--split">
+                        <div class="config-action-group">
+                            <button type="button" class="btn btn-secondary" onclick="refreshHcaptchaLogs()">
+                                <i data-lucide="scroll-text"></i>
+                                刷新验证日志
+                            </button>
+                            <button type="button" class="btn btn-secondary" onclick="testHcaptchaSolver()">
+                                <i data-lucide="activity"></i>
+                                检测 Solver 环境
+                            </button>
+                            <button type="button" class="btn btn-secondary" onclick="testHcaptchaVlm()">
+                                <i data-lucide="brain"></i>
+                                测试 VLM 连通性
+                            </button>
+                            <button type="button" class="btn btn-secondary" onclick="testHcaptchaCaptchaPlatform()">
+                                <i data-lucide="shield-check"></i>
+                                测试打码平台
+                            </button>
+                        </div>
+                        <button type="button" class="btn btn-primary" onclick="saveHcaptchaConfig()">
+                            <i data-lucide="save"></i>
+                            保存 hCaptcha 配置
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            ${telegramPanel}`;
+  return replaceSection(source, '<!-- 第三方代充 API 设置 -->', '        </div>\n\n        <!-- 代理池 -->', configBody);
+}
+
 function adaptHtml(source, kind) {
   if (kind === 'redeem' || kind === 'workspace') source = adaptRedeemHtml(source);
   if (kind === 'workspace') source = adaptWorkspaceRecharge(source);
@@ -2398,7 +2590,7 @@ function adaptHtml(source, kind) {
     source = replaceOne(source,
       '失败后该卡密会被锁定，任何账号都不能再次使用；确认处理后在这里解除。',
       '这里只显示已转入人工确认的记录。确认未扣款、未开通后，可解除锁定，让对应的兑换码重新提交。');
-    source = replaceSection(source, '<!-- 第三方代充 API 设置 -->', '<div class="config-grid">', '');
+    source = adaptAdminConfigSection(source);
     source = replaceOne(source,
       '                    <button type="button" class="admin-switcher-tab" role="tab" aria-selected="false" data-switcher-tab="orbitcard" onclick="switchAdminSection(\'card-assets\', \'orbitcard\')">Orbitcard 用卡记录</button>\n' +
       '                    <button type="button" class="admin-switcher-tab" role="tab" aria-selected="false" data-switcher-tab="orbitcard-strategy" onclick="switchAdminSection(\'card-assets\', \'orbitcard-strategy\')">Orbitcard 开卡策略</button>\n',
@@ -2537,8 +2729,6 @@ function adaptHtml(source, kind) {
     );
     source = source.replaceAll('class="admin-switcher-tabs"', 'class="admin-switcher-tabs tabs"')
       .replace(/class="admin-switcher-tab(?=[" ])/g, 'class="tab admin-switcher-tab');
-    const telegramPanel = '<div class="panel" style="margin-top: 24px;">\n                <h2 class="panel-title">Telegram 通知</h2>';
-    source = replaceOne(source, telegramPanel, telegramPanel.replace('class="panel"', 'class="panel" data-recharge-telegram-form'));
     source = replaceOne(source, 'session-cell-center">卡尾号</th>', 'session-cell-center">银行卡号</th>');
     source = replaceOne(source, '任务 ID、卡尾号', '任务 ID、卡号后四位');
     source = replaceOne(
@@ -2608,9 +2798,6 @@ function adaptHtml(source, kind) {
         '                                <th scope="col" class="proxy-exit-cell">实测出口</th>');
     source = replaceOne(source, '<tbody id="proxy_pool_body">\n                            <tr><td colspan="7">',
       '<tbody id="proxy_pool_body">\n                            <tr><td colspan="9">');
-    source = source.replace('>支付地区设置</h2>', '>其他流程默认地区</h2>')
-      .replace('选择支付地区后，系统将使用对应的币种进行 Stripe 支付。账单地址请在上方「免税地址」页面管理。',
-        '此设置保留给其他原有流程。自动充值和支付页面调试统一使用上方套餐线路配置；账单地址仍沿用美国地址库。');
     source = replaceOne(
       source,
       '<label style="margin-bottom: 6px;">plan_name（自动跟随套餐，可手动改）</label>',
@@ -2632,34 +2819,6 @@ function adaptHtml(source, kind) {
     source = source.replace(
       /\s*<div class="nav-item" onclick="logoutAdmin\(\)">[\s\S]*?<\/div>/,
       ''
-    );
-    source = replaceSection(
-      source,
-      '<div class="panel" style="margin-top: 24px;">\n                <h2 class="panel-title">修改后台密码</h2>',
-      '<!-- 支付地区设置 -->',
-      ''
-    );
-    source = replaceOne(source, '<!-- 支付地区设置 -->', routingAdminPanel + '\n<!-- 支付地区设置 -->');
-    source = replaceOne(
-      source,
-      '<div style="display: flex; align-items: center; gap: 12px; margin-top: 18px; flex-wrap: wrap;">\n' +
-        '                    <div class="form-group" style="margin-bottom: 0; flex: 1; min-width: 180px; max-width: 280px;">\n' +
-        '                        <label style="margin-bottom: 6px;">当前支付地区</label>',
-      '<div class="form-group embedded-field-with-actions">\n' +
-        '                    <label for="region_selector">默认地区</label>\n' +
-        '                    <div class="embedded-control-row">'
-    );
-    source = replaceOne(
-      source,
-      '                    </div>\n' +
-        '                    <button class="btn btn-primary" style="margin-top: 20px;" onclick="savePaymentRegion()">',
-      '                        <button type="button" class="btn btn-primary" onclick="savePaymentRegion()">'
-    );
-    source = replaceOne(
-      source,
-      '<span id="region_current_badge" class="status-badge status-success" style="margin-top: 20px;"></span>',
-      '    <span id="region_current_badge" class="status-badge status-success" role="status"></span>\n' +
-        '                    </div>'
     );
     source = replaceOne(
       source,

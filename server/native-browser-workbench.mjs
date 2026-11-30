@@ -280,6 +280,7 @@ export async function launchWorkbenchBrowser(records = [], id, {
     skipSessionRotation,
     token: account.token,
     deviceId: account.deviceId,
+    accountId: account.accountId || '',
     windowSize,
     ownerId,
     exitInfo

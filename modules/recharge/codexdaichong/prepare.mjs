@@ -22,7 +22,7 @@ const plusTrialPatch = new URL('./plus-trial/upstream-plus-trial.patch', import.
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const runtimeFixesPatch = new URL('./runtime-fixes/upstream-runtime-fixes.patch', import.meta.url);
-const runtimeFixesFiles = ['server.js', 'session-auth.js', 'pricing-checkout.js', 'stripe-payment.js', 'chatgpt.js', 'index.js', 'public/admin.js', 'browser-pool.js', 'region-config.js', 'payment-retry.js'];
+const runtimeFixesFiles = ['session-auth.js', 'pricing-checkout.js', 'chatgpt.js', 'index.js', 'public/admin.js', 'browser-pool.js', 'region-config.js'];
 const retryFiles = ['server.js'];
 const plusTrialFiles = ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
 

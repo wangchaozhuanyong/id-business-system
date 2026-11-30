@@ -427,7 +427,8 @@
     for (const group of document.querySelectorAll('.form-group')) {
       const label = group.querySelector(':scope > label:first-child');
       if (!label) continue;
-      group.classList.add('embedded-field');
+      if (!group.classList.contains('config-field') && !group.classList.contains('config-toggle-group'))
+        group.classList.add('embedded-field');
       const fields = group.querySelectorAll('input:not([type="hidden"]), select, textarea');
       if (!label.htmlFor && fields.length === 1 && fields[0].id) label.htmlFor = fields[0].id;
     }
