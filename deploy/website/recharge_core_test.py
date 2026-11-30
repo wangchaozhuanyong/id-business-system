@@ -47,12 +47,14 @@ class RechargeCoreReadinessTests(unittest.TestCase):
         sources = {
             "revision": PINNED_UPSTREAM,
             "files": 203,
-            "originalFiles": 194,
+            "originalFiles": 193,
             "plusTrialFiles": [
                 "browser-pool.js", "chatgpt.js", "pricing-checkout.js", "session-auth.js", "stripe-payment.js",
             ],
             "retryFiles": ["server.js"],
             "paymentApprovalFiles": ["payment-retry.js", "server.js", "stripe-payment.js"],
+            "submitWaitFiles": ["stripe-payment.js"],
+            "sessionRefreshFiles": ["index.js", "mysql-store.js", "server.js", "session-auth.js"],
         }
         mounts = {("source", "target", True)}
         with (
