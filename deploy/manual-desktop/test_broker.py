@@ -271,6 +271,29 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((inputs.root / self.keys[0] / 'egress.sock').exists())
         self.assertEqual((await client.get(route + '/recharge-status')).status, 409)
 
+    async def test_recharge_session_is_validated_and_forwarded_without_echo(self):
+        config = {'email': 'operator@example.test', 'proxyUrl': 'http://relay.example.test:8080',
+                  'expectedCountry': 'PH'}
+        result = {'exitIp': '1.1.1.1', 'country': 'PH', 'accountStatus': 'check-in-browser'}
+        client, inputs = await self.make_recharge_lab(result)
+        route = '/v1/workspaces/' + self.keys[0]
+        session = {'token': 'x' * 64, 'email': config['email'],
+                   'cookies': [{'name': '__Secure-next-auth.session-token', 'value': 'v' * 64,
+                                'domain': '.chatgpt.com', 'path': '/'}],
+                   'cookieHeader': 'a=b', 'csrfToken': 'csrf', 'deviceId': 'did', 'accountId': 'acct'}
+        for broken in ({'token': 1}, {'token': 'x', 'extra': 'x'}, {'cookies': [{'name': 'a'}]},
+                       {'token': 'x', 'cookies': [{'name': 'bad name', 'value': 'v'}]}):
+            with self.subTest(session=broken):
+                reply = await client.post(route + '/prepare', json={**config, 'session': broken})
+                self.assertEqual(reply.status, 400)
+        self.assertEqual(inputs.upstreams, [])
+        reply = await client.post(route + '/prepare', json={**config, 'session': session})
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(await reply.json(), result)
+        self.assertEqual(inputs.messages, [{**config, 'session': session}])
+        self.assertNotIn('token', json.dumps(await reply.json()))
+        await client.close()
+
     async def test_renewal_never_acquires_an_existing_recharge_desktop(self):
         config = {'email': 'operator@example.test', 'proxyUrl': 'http://relay.example.test:8080',
                   'expectedCountry': ''}
@@ -300,7 +323,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         route = '/v1/workspaces/' + key
         self.assertEqual((await client.get(route + '/recharge-status')).status, 409)
         self.assertEqual((await client.post(route + '/prepare', json={**config, 'unexpected': True})).status, 400)
-        oversized = dict(config, email='a' * 8192 + '@example.test')
+        oversized = dict(config, email='a' * (96 * 1024) + '@example.test')
         self.assertEqual((await client.post(route + '/prepare', json=oversized)).status, 413)
         self.assertEqual(inputs.upstreams, [])
         for _ in range(2):

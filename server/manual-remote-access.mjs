@@ -306,6 +306,29 @@ function rechargeResult(body) {
   return { exitIp: parsed.exitIp, country: parsed.country, accountStatus: 'check-in-browser' };
 }
 
+const sessionKeys = ['token', 'email', 'cookies', 'cookieHeader', 'csrfToken', 'deviceId', 'accountId'];
+
+/** Reject oversized or malformed session material before it can reach the broker. */
+function brokerSession(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !sessionKeys.includes(key)))
+    throw new AccessError(400);
+  for (const key of ['token', 'email', 'cookieHeader', 'csrfToken', 'deviceId', 'accountId']) {
+    if (value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > 16_384))
+      throw new AccessError(400);
+  }
+  const cookies = value.cookies === undefined ? [] : value.cookies;
+  if (!Array.isArray(cookies) || cookies.length > 80) throw new AccessError(400);
+  for (const item of cookies) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        typeof item.name !== 'string' || !item.name || item.name.length > 256 ||
+        typeof item.value !== 'string' || !item.value || item.value.length > 8192)
+      throw new AccessError(400);
+  }
+  if (JSON.stringify(value).length > 64 * 1024) throw new AccessError(400);
+  return value;
+}
+
 export function createManualRemoteAccess({ socketPath, publicOrigin, getActor, store, checkRechargeRoute, rechargeOnly = false, recheckInterval = 5000 }) {
   if (socketPath && (!isAbsolute(socketPath) || /[\0\r\n]/.test(socketPath)))
     throw new Error('工作区服务必须使用绝对 Unix socket 路径');
@@ -380,7 +403,7 @@ export function createManualRemoteAccess({ socketPath, publicOrigin, getActor, s
     }
   }
 
-  async function prepareRecharge(request, { email, proxyUrl, expectedCountry, expectedIp, runId }) {
+  async function prepareRecharge(request, { email, proxyUrl, expectedCountry, expectedIp, runId, session }) {
     const actor = rechargeActor(request, true);
     if (!runPattern.test(runId) || !isIP(expectedIp || '') || !/^[A-Z]{2}$/.test(expectedCountry))
       throw new AccessError(400);
@@ -388,7 +411,8 @@ export function createManualRemoteAccess({ socketPath, publicOrigin, getActor, s
     const id = manualRechargeWindowId(actor.id, email);
     const key = manualDesktopWorkspaceKey({ operatorId: actor.id, accountId: id });
     const result = rechargeResult(await brokerRequest(socketPath, '/v1/workspaces/' + key + '/prepare', 'POST',
-      manualDesktopOwnerKey(actor.id), { email, proxyUrl, expectedCountry, expectedIp, runId, id }));
+      manualDesktopOwnerKey(actor.id), { email, proxyUrl, expectedCountry, expectedIp, runId, id,
+        ...(session ? { session: brokerSession(session) } : {}) }));
     if (canonicalIp(result.exitIp) !== canonicalIp(expectedIp) || result.country !== expectedCountry) {
       await releaseRecharge(request, {id, runId});
       throw new AccessError(422);

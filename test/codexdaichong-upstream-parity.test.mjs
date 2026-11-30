@@ -54,13 +54,15 @@ test('all 203 upstream files match the original and the approved patch chain', a
   assert.equal(result.files, 203);
   await exec(process.execPath, ['--check', join(prepared, 'server.js')]);
   await exec(process.execPath, ['--check', join(prepared, 'mysql-store.js')]);
-  assert.equal(result.originalFiles, 194);
+  assert.equal(result.originalFiles, 193);
   assert.deepEqual(result.paymentApprovalFiles, ['payment-retry.js', 'server.js', 'stripe-payment.js']);
   assert.deepEqual(result.routingFiles, ['pricing-checkout.js', 'region-config.js', 'server.js']);
   assert.deepEqual(result.returnFiles, ['mysql-store.js', 'server.js']);
   assert.deepEqual(result.providerRetirementFiles, ['mysql-store.js', 'server.js']);
   assert.deepEqual(result.cardPlanFiles, ['mysql-store.js', 'payment-retry.js', 'server.js']);
   assert.deepEqual(result.plusTrialFiles, ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js']);
+  assert.deepEqual(result.sessionRefreshFiles, ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js']);
+  assert.match(result.sessionRefreshPatchSha256, /^[0-9a-f]{64}$/);
   const mysql = await readFile(join(prepared, 'mysql-store.js'), 'utf8');
   const previousMysql = await readFile(join(previous, 'mysql-store.js'), 'utf8');
   assert.equal(previousMysql.replace('module.exports = {\n    withTransaction,', 'module.exports = {'), await original('mysql-store.js'));
@@ -68,8 +70,18 @@ test('all 203 upstream files match the original and the approved patch chain', a
     ['async function markCdkUsed(', 'async function deletePhoneAsset('],
     ['async function releaseCard(', 'async function importCards(']
   ]) assert.equal(section(mysql, start, end), section(previousMysql, start, end), start);
-  for (const name of ['index.js', 'tax-free-address.js', 'package-lock.json'])
+  for (const name of ['tax-free-address.js', 'package-lock.json'])
     assert.equal(await readFile(join(prepared, name), 'utf8'), await original(name), name);
+  assert.match(await readFile(join(prepared, 'index.js'), 'utf8'), /async function persistRefreshedSession\(/,
+    'index.js 只增加任务结束前的会话回写');
+  const preparedServer = await readFile(join(prepared, 'server.js'), 'utf8');
+  assert.match(preparedServer, /createAccountSerializer\(\)/, 'server.js 接入同账号串行');
+  assert.match(preparedServer, /code: 'account_task_running'/, '同账号并发任务被明确拒绝');
+  assert.match(preparedServer, /acquireActivationAccountLock\(/, 'server.js 使用数据库账号锁');
+  const preparedStore = await readFile(join(prepared, 'mysql-store.js'), 'utf8');
+  assert.match(preparedStore, /CREATE TABLE IF NOT EXISTS activation_account_locks/,
+    'mysql-store.js 幂等创建账号锁表');
+  assert.match(preparedStore, /expires_at < NOW\(\)/, '过期锁会被回收');
   assert.equal((await readFile(join(beforeApproval, 'payment-retry.js'), 'utf8'))
     .replace('store.reserveCard(ownerKey, planType)', 'store.reserveCard(ownerKey)'), await original('payment-retry.js'));
 });

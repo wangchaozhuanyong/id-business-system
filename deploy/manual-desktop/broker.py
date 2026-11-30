@@ -36,7 +36,7 @@ OWNER = re.compile(r"owner-v1-[0-9a-f]{64}")
 ASSET_DIRECTORY = re.compile(r"[A-Za-z0-9_-]+")
 ASSET_FILENAME = re.compile(r"[A-Za-z0-9_.-]+\.js")
 MAX_ASSET_PATH = 1024
-RECHARGE_BODY_LIMIT = 8 * 1024
+RECHARGE_BODY_LIMIT = 96 * 1024
 RECHARGE_REPLY_LIMIT = 512
 RUN_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
 WINDOW_ID = re.compile(r'recharge-[0-9a-f]{64}')
@@ -304,13 +304,59 @@ async def host_has_capacity(max_active, min_available_mib):
     return active is not None and len(active) < max_active
 
 
+SESSION_KEYS = {'token', 'email', 'cookies', 'cookieHeader', 'csrfToken', 'deviceId', 'accountId'}
+COOKIE_KEYS = {'name', 'value', 'domain', 'path', 'secure', 'httpOnly', 'sameSite', 'hostOnly'}
+COOKIE_NAME = re.compile(r"^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$")
+SAME_SITE = {'Strict', 'Lax', 'None'}
+
+
+def recharge_session(value):
+    # The browser session is memory-only. Only its shape and size are checked here;
+    # it is never logged, stored or echoed back in a receipt.
+    if not isinstance(value, dict) or set(value) - SESSION_KEYS:
+        raise ValueError()
+    for key, limit in (('token', 16384), ('email', 254), ('cookieHeader', 16384),
+                       ('csrfToken', 4096), ('deviceId', 256), ('accountId', 256)):
+        item = value.get(key)
+        if item is None:
+            continue
+        if not isinstance(item, str) or len(item) > limit or any(c in item for c in '\r\n\0'):
+            raise ValueError()
+    cookies = value.get('cookies', [])
+    if not isinstance(cookies, list) or len(cookies) > 80:
+        raise ValueError()
+    for cookie in cookies:
+        if not isinstance(cookie, dict) or set(cookie) - COOKIE_KEYS:
+            raise ValueError()
+        name, content = cookie.get('name'), cookie.get('value')
+        if (not isinstance(name, str) or not COOKIE_NAME.fullmatch(name) or len(name) > 256 or
+                not isinstance(content, str) or not 0 < len(content) <= 8192 or
+                any(c in content for c in '\r\n\0')):
+            raise ValueError()
+        for key, limit in (('domain', 256), ('path', 256)):
+            item = cookie.get(key)
+            if item is not None and (not isinstance(item, str) or len(item) > limit):
+                raise ValueError()
+        for key in ('secure', 'httpOnly', 'hostOnly'):
+            item = cookie.get(key)
+            if item is not None and not isinstance(item, bool):
+                raise ValueError()
+        if cookie.get('sameSite') is not None and cookie['sameSite'] not in SAME_SITE:
+            raise ValueError()
+    return value
+
+
 async def read_recharge_config(request):
     if request.content_type != 'application/json' or 'Content-Encoding' in request.headers:
         raise web.HTTPBadRequest()
     with contextlib.suppress(ValueError):
         body = await request.json()
         base = {'email', 'proxyUrl', 'expectedCountry'}
-        if isinstance(body, dict) and set(body) in (base, base | {'expectedIp', 'runId', 'id'}):
+        managed = base | {'expectedIp', 'runId', 'id'}
+        if isinstance(body, dict) and (set(body) == base or set(body) == managed or
+                                       set(body) == base | {'session'} or set(body) == managed | {'session'}):
+            if 'session' in body and body['session'] is not None:
+                recharge_session(body['session'])
             if 'runId' in body:
                 if not (isinstance(body['runId'], str) and RUN_ID.fullmatch(body['runId'])
                         and isinstance(body['id'], str) and WINDOW_ID.fullmatch(body['id'])

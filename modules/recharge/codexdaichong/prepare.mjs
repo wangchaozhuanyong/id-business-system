@@ -23,8 +23,10 @@ const submitWaitPatch = new URL('./submit-wait/upstream-submit-wait.patch', impo
 const submitWaitFiles = ['stripe-payment.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
+const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
 const retryFiles = ['server.js'];
 const plusTrialFiles = ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
+const sessionFiles = ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js'];
 
 async function approvedRouting() {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', routingDirectory), 'utf8'));
@@ -121,6 +123,30 @@ async function approvedSubmitWait(payment) {
   return manifest;
 }
 
+async function approvedSessionRefresh(plusTrial, payment, cardPlans) {
+  const directory = new URL('./session/', import.meta.url);
+  const manifest = JSON.parse(await readFile(new URL('manifest.json', directory), 'utf8'));
+  const patch = await readFile(sessionPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  const implementation = await readFile(new URL('../session-writeback.cjs', import.meta.url));
+  if (createHash('sha256').update(implementation).digest('hex') !== manifest.implementationSha256)
+    throw new Error('会话回写模块与审查清单不符');
+  const serializer = await readFile(new URL('../account-serializer.cjs', import.meta.url));
+  if (createHash('sha256').update(serializer).digest('hex') !== manifest.serializerSha256)
+    throw new Error('账号串行模块与审查清单不符');
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(sessionFiles) ||
+      JSON.stringify(names) !== JSON.stringify(sessionFiles) ||
+      // 各文件的基准分别是 0 元试用、付款前确认、银行卡套餐补丁的输出，index.js 未被前序补丁修改。
+      manifest.files['session-auth.js'].original !== plusTrial.files['session-auth.js'].approved ||
+      manifest.files['server.js'].original !== payment.files['server.js'].approved ||
+      manifest.files['mysql-store.js'].original !== cardPlans.files['mysql-store.js'].approved ||
+      !/^[0-9a-f]{40}$/.test(manifest.files['index.js'].original) ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('会话刷新补丁与审查清单不符');
+  return manifest;
+}
+
 async function verifyPatchPreimage(directory, manifest) {
   for (const [name, expected] of Object.entries(manifest.files)) {
     const file = resolve(directory, name), stat = await lstat(file);
@@ -175,6 +201,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const submitWaitPath = fileURLToPath(submitWaitPatch);
   await exec('git', [...args, '--check', submitWaitPath], { cwd: directory });
   await exec('git', [...args, submitWaitPath], { cwd: directory });
+  const sessionRefresh = await approvedSessionRefresh(plusTrial, payment, cardPlans);
+  await verifyPatchPreimage(directory, sessionRefresh);
+  const sessionPath = fileURLToPath(sessionPatch);
+  await exec('git', [...args, '--check', sessionPath], { cwd: directory });
+  await exec('git', [...args, sessionPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -222,6 +253,7 @@ export async function verifyCodexdaichongSource(directory) {
   const retry = await approvedRetry(cardPlans);
   const payment = await approvedPayment(retry, plusTrial, cardPlans);
   const submitWait = await approvedSubmitWait(payment);
+  const sessionRefresh = await approvedSessionRefresh(plusTrial, payment, cardPlans);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -244,10 +276,16 @@ export async function verifyCodexdaichongSource(directory) {
     const afterPlusTrial = plusTrialFile?.approved || afterCardPlans;
     const retryFile = retry.files[name];
     if (retryFile && retryFile.original !== afterPlusTrial) throw new Error('失败重试补丁基准不符：' + name);
+    const afterRetry = retryFile?.approved || afterPlusTrial;
+    const afterPayment = payment.files[name]?.approved || afterRetry;
     const submitWaitFile = submitWait.files[name];
-    if (submitWaitFile && submitWaitFile.original !== payment.files[name]?.approved)
+    if (submitWaitFile && submitWaitFile.original !== afterPayment)
       throw new Error('提交按钮等待补丁基准不符：' + name);
-    const expected = submitWaitFile?.approved || payment.files[name]?.approved || retryFile?.approved || afterPlusTrial;
+    const afterSubmitWait = submitWaitFile?.approved || afterPayment;
+    const sessionFile = sessionRefresh.files[name];
+    if (sessionFile && sessionFile.original !== afterSubmitWait)
+      throw new Error('会话刷新补丁基准不符：' + name);
+    const expected = sessionFile?.approved || afterSubmitWait;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -266,14 +304,16 @@ export async function verifyCodexdaichongSource(directory) {
   }
   if (!files) throw new Error('锁定充值仓库没有可核验的源码');
   return { revision: CODEXDAICHONG_REVISION, files,
-    originalFiles: files - new Set([...routingFiles, ...Object.keys(returns.files), ...cardPlanFiles, ...plusTrialFiles]).size,
+    originalFiles: files - new Set([...routingFiles, ...Object.keys(returns.files), ...cardPlanFiles,
+      ...plusTrialFiles, ...submitWaitFiles, ...sessionFiles]).size,
     routingFiles: [...routingFiles], returnFiles: Object.keys(returns.files), returnPatchSha256: returns.patchSha256,
     paymentApprovalFiles: Object.keys(payment.files), paymentApprovalPatchSha256: payment.patchSha256,
     routingPatchSha256: routing.patchSha256, providerRetirementFiles: [...providerRetirementFiles],
     providerRetirementPatchSha256: retirement.patchSha256, cardPlanFiles: [...cardPlanFiles],
     cardPlanPatchSha256: cardPlans.patchSha256, plusTrialFiles: [...plusTrialFiles], retryFiles: [...retryFiles],
     plusTrialPatchSha256: plusTrial.patchSha256, retryPatchSha256: retry.patchSha256,
-    submitWaitFiles: [...submitWaitFiles], submitWaitPatchSha256: submitWait.patchSha256 };
+    submitWaitFiles: [...submitWaitFiles], submitWaitPatchSha256: submitWait.patchSha256,
+    sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 
 export async function prepareCodexdaichong(outputDir = resolve(runtimeRoot, 'codexdaichong')) {

@@ -1027,6 +1027,7 @@ def main(sample_backup_resources=False):
                   "server/manual-desktop-workspace.mjs", "frontend/bitbrowser-addresses.js",
                   "frontend/operations-prototype.js", "deploy/manual-desktop/broker.py",
                   "deploy/manual-desktop/worker/recharge_proxy.py", "deploy/manual-desktop/worker/worker.py",
+                  "deploy/manual-desktop/worker/session_apply.py",
                   "deploy/manual-desktop/egress.py", "deploy/manual-desktop/host/provision.py",
                   "deploy/manual-desktop/host/runtime.py", "deploy/manual-desktop/host/check_renewal.py",
                   "deploy/manual-desktop/host/polkit-rpms.json")

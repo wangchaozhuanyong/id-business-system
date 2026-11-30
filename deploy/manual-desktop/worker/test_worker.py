@@ -128,17 +128,58 @@ class WorkerTest(unittest.TestCase):
             for auth in ('', 'pinned%3Aroute:pass%40word@'):
                 url = scheme + '://' + auth + 'proxy.example:1080'
                 data = BytesIO(json.dumps({**body, 'proxyUrl':url}).encode() + b'\n')
-                self.assertEqual(worker.workspace_settings(data), ('recharge', None, 'PH', binding))
+                self.assertEqual(worker.workspace_settings(data), ('recharge', None, 'PH', binding, None))
         for auth in ('', 'user@'):
             data = BytesIO(json.dumps({**body, 'proxyUrl':'socks4://' + auth + 'proxy.example:1080'}).encode() + b'\n')
-            self.assertEqual(worker.workspace_settings(data), ('recharge', None, 'PH', binding))
+            self.assertEqual(worker.workspace_settings(data), ('recharge', None, 'PH', binding, None))
         for scheme in ('http', 'https'):
             url = scheme + '://user:pass%40word@proxy.example:443'
             data = BytesIO(json.dumps({**body, 'proxyUrl':url}).encode() + b'\n')
-            self.assertEqual(worker.workspace_settings(data), ('recharge', ('user', 'pass@word'), 'PH', binding))
+            self.assertEqual(worker.workspace_settings(data), ('recharge', ('user', 'pass@word'), 'PH', binding, None))
         data = BytesIO(json.dumps({**body, 'proxyUrl':'socks4://user:password@proxy.example:1080'}).encode() + b'\n')
         with self.assertRaises(RuntimeError):
             worker.workspace_settings(data)
+
+    def test_recharge_session_material_is_bounded_and_reaches_the_browser(self):
+        body = dict(email='test@example.test', expectedCountry='PH', expectedIp='1.1.1.1',
+                    id='recharge-'+'a'*64, runId='996018b7-2c4c-448b-aa57-5145e5718ee5',
+                    proxyUrl='http://user:pass@proxy.example:443',
+                    session={'token':'t'*64, 'email':'test@example.test',
+                             'cookies':[{'name':'__Secure-next-auth.session-token','value':'v'*32,
+                                         'domain':'.chatgpt.com','path':'/','secure':True}]})
+        mode, credentials, country, binding, session = worker.workspace_settings(
+            BytesIO(json.dumps(body).encode() + b'\n'))
+        self.assertEqual((mode, credentials, country), ('recharge', ('user', 'pass'), 'PH'))
+        self.assertEqual(binding['runId'], body['runId'])
+        self.assertEqual(session['cookies'][0]['name'], '__Secure-next-auth.session-token')
+        for broken in ({'token': 1}, {'token': 't', 'other': 'x'}, {'cookies': 'x'},
+                       {'cookies': [{'name': 'a'}]}):
+            with self.subTest(session=broken), self.assertRaisesRegex(RuntimeError, '代理启动资料'):
+                worker.workspace_settings(BytesIO(json.dumps({**body, 'session': broken}).encode() + b'\n'))
+
+    def test_session_cookies_follow_nextauth_chunking_and_prefix_rules(self):
+        session = {'token':'t'*8000, 'email':'a@b.test', 'cookies':[],
+                   'cookieHeader':'__cf_bm=cf; oai-did=ignored', 'csrfToken':'csrf',
+                   'deviceId':'did-2', 'accountId':'acct'}
+        specs = worker.session_cookie_specs(session)
+        names = [spec['name'] for spec in specs]
+        self.assertEqual(names.count('__Secure-next-auth.session-token.0'), 1)
+        self.assertEqual(names.count('__Secure-next-auth.session-token.1'), 1)
+        first = next(spec for spec in specs if spec['name'].endswith('.0'))
+        self.assertEqual(first['value'], 't'*3936)
+        self.assertEqual(first['url'], 'https://chatgpt.com/')
+        self.assertTrue(first['secure'] and first['httpOnly'])
+        did = next(spec for spec in specs if spec['name'] == 'oai-did')
+        self.assertEqual((did['value'], did['domain'], did['httpOnly']), ('did-2', '.chatgpt.com', False))
+        self.assertIn('__Host-next-auth.csrf-token', names)
+        self.assertIn('__cf_bm', names)
+        self.assertIn('_account', names)
+        self.assertEqual(worker.session_cookie_specs(None), [])
+        foreign = {'cookies': [{'name': 'x', 'value': 'y', 'domain': 'evil.example'}]}
+        self.assertEqual(worker.session_cookie_specs(foreign), [])
+        short = {'token': 'short', 'cookies': []}
+        self.assertEqual([spec['name'] for spec in worker.session_cookie_specs(short)],
+                         ['__Secure-next-auth.session-token'])
 
     def test_gui_listens_only_on_private_unix_socket_and_disables_clipboard(self):
         args = worker.display_command(Path("rfb.sock"))
