@@ -153,6 +153,9 @@ test('网站总览的经营、库存与客户统计', { timeout: 120_000 }, asyn
         width: innerWidth,
         toolbar: box(document.querySelector('.overview-toolbar')),
         period: box(document.querySelector('.overview-period')),
+        actions: box(document.querySelector('.overview-actions')),
+        periodItems: [...document.querySelectorAll('.overview-period > *')]
+          .filter(node => node.checkVisibility()).map(box),
         controls: [...document.querySelectorAll('.overview-toolbar button, .overview-toolbar select')]
           .filter(node => node.checkVisibility()).map(box),
         cards: [...grid.children].map(card => ({
@@ -186,6 +189,12 @@ test('网站总览的经营、库存与客户统计', { timeout: 120_000 }, asyn
       assert(control.left >= layout.toolbar.left - 1 && control.right <= layout.toolbar.right + 1,
         `${layout.width}px 区间栏控件溢出`);
       if (layout.width <= 560) assert(control.height >= 44, '手机工具栏保留触控高度');
+    }
+    if (layout.width > 560) {
+      assert(layout.period.right <= layout.actions.left - 4, `${layout.width}px 区间文本与操作区重叠`);
+      for (const item of layout.periodItems) {
+        assert(item.right <= layout.actions.left - 4, `${layout.width}px 区间子项压住右侧操作区`);
+      }
     }
     const expectedColumns = layout.width > 1150 ? 4 : layout.width > 560 ? 2 : 1;
     const rows = Map.groupBy(layout.cards, card => Math.round(card.bounds.top));
@@ -569,7 +578,7 @@ test('网站总览的经营、库存与客户统计', { timeout: 120_000 }, asyn
     for (const href of await page.locator('.website-overview a').evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))))
       assert(known.includes(href.split('?')[0]), '无对应业务页的链接 ' + href);
 
-    for (const width of [2048, 1721, 1720, 1719, 1440, 1151, 1150, 1024, 901, 900, 768, 560, 390, 320]) {
+    for (const width of [2048, 1721, 1720, 1719, 1440, 1366, 1280, 1151, 1150, 1024, 901, 900, 768, 560, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
       for (const theme of ['light', 'dark']) {
         await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
