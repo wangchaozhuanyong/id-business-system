@@ -182,8 +182,11 @@
     const guidance = '可切换状态或刷新查看。';
     const cards = data.items.length ? '<div class="guide-list">' + data.items.map(row =>
       `<article class="guide-item" data-monitor-card="${e(row.id)}"><h3>${e(row.label)}</h3>
-        <div class="property-list">${columns.filter(column => column.id !== 'label' && !column.action).map(column =>
-          `<div class="property-row"><span>${e(column.label)}</span><strong>${column.render ? column.render(row) : e(row[column.id] ?? '—')}</strong></div>`).join('')}</div>
+        <div class="property-list">${columns.filter(column => column.id !== 'label' && !column.action).map(column => {
+          const raw = row[column.id];
+          const text = raw === undefined || raw === null || (typeof raw === 'string' && !raw.trim()) ? '—' : raw;
+          return `<div class="property-row"><span>${e(column.label)}</span><strong>${column.render ? column.render(row) : e(text)}</strong></div>`;
+        }).join('')}</div>
         ${isDelivery ? '' : `<div class="system-monitor-card-actions">${action(row)}</div>`}</article>`).join('') + '</div>'
       : A.empty(empty, guidance);
     const selection = list(tab);

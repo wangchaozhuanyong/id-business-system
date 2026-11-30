@@ -258,7 +258,7 @@
       ['失败原因', row.error || '—'], ...Object.entries(row.errors || {}).map(([code, message]) => [labels[code], message])
     ];
     A.openDrawer(row.before ? '采集设置变更' : row.rates ? '历史汇率报价' : '采集任务详情', '采集记录与订单冻结快照分别保存。',
-      '<div class="property-list">' + pairs.map(([label, value]) => '<div class="property-row"><span>' + e(label) + '</span><strong>' + e(value ?? '—') + '</strong></div>').join('') + '</div>', A.button('关闭', 'drawer-close'));
+      '<div class="property-list">' + pairs.map(([label, value]) => '<div class="property-row"><span>' + e(label) + '</span><strong>' + e(value === undefined || value === null || (typeof value === 'string' && !value.trim()) ? '—' : value) + '</strong></div>').join('') + '</div>', A.button('关闭', 'drawer-close'));
   }
   async function onClick(action, node) {
     if (!active() || !action.startsWith('fx-')) return false;

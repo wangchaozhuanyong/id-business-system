@@ -1181,8 +1181,9 @@ const tableHoverColumns = new Set([
 ]);
 function renderTableCell(column, row, tableId) {
   const value = row[column.id];
-  const content = column.render ? column.render(row) : escapeHtml(value ?? '—');
-  if (!column.long || value === undefined || value === null || value === '') return content;
+  const display = value === undefined || value === null || (typeof value === 'string' && !value.trim()) ? '—' : value;
+  const content = column.render ? column.render(row) : escapeHtml(display);
+  if (!column.long || value === undefined || value === null || (typeof value === 'string' && !value.trim())) return content;
   const preview = tableHoverColumns.has(column.id) ? ' data-table-value-preview' : '';
   return `<button class="table-value-button" type="button" data-action="table-cell-view" data-table-id="${escapeHtml(tableId)}" data-column="${escapeHtml(column.id)}" data-row-id="${escapeHtml(row.id)}" aria-label="查看${escapeHtml(column.label)}完整内容"${preview}><span class="table-value-ellipsis">${content}</span>${icon('info')}</button>`;
 }
