@@ -793,6 +793,9 @@ h1 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .customer-retention-list .toolbar-right:not(:empty) > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
   .customer-retention-list .toolbar select { width: 100%; }
 }
 @media (max-width: 760px) {
@@ -3854,6 +3857,13 @@ dialog::backdrop {
     width: 100%;
     justify-content: flex-end;
   }
+  :is(.toolbar:not(.toolbar--inline):not(.relay-alias-toolbar):not(.recharge-code-filters), .content-toolbar:not(.commerce-stat-toolbar):not(.employee-statistics-header)) > .toolbar-right:not(.mobile-actions-measuring):not(:has(.footnote:not([hidden]), .search-field, .toolbar-meta, select, input)) {
+    justify-content: stretch;
+  }
+  :is(.toolbar:not(.toolbar--inline):not(.relay-alias-toolbar):not(.recharge-code-filters), .content-toolbar:not(.commerce-stat-toolbar):not(.employee-statistics-header)) > .toolbar-right:not(.mobile-actions-measuring):not(:has(.footnote:not([hidden]), .search-field, .toolbar-meta, select, input)) > :is(button, a.button):not([hidden], .mobile-secondary-action) {
+    flex: 1 1 0;
+    min-width: max-content;
+  }
   .search-field {
     flex-basis: 100%;
     max-width: none;
@@ -6233,6 +6243,9 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .apple-management-list .toolbar-right > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
 }
 @media (max-width: 900px) {
   .apple-management-list table,
@@ -6487,7 +6500,17 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
   .tabs .tab { min-height: 44px; padding-block: 10px; }
   .toolbar .toolbar-right,
   .content-toolbar .toolbar-right { gap: 8px; }
-  .content-toolbar .toolbar-right:has(.primary) { justify-content: space-between; }
+  :is(.toolbar.list-filter-toolbar, .list-controls > .toolbar) > .toolbar-right:not(.mobile-actions-measuring):not(:has(.footnote:not([hidden]), .search-field, .toolbar-meta, select, input)),
+  .toolbar-right.mobile-action-group:not(.mobile-actions-measuring) {
+    flex: 1 1 100%;
+    width: 100%;
+    justify-content: stretch;
+  }
+  :is(.toolbar.list-filter-toolbar, .list-controls > .toolbar) > .toolbar-right:not(.mobile-actions-measuring):not(:has(.footnote:not([hidden]), .search-field, .toolbar-meta, select, input)) > :is(button, a.button):not([hidden], .mobile-secondary-action),
+  .toolbar-right.mobile-action-group:not(.mobile-actions-measuring) > :is(button, a.button):not([hidden], .mobile-secondary-action) {
+    flex: 1 1 0;
+    min-width: max-content;
+  }
   .toolbar.list-filters { padding-block: var(--toolbar-padding-block, 12px); }
   .text-button { min-width: 44px; min-height: 44px; padding-inline: 8px; }
   .table-selection { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; cursor: pointer; }
@@ -6504,17 +6527,22 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
   .mobile-records--selectable thead .check-cell { display: block; width: auto; height: auto; padding: 0; text-align: left; background: none; border: 0; }
   .mobile-records--selectable thead .mobile-record-only { display: inline; font-size: 12px; }
   .mobile-records tbody > tr { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); }
+  .mobile-records--selectable tbody > tr:has(> td.check-cell:not(:empty)) { grid-template-columns: 36px minmax(0, 1fr); gap: 8px 4px; }
   .mobile-records table[data-table='commerce-orders-GPT'] tbody > tr:has(.gpt-order-origin-label[data-order-source='recharge']) {
     background: color-mix(in srgb, var(--surface) 55%, var(--primary-soft));
   }
   .mobile-records tbody > tr + tr { margin-top: 12px; }
   .mobile-records tbody td { position: static; display: block; width: auto; min-width: 0; height: auto; padding: 0; border: 0; box-shadow: none; white-space: normal; overflow-wrap: anywhere; background: transparent; }
-  .mobile-records td[data-mobile-field='identity'] { min-height: 44px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; font-weight: 600; }
-  .mobile-records--selectable td[data-mobile-field='identity'] { padding-left: 40px; }
-  .mobile-records tbody td.check-cell { position: absolute; top: 12px; left: 8px; width: 44px; }
+  .mobile-records td[data-mobile-field='identity'] { order: -1; min-height: 28px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; font-weight: 600; }
+  .mobile-records td[data-mobile-field='identity']:has(button, a) { min-height: 44px; }
+  .mobile-records tbody td.check-cell:empty { display: none; }
+  .mobile-records--selectable tbody td.check-cell { position: static; order: -2; grid-column: 1; grid-row: 1; align-self: center; width: 44px; margin-inline-start: -8px; }
+  .mobile-records--selectable tbody > tr:has(> td.check-cell:not(:empty)) > td[data-mobile-field='identity'] { grid-column: 2; grid-row: 1; min-height: 44px; padding-left: 0; }
+  .mobile-records--selectable tbody > tr:has(> td.check-cell:not(:empty)) > td:not(.check-cell):not([data-mobile-field='identity']) { grid-column: 1 / -1; }
   .recharge-code-table .mobile-records .check-cell::after { content: none; }
   .mobile-records td[data-mobile-field='summary'],
-  .mobile-records tr[data-mobile-expanded='true'] td[data-mobile-field='secondary'] { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; align-items: start; }
+  .mobile-records tr[data-mobile-expanded='true'] td[data-mobile-field='secondary'] { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+  .mobile-records td:is([data-mobile-field='summary'], [data-mobile-field='secondary']):has(.button, .text-button, .table-value-button, .table-copyable-cell, .tag, .totp-inline-code, .mailbox-account__code, .relay-buyer-code, .finance-copy-value, .action-links, .commerce-stat-amounts) { align-items: center; }
   .mobile-records td[data-mobile-field='summary']::before,
   .mobile-records td[data-mobile-field='secondary']::before { content: attr(data-label); color: var(--secondary); font-size: 12px; line-height: 1.7; }
   .mobile-records td[data-mobile-field='secondary'] { display: none; }
@@ -6523,7 +6551,11 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
   .mobile-records td.table-number > .mobile-record-value { text-align: end; font-variant-numeric: tabular-nums; }
   .mobile-records td.table-number-with-help > .mobile-record-value { margin-inline-end: 0; }
   .mobile-records .table-number .commerce-stat-amounts { justify-items: end; }
-  .mobile-records td.table-number .text-button { text-align: end; padding-inline: 0; }
+  .mobile-records .table-copyable-cell { min-width: 0; gap: 8px; }
+  .mobile-records td:is([data-mobile-field='identity'], [data-mobile-field='summary'], [data-mobile-field='secondary']) .text-button:not(.mobile-record-toggle) {
+    display: inline-flex; align-items: center; justify-content: flex-start; min-width: 44px; min-height: 44px; padding-inline: 0; text-align: start;
+  }
+  .mobile-records td.table-number .text-button { justify-content: flex-end; text-align: end; padding-inline: 0; }
   .mobile-records .mobile-record-value { display: block; min-width: 0; line-height: 1.7; }
   .mobile-records .relay-buyer-code { min-width: 0; max-width: 100%; }
   .mobile-records :is(.table-value-button, .table-value-ellipsis) { max-width: 100%; }
@@ -6532,6 +6564,9 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
   .mobile-records td[data-mobile-field='identity'] :is(.text-button, .table-value-button, .table-value-ellipsis) { white-space: normal; overflow-wrap: anywhere; text-align: left; }
   .mobile-records td[data-mobile-field='actions'] { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding-top: 8px; border-top: 1px solid var(--line); }
   .mobile-records .action-links { display: flex; flex-wrap: wrap; gap: 4px 8px; height: auto; }
+  .mobile-records td[data-mobile-field='actions'] .action-links > .text-button:not(.mobile-record-toggle) {
+    display: inline-flex; align-items: center; justify-content: flex-start; padding-inline: 0; text-align: start;
+  }
   .mobile-records .mobile-record-toggle { display: inline-flex; align-items: center; justify-content: center; margin-left: auto; font-size: 12px; font-weight: 400; }
   .mobile-records.table-viewport--empty > table > tbody > tr { display: block; padding: 0; border: 0; }
   .mobile-records--selectable.table-viewport--empty thead { margin-bottom: 12px; }

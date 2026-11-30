@@ -3888,7 +3888,7 @@
               label: '客户微信',
               render: (row) => {
                 const wechat = String(row.wechat ?? '');
-                if (!wechat.trim()) return E(row.wechat ?? '—');
+                if (!wechat.trim()) return '—';
                 const value = E(wechat);
                 const copy = A.button('复制', 'copy-value', 'compact', '',
                   `data-value="${value}" aria-label="复制微信号"`);

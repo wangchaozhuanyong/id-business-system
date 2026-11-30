@@ -123,9 +123,9 @@
 
 .toolbar-right.mobile-action-group {
   flex: 1 1 100%; min-width: 0; width: 100%; max-width: 100%; margin: 0;
-  display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px;
+  display: flex; flex-wrap: wrap; justify-content: stretch; gap: 8px;
 }
-.mobile-action-group > .button:not([hidden],.mobile-secondary-action) { flex: 1 1 auto; }
+.mobile-action-group:not(.mobile-actions-measuring) > :is(button, a.button):not([hidden],.mobile-secondary-action) { flex: 1 1 0; min-width: max-content; }
 .mobile-action-group.mobile-actions-measuring > .button { flex: 0 0 auto; }
 .mobile-action-group > .mobile-list-actions[hidden],
 .mobile-action-group > .mobile-secondary-action { display: none; }
@@ -150,7 +150,12 @@
 .renewal-status-toolbar .list-filter-field select { flex: 1; width: auto; }
 .renewal-status-toolbar.toolbar--inline > .toolbar-right { grid-column: 1/-1; min-width: 0; justify-content: space-between; }
 .renewal-status-toolbar .footnote { white-space: normal; }
-:is(.content-toolbar,.page-actions-fallback) > .page-actions:has(> .button:only-child) > .button { flex: 1; }
+:is(.content-toolbar:not(.commerce-stat-toolbar):not(.employee-statistics-header),.page-actions-fallback) > .page-actions:not(.mobile-actions-measuring):not(:has(.footnote:not([hidden]), .search-field, .toolbar-meta, select, input)) {
+  flex: 1 0 auto; max-width: 100%; justify-content: stretch;
+}
+:is(.content-toolbar:not(.commerce-stat-toolbar):not(.employee-statistics-header),.page-actions-fallback) > .page-actions:not(.mobile-actions-measuring):not(:has(.footnote:not([hidden]), .search-field, .toolbar-meta, select, input)) > :is(button, a.button):not([hidden], .mobile-secondary-action) {
+  flex: 1 1 0; min-width: max-content;
+}
 
 .topbar-actions > #theme-toggle { display: inline-flex; flex: none; width: 44px; height: 44px; }
 .topbar-left { min-width: 0; }
@@ -178,6 +183,7 @@
 .retention-card-facts dd, .drawer-body .property-row:has(> span:first-child + strong:last-child) > strong {
   justify-self: end; text-align: start; min-width: 0; max-width: 100%; overflow-wrap: anywhere;
 }
+.drawer-body .property-row:has(.button, .text-button, .tag, .action-links) { align-items: center; }
 #local-auth-personal-security > .toolbar { padding-inline: 0; }
 #local-auth-personal-security .toolbar-left {
   display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px;

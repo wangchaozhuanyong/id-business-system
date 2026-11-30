@@ -283,7 +283,7 @@
     }
     stabilizeCodeFrames();
   }
-  const property = (label, value) => `<div class="property-row"><span>${e(label)}</span><strong>${e(value ?? '—')}</strong></div>`;
+  const property = (label, value) => `<div class="property-row"><span>${e(label)}</span><strong>${e(value === undefined || value === null || (typeof value === 'string' && !value.trim()) ? '—' : value)}</strong></div>`;
   function requestDetails(row) {
     return '<div class="property-list recharge-code-details">' + property('申请批次', row.batchNo) + property('申请人', actorName(row)) +
       property('套餐', planNames[row.plan] || '待核对') + property('申请数量', row.count) + property('审核状态', requestStates[row.status] || '待核对') +
