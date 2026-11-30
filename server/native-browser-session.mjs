@@ -559,6 +559,9 @@ export async function launchPrototypeWorkbenchSession({
     token: parsed.token,
     deviceId: parsed.deviceId,
     accountId: parsed.accountId || '',
+    extraCookies: parsed.cookies || [],
+    cookieHeader: parsed.cookieHeader || '',
+    csrfToken: parsed.csrfToken || '',
     headless: true,
     windowSize: '1280,800',
     ownerId,
@@ -594,6 +597,9 @@ export async function launchPrototypeWorkbenchSession({
       plan: parsed.plan,
       deviceId: parsed.deviceId,
     accountId: parsed.accountId || '',
+    extraCookies: parsed.cookies || [],
+    cookieHeader: parsed.cookieHeader || '',
+    csrfToken: parsed.csrfToken || '',
       expires: parsed.expires
     },
     proxy: {

@@ -67,13 +67,39 @@ export function parseSessionPayload(sessionJson) {
 
   const plan = String(data.account?.planType || data.account?.plan_type || 'free').toLowerCase();
 
+  // 参考自动充值 collectCookieSpecs：除 session-token 外还要带上导出 JSON 里的
+  // 全部 chatgpt.com Cookie（cf_clearance、__cf_bm 等）、cookieHeader，以及
+  // NextAuth 校验所需的 csrf-token；缺少它们 /api/auth/session 会返回空，
+  // 页面表现为"已注入 Cookie 但仍是未登录"。
+  const exportCookies = Array.isArray(data.cookies)
+    ? data.cookies
+        .filter((item) => item && typeof item === 'object' && item.name && item.value)
+        .map((item) => ({
+          name: String(item.name).trim(),
+          value: String(item.value).trim(),
+          domain: String(item.domain || ''),
+          path: String(item.path || '/'),
+          secure: item.secure,
+          httpOnly: item.httpOnly,
+          sameSite: item.sameSite
+        }))
+        .filter((item) => item.name && item.value)
+    : [];
+  const cookieHeader = String(data.cookieHeader || data.cookie_header || '').trim();
+  const csrfToken = String(
+    data.csrfToken || data.csrf_token || data['__Host-next-auth.csrf-token'] || ''
+  ).trim();
+
   return {
     email,
     token,
     accountId,
     userId,
     deviceId,
-    plan
+    plan,
+    cookies: exportCookies,
+    cookieHeader,
+    csrfToken
   };
 }
 
@@ -233,6 +259,9 @@ export function updateAccountSessionJson(records = [], id, sessionJson) {
     token: parsed.token,
     deviceId: parsed.deviceId || current.deviceId,
     accountId: parsed.accountId || current.accountId,
+          cookies: parsed.cookies || current.cookies || [],
+          cookieHeader: parsed.cookieHeader || current.cookieHeader || '',
+          csrfToken: parsed.csrfToken || current.csrfToken || '',
     userId: parsed.userId || current.userId,
     currentPlan: parsed.plan || current.currentPlan,
     status: 'pending_renewal',
@@ -281,6 +310,9 @@ export async function launchWorkbenchBrowser(records = [], id, {
     token: account.token,
     deviceId: account.deviceId,
     accountId: account.accountId || '',
+    extraCookies: account.cookies || [],
+    cookieHeader: account.cookieHeader || '',
+    csrfToken: account.csrfToken || '',
     windowSize,
     ownerId,
     exitInfo
