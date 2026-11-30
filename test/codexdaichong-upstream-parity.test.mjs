@@ -32,6 +32,8 @@ before(async () => {
   await mkdir(beforeApproval);
   for (const name of ['server.js', 'payment-retry.js', 'stripe-payment.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
+  const submitWaitPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/submit-wait/upstream-submit-wait.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', submitWaitPatch], { cwd: beforeApproval });
   const approvalPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/payment-approval/upstream-payment-approval.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', approvalPatch], { cwd: beforeApproval });
   previous = join(fixture, 'before-provider-retirement');
