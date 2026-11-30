@@ -974,7 +974,10 @@ def main(sample_backup_resources=False):
              "deploy/website/id-business-independent-backup-monitoring.timer")
     files += (BACKUP_OPERATION, "deploy/website/recovery_capsule.py",
               "server/backup/recovery-archive.mjs", "server/backup/recovery-archive-cli.mjs")
-    files += tuple(path for path in ("frontend/order-opening.mjs", "server/recharge-order-sync.mjs")
+    files += tuple(path for path in ("frontend/order-opening.mjs", "server/recharge-order-sync.mjs",
+                                     "frontend/manual-recharge-workspace.js", "server/manual-browser-records.mjs",
+                                     "server/manual-recharge-workspace.mjs", "server/manual-ip-library.mjs",
+                                     "server/bitbrowser-proxy-extraction.mjs")
                    if (ROOT / path).is_file())
     files += ('server/recharge-events.mjs', 'server/apple-relay/mail-updates.mjs',
               'server/apple-relay/local-service.mjs', 'server/order-recharge-client.mjs', 'modules/external-events/recharge_cdc.py',

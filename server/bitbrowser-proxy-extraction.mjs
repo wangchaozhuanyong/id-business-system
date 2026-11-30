@@ -48,6 +48,19 @@ function readExtraction(target, endpoint, request, signal) {
     if (signal.aborted) cancel(); else outgoing.end();
   });
 }
+export async function extractBitBrowserProxy({ link, protocol = 'auto', signal, resolve = resolveDns, request = requestTarget } = {}) {
+  let parsed, target;
+  try { parsed = parseBitBrowserProxyInput(link, { mode: 'dynamic', protocol: protocol || 'auto' }); target = normalizeTarget(parsed.link); }
+  catch { throw failure(400, '请输入公开的 HTTP／HTTPS 提取链接。'); }
+  let endpoint;
+  try { endpoint = await resolveTarget(target, resolve, 3000); }
+  catch { throw failure(422, '提取地址无法解析或不是公开地址，未完成检测。'); }
+  signal?.throwIfAborted?.();
+  const effectiveSignal = signal || AbortSignal.timeout(10_000);
+  const text = await readExtraction(target, endpoint, request, effectiveSignal);
+  return parseBitBrowserProxyExtraction(text, { protocol: parsed.automaticProtocol ? 'auto' : parsed.protocol });
+}
+
 export function createBitBrowserProxyExtraction({ publicOrigin, resolve = resolveDns, request = requestTarget } = {}) {
   const publicUrl = parseToolPublicOrigin(publicOrigin), active = new Set(), recent = new Map();
   return async (req, res, actor) => {
@@ -68,8 +81,8 @@ export function createBitBrowserProxyExtraction({ publicOrigin, resolve = resolv
         size += chunk.length; if (size > 4096) { req.resume(); throw failure(413, '代理检测请求过大。'); } chunks.push(chunk);
       }
       let body; try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw failure(400, '无法读取代理检测资料。'); }
-      let parsed, target;
-      try { parsed = parseBitBrowserProxyInput(body?.link, { mode: 'dynamic', protocol: body?.protocol || 'auto' }); target = normalizeTarget(parsed.link); }
+      let parsed;
+      try { parsed = parseBitBrowserProxyInput(body?.link, { mode: 'dynamic', protocol: body?.protocol || 'auto' }); normalizeTarget(parsed.link); }
       catch { throw failure(400, '请输入公开的 HTTP／HTTPS 提取链接。'); }
       const now = Date.now();
       for (const [id, times] of recent) if (times.at(-1) < now - 60000) recent.delete(id);
@@ -77,12 +90,7 @@ export function createBitBrowserProxyExtraction({ publicOrigin, resolve = resolv
       if (active.has(actor.id) || active.size >= 8 || times.length >= 20 || (!recent.has(actor.id) && recent.size >= 5000))
         throw failure(429, '代理提取检测繁忙或过于频繁，请稍后重试。');
       recent.set(actor.id, [...times, now]); active.add(actor.id); reserved = true;
-      let endpoint;
-      try { endpoint = await resolveTarget(target, resolve, 3000); }
-      catch { throw failure(422, '提取地址无法解析或不是公开地址，未完成检测。'); }
-      controller.signal.throwIfAborted();
-      const text = await readExtraction(target, endpoint, request, controller.signal);
-      const result = parseBitBrowserProxyExtraction(text, { protocol: parsed.automaticProtocol ? 'auto' : parsed.protocol });
+      const result = await extractBitBrowserProxy({ link: body?.link, protocol: body?.protocol, signal: controller.signal, resolve, request });
       return json(res, 200, { link: result.link, automaticProtocol: result.automaticProtocol });
     } catch (error) {
       if (!res.destroyed) return json(res, error.status || (error.reason === 'extraction' ? 422 : 502), {

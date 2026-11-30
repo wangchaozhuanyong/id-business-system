@@ -37,7 +37,10 @@ export function createManualRechargeHandler({ routes, remote, store, publicOrigi
       throw new ManualRenewalError(409, '测速凭据缺少有效出口，请重新测速');
     // Persist only the configuration identity needed on reconnect.
     const { planType, region, configVersion, proxyId, proxyType, labelCountryCode, configHash } = binding;
-    const routeBinding = { planType, region, configVersion, proxyId, proxyType, labelCountryCode, configHash };
+    const routeBinding = {
+      ...(binding.source === 'bit' && { source: 'bit' }),
+      planType, region, configVersion, proxyId, proxyType, labelCountryCode, configHash
+    };
     const runId = randomUUID();
     const id = store.stageManualBrowser({ runId, email, plan, notes, routeBinding }, actor);
     const opened = await remote.prepareRecharge(request, { email, runId, proxyUrl: selection.proxyUrl,

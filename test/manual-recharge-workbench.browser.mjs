@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
+import { createServer as createHttpServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { createNativeRechargeAdapter } from '../modules/recharge/codexdaichong/native-adapter.mjs';
+import { createNativeRechargeRouting, DEFAULT_PLAN_ROUTES } from '../modules/recharge/codexdaichong/native-routing.mjs';
+import { createManualRoutingClient } from '../modules/recharge/codexdaichong/manual-routing-client.mjs';
+import { createManualRouteTickets } from '../modules/recharge/codexdaichong/manual-routing-service.mjs';
+import { createLocalBusinessStore, readJson } from '../server/local-business.mjs';
+import { bitProxyPrefix, createManagedManualRoutes } from '../server/manual-ip-library.mjs';
+import { manualRechargeWindowId } from '../server/manual-browser-records.mjs';
+import { createManualRechargeHandler, manualRechargePrefix } from '../server/manual-recharge-workspace.mjs';
 import { interceptDesign, origin, toggleDesignTheme } from './helpers/offline-design.mjs';
 
 const proxyId = '303cd6c7-3c65-4f8a-a8e2-cc7bee884fae';
@@ -630,4 +642,180 @@ test('旧版占用只在 423 时按确认邮箱恢复，输错邮箱可重试，
   await p.locator('#mr-occupancy').waitFor({ state: 'hidden' });
   assert.ok(await release.isHidden());
   assert.deepEqual(attempted, [{ email: wrong }, { email: original }]);
+});
+
+test('受管工作台在真实浏览器中按套餐国家混排 IP 资料库并支持手动/自动测速与推送刷新', { timeout: 60_000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+  const actor = { id: 'qa-ip-library', role: 'admin', active: true, name: 'IP库测试' };
+
+  const pool = [{ id: 16, is_active: 1, label_country_code: 'PH', proxy_url: 'socks5://pool-{session}:secret@8.8.8.16:1080' }];
+  const selector = createNativeRechargeRouting({
+    store: {
+      async runQuery(sql, values) {
+        if (sql.includes('FROM id_recharge_route_config'))
+          return [{ version: 1, plans_json: DEFAULT_PLAN_ROUTES, audit_json: [] }];
+        if (sql.includes('JOIN app_config') || sql.includes('FROM id_recharge_proxy_checks')) return [];
+        if (sql.includes('FROM proxy_assets p LEFT JOIN'))
+          return sql.includes('WHERE p.id = ?') ? pool.filter(row => row.id === values[0]) : pool;
+        throw new Error('Unexpected query');
+      }
+    },
+    substituteSession: raw => raw.replace('{session}', 'sticky-pool'),
+    probe: async () => ({ countryCode: 'PH', ip: '1.1.1.16', latencyMs: 120 })
+  });
+  const secret = randomBytes(32).toString('hex');
+  const adapter = createNativeRechargeAdapter({
+    nativeUrl: 'http://127.0.0.1:1',
+    secret,
+    getNativeAdminToken: () => assert.fail('must not call native admin'),
+    manualRoutes: createManualRouteTickets(selector)
+  });
+  const adapterServer = createHttpServer(adapter.handle);
+  adapterServer.listen(0, '127.0.0.1');
+  await once(adapterServer, 'listening');
+  t.after(() => new Promise(resolve => { adapterServer.close(resolve); adapterServer.closeAllConnections(); }));
+
+  const launches = [];
+  const remote = {
+    rechargeReady: async () => true,
+    async prepareRecharge(_req, spec) {
+      launches.push(spec);
+      const id = manualRechargeWindowId(actor.id, spec.email);
+      return {
+        viewerUrl: '/manual-workspaces/' + id + '/?run=' + spec.runId,
+        runId: spec.runId,
+        country: spec.expectedCountry,
+        exitIp: spec.expectedIp
+      };
+    },
+    rechargeOccupancy: async () => null,
+    async releaseRecharge() {},
+    async releaseLegacyRecharge() {}
+  };
+
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [1440, 390]) await t.test(width + 'px', async t => {
+    const subStore = createLocalBusinessStore(':memory:');
+    t.after(() => subStore.close());
+    const saveSubIp = input => subStore.saveBitBrowserProxy({ version: subStore.loadBitBrowserProxies(actor).version, ...input }, actor).savedId;
+    const subPhId = saveSubIp({
+      name: '菲律宾住宅1', countryCode: 'PH', kind: 'static_residential',
+      mode: 'static', protocol: 'socks5', link: 'socks5://u1:p1@8.8.8.11:1080'
+    });
+    saveSubIp({
+      name: '埃及住宅1', countryCode: 'EG', kind: 'static_residential',
+      mode: 'static', protocol: 'http', link: 'http://u2:p2@8.8.8.12:8080'
+    });
+    saveSubIp({
+      name: '未标国家节点', countryCode: '', kind: 'static_residential',
+      mode: 'static', protocol: 'http', link: 'http://u3:p3@8.8.8.13:8080'
+    });
+    const subRoutes = createManagedManualRoutes({
+      upstreamRoutes: createManualRoutingClient({ upstreamUrl: 'http://127.0.0.1:' + adapterServer.address().port, secret }),
+      store: subStore,
+      probe: async proxyUrl => {
+        if (proxyUrl.includes('8.8.8.12')) return { countryCode: 'EG', ip: '1.1.1.12', latencyMs: 30 };
+        if (proxyUrl.includes('8.8.8.14')) return { countryCode: 'PH', ip: '1.1.1.14', latencyMs: 18 };
+        return { countryCode: 'PH', ip: '1.1.1.11', latencyMs: 35 };
+      }
+    });
+    const subHandler = createManualRechargeHandler({ routes: subRoutes, remote, store: subStore, publicOrigin: origin, readJson });
+    const context = await browser.newContext({ viewport: { width, height: 860 }, hasTouch: width < 500 });
+    t.after(() => context.close());
+    await interceptDesign(context, {
+      actor,
+      localFixtures: {},
+      manualRechargeWorkspace: true,
+      skipRechargeAssets: true
+    });
+    await context.route('**/api/local/manual-recharge/**', async route => {
+      const req = route.request();
+      const url = new URL(req.url());
+      const action = url.pathname.slice('/api/local/manual-recharge/'.length);
+      const bodyText = req.postData() || '';
+      const fakeReq = Object.assign(Readable.from(bodyText ? [Buffer.from(bodyText)] : []), {
+        url: url.pathname + url.search,
+        method: req.method(),
+        headers: { 'content-type': 'application/json', origin }
+      });
+      const result = { status: 200, headers: {}, text: '' };
+      await subHandler(fakeReq, {
+        writeHead(status, headers) { result.status = status; result.headers = headers; },
+        end(text) { result.text = text; }
+      }, actor, action);
+      await route.fulfill({ status: result.status, contentType: 'application/json', body: result.text });
+    });
+    await context.route('**/manual-workspaces/**', route =>
+      route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<h1>IP库工作区</h1>' })
+    );
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(origin + '/#/recharge/start');
+    if (width < 500) await toggleDesignTheme(page);
+
+    const plan = page.locator('#mr-plan');
+    const proxy = page.locator('#mr-proxy');
+    await page.locator('#mr-json').fill(json);
+
+    // Plus -> shows PH pool + PH IP library item, excludes EG & unlabeled
+    await plan.selectOption('plus');
+    await page.locator('#mr-country').getByText('菲律宾 PH').waitFor();
+    const plusOptions = await proxy.locator('option').allTextContents();
+    assert.deepEqual(plusOptions, [
+      '自动选择最快线路',
+      '线路 #16 · SOCKS5',
+      'IP库 · 菲律宾住宅1（8.8.8.11:1080） · SOCKS5'
+    ]);
+
+    // Pro 100 -> shows EG IP library item only
+    await plan.selectOption('pro100');
+    await page.locator('#mr-country').getByText('埃及 EG').waitFor();
+    const egOptions = await proxy.locator('option').allTextContents();
+    assert.deepEqual(egOptions, [
+      '自动选择最快线路',
+      'IP库 · 埃及住宅1（8.8.8.12:8080） · HTTP'
+    ]);
+
+    // Back to Plus -> manually select IP library item and probe
+    await plan.selectOption('plus');
+    await page.locator('#mr-country').getByText('菲律宾 PH').waitFor();
+    await proxy.selectOption(bitProxyPrefix + subPhId);
+    await page.locator('#mr-probe').click();
+    await page.locator('#mr-result').getByText(/IP库 · 菲律宾住宅1（8\.8\.8\.11:1080） · SOCKS5 · 菲律宾 PH · 1\.1\.1\.11 · 35 ms/).waitFor();
+    assert.ok(await page.locator('#mr-launch').isEnabled());
+
+    // Active ticket must survive a bitbrowser-proxies data-change event without clearing mr-launch
+    const ph2Id = saveSubIp({
+      name: '菲律宾高速2', countryCode: 'PH', kind: 'static_residential',
+      mode: 'static', protocol: 'http', link: 'http://u4:p4@8.8.8.14:8080'
+    });
+    await page.evaluate(async () => {
+      const mod = window.IDDesignModules.find(m => m.id === 'manual-recharge-windows');
+      await mod.onDataChanges(['bitbrowser-proxies']);
+    });
+    assert.ok(await page.locator('#mr-launch').isEnabled());
+    assert.equal(await proxy.inputValue(), bitProxyPrefix + subPhId);
+
+    // After resetting probe (selecting auto), SSE refresh loads the newly added PH item while keeping selection
+    await proxy.selectOption('auto');
+    await page.evaluate(async () => {
+      const mod = window.IDDesignModules.find(m => m.id === 'manual-recharge-windows');
+      await mod.onDataChanges(['bitbrowser-proxies']);
+    });
+    await page.waitForFunction(id => [...document.querySelector('#mr-proxy').options].some(o => o.value === id), bitProxyPrefix + ph2Id);
+    assert.equal(await proxy.inputValue(), 'auto');
+
+    // Auto probe picks the fastest IP library entry and launches the browser window
+    await page.locator('#mr-probe').click();
+    await page.locator('#mr-result').getByText(/1\.1\.1\.14 · 18 ms/).waitFor();
+    await page.locator('#mr-launch').click();
+    await page.getByRole('heading', { name: 'IP库工作区' }).waitFor();
+    assert.equal(launches.at(-1).expectedCountry, 'PH');
+    assert.equal(launches.at(-1).expectedIp, '1.1.1.14');
+    assert.deepEqual(errors, []);
+  });
 });
