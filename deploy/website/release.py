@@ -155,6 +155,11 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "modules/recharge/codexdaichong/submit-wait/README.md",
     "modules/recharge/codexdaichong/submit-wait/manifest.json",
     "modules/recharge/codexdaichong/submit-wait/upstream-submit-wait.patch",
+    "modules/recharge/codexdaichong/account-serializer.cjs",
+    "modules/recharge/codexdaichong/session-writeback.cjs",
+    "modules/recharge/codexdaichong/session/README.md",
+    "modules/recharge/codexdaichong/session/manifest.json",
+    "modules/recharge/codexdaichong/session/upstream-session-refresh.patch",
 }
 PROXY_TYPE_CORE_SCOPE = {
     PROXY_TYPE_CATALOG, "deploy/recharge-core/canary.py", "deploy/recharge-core/card-plans-canary.mjs",
