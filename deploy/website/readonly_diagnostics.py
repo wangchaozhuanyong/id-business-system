@@ -15,16 +15,18 @@ echo '=== HOST OOM (dmesg, last 48h window best effort) ==='
 dmesg -T 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' | tail -30
 echo '=== DOCKER PS ==='
 docker ps --format '{{.Names}}|{{.Status}}'
+echo '=== DOCKER MEMORY ==='
+docker stats --no-stream --format '{{.Name}}|{{.MemUsage}}|{{.MemPerc}}'
 echo '=== MANUAL WORKSPACE UNITS (48h) ==='
 journalctl --unit 'id-manual-workspace@*' --since '-48h' --no-pager 2>/dev/null | tail -120
 echo '=== APP LOG: manual recharge / cookie lines ==='
-docker logs --tail 800 app 2>&1 | grep -E '手动充值|登录自检|sessionCheck|Cookie|未登录' | tail -80
+docker logs --tail 1200 id-business-independent-app 2>&1 | grep -E '手动充值|登录自检|sessionCheck|Cookie|未登录' | tail -100
 echo '=== APP LOG TAIL ==='
-docker logs --tail 120 app 2>&1 | tail -80
+docker logs --tail 120 id-business-independent-app 2>&1 | tail -80
 echo '=== RECHARGE NATIVE LOG TAIL ==='
-docker logs --tail 200 recharge-native 2>&1 | tail -80
+docker logs --tail 200 id-business-independent-recharge-native 2>&1 | tail -80
 echo '=== RECHARGE ADAPTER LOG TAIL ==='
-docker logs --tail 200 recharge 2>&1 | tail -80
+docker logs --tail 200 id-business-independent-recharge 2>&1 | tail -80
 echo '=== DISK ==='
 df -h /opt /var
 """
