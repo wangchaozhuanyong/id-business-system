@@ -78,8 +78,11 @@ test('all 203 upstream files match the original and the approved patch chain', a
   ]) assert.equal(section(mysql, start, end), section(previousMysql, start, end), start);
   for (const name of ['tax-free-address.js', 'package-lock.json'])
     assert.equal(await readFile(join(prepared, name), 'utf8'), await original(name), name);
-  assert.match(await readFile(join(prepared, 'index.js'), 'utf8'), /async function persistRefreshedSession\(/,
-    'index.js 只增加任务结束前的会话回写');
+  const preparedIndex = await readFile(join(prepared, 'index.js'), 'utf8');
+  assert.match(preparedIndex, /require\('\.\.\/\.\.\/modules\/recharge\/codexdaichong\/session-writeback\.cjs'\)/,
+    'index.js 只接入会话回写模块');
+  assert.match(preparedIndex, /persistRefreshedSession\(store, process\.env\.JOB_KEY, context, sessionData\)/,
+    '任务结束前调用会话回写');
   const preparedServer = await readFile(join(prepared, 'server.js'), 'utf8');
   assert.match(preparedServer, /createAccountSerializer\(\)/, 'server.js 接入同账号串行');
   assert.match(preparedServer, /code: 'account_task_running'/, '同账号并发任务被明确拒绝');
