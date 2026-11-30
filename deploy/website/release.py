@@ -169,21 +169,6 @@ PAYMENT_APPROVAL_CORE = PAYMENT_APPROVAL_PATCH | {
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
     "modules/recharge/codexdaichong/routing-admin-ui.mjs", "modules/recharge/codexdaichong/routing-admin.js",
 }
-
-# 2026-11-26 运行时修复合并为单个补丁（runtime-fixes）。变更面只有四个文件：
-# 单补丁 + 审查清单 + prepare.mjs 接线，外加基线里已存在的 gateway.mjs。
-RUNTIME_FIXES_PATCH = {
-    "modules/recharge/codexdaichong/runtime-fixes/upstream-runtime-fixes.patch",
-    "modules/recharge/codexdaichong/runtime-fixes/manifest.json",
-}
-RUNTIME_FIXES_CORE = frozenset(RUNTIME_FIXES_PATCH | {
-    # 原版文件计数 194 -> 192（被修改的上游文件由 9 个增至 11 个），
-    # 镜像内 canary 与发布核验同步更新。
-    "deploy/recharge-core/canary.py",
-    "modules/recharge/codexdaichong/prepare.mjs",
-    "modules/recharge/codexdaichong/gateway.mjs",
-})
-
 NATIVE_RELEASE_FILES = tuple(sorted(PAYMENT_APPROVAL_CORE | NATIVE_CORE_SCOPE | PROXY_TYPE_CORE_SCOPE | set(ADAPTER_FILES) | {
     "deploy/recharge-core/Dockerfile", "deploy/recharge-core/entry.mjs", "deploy/recharge-core/release-gate.py",
     "deploy/recharge-core/snapshot.py", "deploy/recharge-core/seal-backup.mjs",
@@ -419,19 +404,6 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
         carried = base == ROUTING_STARTUP_MOBILE_SITE and native_revision == ROUTING_STARTUP_PRIOR_NATIVE
         if native_changes != approved and not (carried and native_changes == approved | published_routing):
             raise RuntimeError("payment_approval_running_native_scope_mismatch")
-    elif include_core and changed & RUNTIME_FIXES_PATCH:
-        if include_adapter or changed != RUNTIME_FIXES_CORE:
-            raise RuntimeError("runtime_fixes_native_scope_mismatch")
-        if (native.get("imageLabelsVerified") is not True or
-                native.get("identity", {}).get("running") is not True or
-                not isinstance(native_revision, str) or not SHA.fullmatch(native_revision)):
-            raise RuntimeError("runtime_fixes_native_baseline_unverified")
-        require_ancestor(native_revision, sha)
-        native_changes = set(git("diff", "--name-only", native_revision, sha, "--",
-                                 "modules/recharge", "package-lock.json", *CORE_PATHS).splitlines())
-        native_changes.discard(BACKUP_OPERATION)
-        if native_changes != RUNTIME_FIXES_CORE:
-            raise RuntimeError("runtime_fixes_running_native_scope_mismatch")
     elif include_core:
         reviewed_patches = NATIVE_PATCH_FILES | PLUS_TRIAL_PATCH_FILES
         approved_patches = any(required <= changed <= NATIVE_CORE_SCOPE
