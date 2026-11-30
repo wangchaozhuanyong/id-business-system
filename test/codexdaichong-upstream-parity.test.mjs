@@ -42,7 +42,9 @@ before(async () => {
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', approvalPatch], { cwd: beforeApproval });
   previous = join(fixture, 'before-provider-retirement');
   await mkdir(previous);
-  await Promise.all(['server.js', 'mysql-store.js', 'payment-retry.js'].map(name => copyFile(join(name === 'mysql-store.js' ? prepared : beforeApproval, name), join(previous, name))));
+  // beforeApproval 已逆向会话补丁，mysql-store.js 回到银行卡套餐补丁后的状态。
+  await Promise.all(['server.js', 'mysql-store.js', 'payment-retry.js']
+    .map(name => copyFile(join(beforeApproval, name), join(previous, name))));
   for (const patch of ['card-plans/upstream-card-plans.patch', 'provider-retirement/upstream-provider-retirement.patch']) {
     const path = fileURLToPath(new URL('../modules/recharge/codexdaichong/' + patch, import.meta.url));
     await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + previous, 'apply', '--reverse', path], { cwd: previous });
