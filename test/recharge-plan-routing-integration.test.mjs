@@ -33,7 +33,7 @@ test('failed selection returns before card availability, CDK locking or task cre
     async probe() { calls.push('probe'); }
   });
   const phase = section(server, '        let executionRoute;\n        try { executionRoute',
-    '        const lockSuccess = await store.markCdkUsed(cdk);');
+    '        const paymentMode = await paymentApprovals.policy()');
   let result;
   const res = { status(code) { result = { code }; return this; }, json(body) { result.body = body; return result; } };
   await runInNewContext('(async () => {' + phase + '\n})()', {
