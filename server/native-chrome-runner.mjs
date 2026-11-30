@@ -568,6 +568,9 @@ async function launchOwnedBrowser({
   token = '',
   deviceId = '',
   accountId = '',
+  extraCookies = [],
+  cookieHeader = '',
+  csrfToken = '',
   customArgs = [],
   headless = process.env.NATIVE_BROWSER_HEADLESS === '1' || (process.platform === 'linux' && !process.env.DISPLAY),
   windowSize = '1520,960',
@@ -721,6 +724,44 @@ async function launchOwnedBrowser({
       secure: true,
       sameSite: 'Lax'
     });
+  }
+
+  // 参考自动充值 collectCookieSpecs：把导出 JSON 里的全部 chatgpt.com Cookie、
+  // cookieHeader 以及 NextAuth 的 csrf-token 一并写入，否则 /api/auth/session 返回空。
+  const cdpCookie = (spec) => {
+    const name = String(spec?.name || '').trim();
+    const value = String(spec?.value || '');
+    if (!name || !value) return null;
+    const sameSite = ['Strict', 'Lax', 'None'].includes(spec.sameSite) ? spec.sameSite : 'Lax';
+    const secure = sameSite === 'None' || name.startsWith('__Host-') || name.startsWith('__Secure-')
+      ? true
+      : spec.secure !== false;
+    const httpOnly = spec.httpOnly !== false;
+    const base = { name, value, secure, httpOnly, sameSite };
+    if (name.startsWith('__Host-') || name.startsWith('__Secure-')) {
+      return { ...base, url: 'https://chatgpt.com/' };
+    }
+    const bare = String(spec.domain || 'chatgpt.com').trim().toLowerCase().replace(/^\./, '') || 'chatgpt.com';
+    return { ...base, domain: '.' + bare, path: String(spec.path || '/') };
+  };
+
+  if (csrfToken) {
+    const spec = cdpCookie({ name: '__Host-next-auth.csrf-token', value: csrfToken, secure: true, httpOnly: true, sameSite: 'Lax' });
+    if (spec) cookiesToSet.push(spec);
+  }
+  if (cookieHeader) {
+    for (const pair of String(cookieHeader).split(';')) {
+      const at = pair.indexOf('=');
+      if (at <= 0) continue;
+      const spec = cdpCookie({ name: pair.slice(0, at).trim(), value: pair.slice(at + 1).trim() });
+      if (spec) cookiesToSet.push(spec);
+    }
+  }
+  for (const item of Array.isArray(extraCookies) ? extraCookies : []) {
+    const bare = String(item?.domain || 'chatgpt.com').toLowerCase().replace(/^\./, '');
+    if (bare && bare !== 'chatgpt.com' && !bare.endsWith('.chatgpt.com')) continue;
+    const spec = cdpCookie(item);
+    if (spec) cookiesToSet.push(spec);
   }
 
   // Inject cookies and navigate to targetUrl
