@@ -558,6 +558,7 @@ export async function launchPrototypeWorkbenchSession({
     skipSessionRotation: true,
     token: parsed.token,
     deviceId: parsed.deviceId,
+    accountId: parsed.accountId || '',
     headless: true,
     windowSize: '1280,800',
     ownerId,
@@ -592,6 +593,7 @@ export async function launchPrototypeWorkbenchSession({
       email: parsed.email,
       plan: parsed.plan,
       deviceId: parsed.deviceId,
+    accountId: parsed.accountId || '',
       expires: parsed.expires
     },
     proxy: {
