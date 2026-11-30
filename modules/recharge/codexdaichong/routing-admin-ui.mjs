@@ -1,11 +1,31 @@
 export const routingAdminPanel = `
-<div class="panel" id="payment-approval-config">
-  <div class="title-with-help"><h2 class="panel-title">充值付款</h2>
-    <details class="title-help"><summary aria-label="查看充值付款说明">ⓘ</summary>
-    <div class="title-description">关闭时由超级管理员逐笔确认，包含 0 元订阅。开启只对新受理的充值生效。待确认提醒使用系统监控的充值 Telegram 渠道。</div></details></div>
-  <label><input id="payment-automatic" type="checkbox" disabled> 完整充值流程（自动付款）</label>
-  <button id="payment-mode-save" type="button" class="btn btn-primary" onclick="savePaymentMode()" disabled>保存付款模式</button>
-  <span id="payment-mode-status" role="status">正在读取…</span>
+<div class="panel payment-approval-panel" id="payment-approval-config">
+  <div class="panel-header payment-mode-header">
+    <div class="title-with-help"><h2 class="panel-title">充值付款</h2>
+      <details class="title-help"><summary aria-label="查看充值付款说明">ⓘ</summary>
+      <div class="title-description">关闭时由超级管理员逐笔确认，包含 0 元订阅。开启只对新受理的充值生效。待确认提醒使用系统监控的充值 Telegram 渠道。</div></details></div>
+    <div class="payment-mode-summary">
+      <span class="payment-mode-summary-label">当前生效</span>
+      <span id="payment-mode-status" class="status-badge payment-mode-badge" role="status" data-mode="loading">正在读取…</span>
+    </div>
+  </div>
+  <div class="toggle-field payment-mode-field">
+    <label class="toggle-label payment-mode-label" for="payment-automatic">
+      <span class="payment-mode-title">完整充值流程（自动付款）</span>
+      <span id="payment-mode-choice-hint" class="payment-mode-choice-hint">正在读取当前付款规则…</span>
+    </label>
+    <div class="payment-mode-switch-wrap">
+      <span id="payment-mode-switch-state" class="payment-mode-switch-state" aria-hidden="true">读取中</span>
+      <span class="toggle-control payment-mode-toggle">
+        <input id="payment-automatic" type="checkbox" role="switch" class="toggle-input" disabled>
+        <span class="toggle-switch"></span>
+      </span>
+    </div>
+  </div>
+  <div class="payment-mode-footer">
+    <span id="payment-mode-feedback" class="payment-mode-feedback" role="status" aria-live="polite"></span>
+    <button id="payment-mode-save" type="button" class="btn btn-primary" onclick="savePaymentMode()" disabled><i data-lucide="save"></i><span id="payment-mode-save-label">保存付款模式</span></button>
+  </div>
 </div>
 <div class="panel recharge-routing-panel" id="recharge-routing-panel">
   <h2 class="panel-title">套餐支付线路</h2>
