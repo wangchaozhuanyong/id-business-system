@@ -38,9 +38,6 @@
 .overview-toolbar .id-date-applied { display: none; }
 .overview-accounting-filters { display: flex; gap: 4px; }
 .overview-accounting-filters select { width: auto; }
-@container overview-toolbar (max-width: 1120px) {
-  .overview-accounting-filters { display: none; }
-}
 .overview-design-label { color: var(--secondary); font-size: 12px; }
 .overview-toolbar .overview-warning { color: var(--warning); }
 .overview-status-announcement {
@@ -58,15 +55,30 @@
   gap: 4px;
 }
 .overview-controls .button { padding-inline: 10px; }
-@container overview-toolbar (max-width: 1120px) {
+@container overview-toolbar (max-width: 1540px) {
   .overview-previous { display: none; }
   .overview-toolbar .overview-previous-compact { display: inline-flex; }
+}
+@container overview-toolbar (max-width: 1360px) {
+  .overview-accounting-filters { display: none; }
+}
+@container overview-toolbar (max-width: 1220px) {
+  .overview-status-full { display: none; }
+  .overview-status-short { display: inline; }
+}
+@container overview-toolbar (max-width: 1140px) {
+  .overview-period > strong, .overview-timezone, .overview-toolbar .overview-previous-compact { display: none; }
+  .overview-toolbar .overview-period-compact {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    color: var(--text);
+    font-weight: 600;
+  }
 }
 @container overview-toolbar (max-width: 859px) {
   .overview-toolbar .id-date-presets { display: none; }
   .overview-toolbar .id-date-filter .id-date-select { display: block; }
-  .overview-status-full { display: none; }
-  .overview-status-short { display: inline; }
 }
 @container overview-toolbar (max-width: 679px) {
   .overview-toolbar { gap: 4px; min-height: 44px; flex-wrap: wrap; }
