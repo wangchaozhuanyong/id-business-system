@@ -128,10 +128,10 @@ async function approvedSessionRefresh(plusTrial, payment, cardPlans) {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', directory), 'utf8'));
   const patch = await readFile(sessionPatch);
   const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
-  const implementation = await readFile(new URL('../session-writeback.cjs', import.meta.url));
+  const implementation = await readFile(new URL('./session-writeback.cjs', import.meta.url));
   if (createHash('sha256').update(implementation).digest('hex') !== manifest.implementationSha256)
     throw new Error('会话回写模块与审查清单不符');
-  const serializer = await readFile(new URL('../account-serializer.cjs', import.meta.url));
+  const serializer = await readFile(new URL('./account-serializer.cjs', import.meta.url));
   if (createHash('sha256').update(serializer).digest('hex') !== manifest.serializerSha256)
     throw new Error('账号串行模块与审查清单不符');
   if (manifest.revision !== CODEXDAICHONG_REVISION ||
