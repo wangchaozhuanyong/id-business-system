@@ -310,6 +310,7 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
     let nextId = 1;
     let settled = false;
     const callbacks = new Map();
+    let sessionResult = null;
     const timer = setTimeout(() => finish(new NativeBrowserError(500, 'Chrome 调试操作超时，请重试')), timeoutMs);
     const finish = (error) => {
       if (settled) return;
@@ -321,7 +322,7 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
         ws.close();
       } catch {}
       if (error) reject(error);
-      else resolve({ ok: true });
+      else resolve({ ok: true, sessionCheck: sessionResult || undefined });
     };
 
     const send = (method, params = {}) => {
@@ -365,56 +366,55 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
       try {
         await send('Network.enable');
         if (Array.isArray(cookies) && cookies.length > 0) {
-          const sessionCookies = cookies.filter((c) => /^__Secure-next-auth\.session-token(?:\.\d+)?$/.test(c.name));
-          const otherCookies = cookies.filter((c) => !/^__Secure-next-auth\.session-token(?:\.\d+)?$/.test(c.name));
-
-          let shouldSetSession = sessionCookies.length > 0;
-          if (shouldSetSession) {
-            const existingRes = await send('Network.getCookies', {
-              urls: ['https://chatgpt.com/', 'https://chatgpt.com/api/auth/session']
-            });
-            const existing = Array.isArray(existingRes?.cookies) ? existingRes.cookies : [];
-            const currentSession = existing.filter(
-              (c) =>
-                c &&
-                typeof c.name === 'string' &&
-                /^__Secure-next-auth\.session-token(?:\.\d+)?$/.test(c.name) &&
-                typeof c.domain === 'string' &&
-                c.domain.replace(/^\./, '') === 'chatgpt.com' &&
-                c.path === '/'
-            );
-            const expectedJoined = sessionCookies.map((c) => c.value).join('');
-            const currentPlain = currentSession.filter((c) => c.name === '__Secure-next-auth.session-token');
-            const currentChunks = currentSession
-              .filter((c) => c.name !== '__Secure-next-auth.session-token')
-              .sort((a, b) => Number(a.name.split('.').at(-1)) - Number(b.name.split('.').at(-1)));
-
-            const unchanged =
-              (currentPlain.length === 1 && !currentChunks.length && currentPlain[0].value === expectedJoined) ||
-              (!currentPlain.length &&
-                currentChunks.length > 0 &&
-                currentChunks.every((c, idx) => c.name === `__Secure-next-auth.session-token.${idx}`) &&
-                currentChunks.map((c) => c.value).join('') === expectedJoined);
-
-            if (unchanged) {
-              shouldSetSession = false;
-            } else {
-              for (const old of currentSession) {
-                await send('Network.deleteCookies', {
-                  name: old.name,
-                  domain: old.domain,
-                  path: old.path
-                });
-              }
+          // 与自动充值 session-auth.js 对齐：
+          // 1) 先清空该 profile 下 chatgpt.com 的全部旧 Cookie（持久化配置里上次登录的
+          //    残留 session-token 分块会与新凭据冲突，导致页面判定未登录）
+          // 2) 再整批写入本次 Cookie
+          const existingRes = await send('Network.getCookies', {
+            urls: ['https://chatgpt.com/', 'https://chatgpt.com/api/auth/session']
+          });
+          const existing = Array.isArray(existingRes?.cookies) ? existingRes.cookies : [];
+          for (const old of existing) {
+            const bare = String(old?.domain || '').replace(/^\./, '');
+            if (bare !== 'chatgpt.com') continue;
+            try {
+              await send('Network.deleteCookies', { name: old.name, domain: old.domain, path: old.path });
+            } catch (_) {
+              // 单条删除失败不影响其余 Cookie
             }
           }
-
-          const toWrite = [...(shouldSetSession ? sessionCookies : []), ...otherCookies];
-          if (toWrite.length > 0) {
-            await send('Network.setCookies', { cookies: toWrite });
-          }
+          await send('Network.setCookies', { cookies });
         }
         await send('Page.navigate', { url: targetUrl });
+        await new Promise((resolve) => setTimeout(resolve, 4000));
+
+        // 3) 跳转后做登录态自检：自动充值有 verifyRealSessionApi，手动侧此前没有任何校验，
+        //    失败时只能看到「未登录」。这里把 /api/auth/session 的真实结果回报给调用方。
+        let sessionCheck;
+        try {
+          const evaluated = await send('Runtime.evaluate', {
+            expression: "fetch('/api/auth/session', { headers: { Accept: 'application/json' }, credentials: 'same-origin' })"
+              + ".then(function (r) { return r.text().then(function (t) { return { status: r.status, body: t.slice(0, 200) }; }); })"
+              + ".catch(function (e) { return { status: 0, body: String((e && e.message) || e) }; })",
+            awaitPromise: true,
+            returnByValue: true
+          });
+          const raw = evaluated?.result?.value;
+          let parsed = null;
+          try {
+            parsed = JSON.parse(String(raw?.body || '{}'));
+          } catch (_) {
+            parsed = null;
+          }
+          if (parsed && (parsed.accessToken || parsed.user?.email)) {
+            sessionCheck = { ok: true, status: raw?.status || 0, email: parsed.user?.email || '' };
+          } else {
+            sessionCheck = { ok: false, status: raw?.status || 0, error: String(raw?.body || '').slice(0, 160) };
+          }
+        } catch (error) {
+          sessionCheck = { ok: false, status: 0, error: error.message };
+        }
+        sessionResult = sessionCheck;
         finish();
       } catch (err) {
         finish(err);
@@ -770,7 +770,13 @@ async function launchOwnedBrowser({
     const { port, browserDebuggerPath } = await waitForProfileDebugger(profileDir, previousDebuggerMarker, isCurrent);
     const wsUrl = await getPageTargetWsUrl(port, browserDebuggerPath);
     if (!isCurrent()) throw new NativeBrowserError(409, '浏览器已关闭，请重新打开');
-    await injectCookiesAndNavigate(wsUrl, cookiesToSet, targetUrl);
+    const injected = await injectCookiesAndNavigate(wsUrl, cookiesToSet, targetUrl);
+    const check = injected?.sessionCheck;
+    if (check && check.ok === false) {
+      console.error("[手动充值] 登录自检未通过 status=" + check.status + " " + (check.error || ""));
+    } else if (check && check.ok) {
+      console.log("[手动充值] 登录自检通过 " + (check.email || ""));
+    }
     if (!isCurrent()) throw new NativeBrowserError(409, '浏览器已关闭，请重新打开');
     Object.assign(browserEntry, { port, browserDebuggerPath });
   } catch (error) {
