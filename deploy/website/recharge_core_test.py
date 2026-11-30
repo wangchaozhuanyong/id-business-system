@@ -47,7 +47,7 @@ class RechargeCoreReadinessTests(unittest.TestCase):
         sources = {
             "revision": PINNED_UPSTREAM,
             "files": 203,
-            "originalFiles": 192,
+            "originalFiles": 194,
             "plusTrialFiles": [
                 "browser-pool.js", "chatgpt.js", "pricing-checkout.js", "session-auth.js", "stripe-payment.js",
             ],
