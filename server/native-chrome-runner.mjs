@@ -304,13 +304,20 @@ export async function waitForProfileDebugger(profileDir, previousMarker, isRunni
 /**
  * Connect to Chrome DevTools Protocol via WebSocket and inject cookies.
  */
-export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'https://chatgpt.com/', timeoutMs = 10000) {
+// Cloudflare 的通行证 Cookie 必须保留：持久化配置目录里的 cf_clearance 是免人机验证的凭据，
+// 连它一起清掉会让页面停在质询页，看起来仍然「未登录」。
+const CLOUDFLARE_COOKIE = /^(?:cf_clearance|__cf_bm|__cfruid|_cfuvid|cf_chl_[a-z0-9_]+|__cfwaitingroom)$/i;
+
+export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'https://chatgpt.com/', timeoutMs = 30000) {
   const ws = new globalThis.WebSocket(wsUrl);
   return new Promise((resolve, reject) => {
     let nextId = 1;
     let settled = false;
     const callbacks = new Map();
     let sessionResult = null;
+    let loadSeen = false;
+    let loadRelease = null;
+    let eventListener = null;
     const timer = setTimeout(() => finish(new NativeBrowserError(500, 'Chrome 调试操作超时，请重试')), timeoutMs);
     const finish = (error) => {
       if (settled) return;
@@ -318,6 +325,7 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
       clearTimeout(timer);
       if (error) for (const callback of callbacks.values()) callback.reject(error);
       callbacks.clear();
+      eventListener = null;
       try {
         ws.close();
       } catch {}
@@ -353,7 +361,9 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
           } else {
             cbResolve(msg.result);
           }
+          return;
         }
+        if (msg && msg.method && eventListener) eventListener(msg.method, msg.params);
       } catch (err) {
         // ignore parse error
       }
@@ -365,18 +375,20 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
     ws.onopen = async () => {
       try {
         await send('Network.enable');
+        await send('Page.enable');
         if (Array.isArray(cookies) && cookies.length > 0) {
           // 与自动充值 session-auth.js 对齐：
-          // 1) 先清空该 profile 下 chatgpt.com 的全部旧 Cookie（持久化配置里上次登录的
-          //    残留 session-token 分块会与新凭据冲突，导致页面判定未登录）
-          // 2) 再整批写入本次 Cookie
+          // 1) 清掉该 profile 下 chatgpt.com 的旧会话 Cookie（持久化配置里上次登录的
+          //    残留 session-token 分块会与新凭据冲突，导致页面判定未登录），
+          //    Cloudflare 通行证保留，避免清掉后重新触发人机验证。
+          // 2) 再整批写入本次 Cookie。
           const existingRes = await send('Network.getCookies', {
             urls: ['https://chatgpt.com/', 'https://chatgpt.com/api/auth/session']
           });
           const existing = Array.isArray(existingRes?.cookies) ? existingRes.cookies : [];
           for (const old of existing) {
             const bare = String(old?.domain || '').replace(/^\./, '');
-            if (bare !== 'chatgpt.com') continue;
+            if (bare !== 'chatgpt.com' || CLOUDFLARE_COOKIE.test(old.name)) continue;
             try {
               await send('Network.deleteCookies', { name: old.name, domain: old.domain, path: old.path });
             } catch (_) {
@@ -385,13 +397,25 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
           }
           await send('Network.setCookies', { cookies });
         }
+        const waitForLoad = (ms) => new Promise((resolveLoad) => {
+          if (loadSeen) return resolveLoad(true);
+          const loadTimer = setTimeout(() => { loadRelease = null; resolveLoad(false); }, ms);
+          loadRelease = () => { clearTimeout(loadTimer); loadRelease = null; resolveLoad(true); };
+        });
+        eventListener = (method) => {
+          if (method !== 'Page.loadEventFired') return;
+          loadSeen = true;
+          if (loadRelease) loadRelease();
+        };
+        loadSeen = false;
         await send('Page.navigate', { url: targetUrl });
-        await new Promise((resolve) => setTimeout(resolve, 4000));
+        // 等真实 load 事件（代理慢或 Cloudflare 质询时最多 12 秒），比固定 4 秒可靠。
+        await waitForLoad(12000);
 
         // 3) 跳转后做登录态自检：自动充值有 verifyRealSessionApi，手动侧此前没有任何校验，
-        //    失败时只能看到「未登录」。这里把 /api/auth/session 的真实结果回报给调用方。
-        let sessionCheck;
-        try {
+        //    失败时只能看到「未登录」。这里把 /api/auth/session 的真实结果回报给调用方，
+        //    并在页面仍在加载时重试，避免把「还没加载完」误判成未登录。
+        const probeSession = async () => {
           const evaluated = await send('Runtime.evaluate', {
             expression: "fetch('/api/auth/session', { headers: { Accept: 'application/json' }, credentials: 'same-origin' })"
               + ".then(function (r) { return r.text().then(function (t) { return { status: r.status, body: t.slice(0, 200) }; }); })"
@@ -407,12 +431,19 @@ export async function injectCookiesAndNavigate(wsUrl, cookies, targetUrl = 'http
             parsed = null;
           }
           if (parsed && (parsed.accessToken || parsed.user?.email)) {
-            sessionCheck = { ok: true, status: raw?.status || 0, email: parsed.user?.email || '' };
-          } else {
-            sessionCheck = { ok: false, status: raw?.status || 0, error: String(raw?.body || '').slice(0, 160) };
+            return { ok: true, status: raw?.status || 0, email: parsed.user?.email || '' };
           }
-        } catch (error) {
-          sessionCheck = { ok: false, status: 0, error: error.message };
+          return { ok: false, status: raw?.status || 0, error: String(raw?.body || '').slice(0, 160) };
+        };
+        let sessionCheck;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            sessionCheck = await probeSession();
+          } catch (error) {
+            sessionCheck = { ok: false, status: 0, error: error.message };
+          }
+          if (sessionCheck.ok) break;
+          if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1500));
         }
         sessionResult = sessionCheck;
         finish();
@@ -778,7 +809,7 @@ async function launchOwnedBrowser({
       console.log("[手动充值] 登录自检通过 " + (check.email || ""));
     }
     if (!isCurrent()) throw new NativeBrowserError(409, '浏览器已关闭，请重新打开');
-    Object.assign(browserEntry, { port, browserDebuggerPath });
+    Object.assign(browserEntry, { port, browserDebuggerPath, sessionCheck: check || null });
   } catch (error) {
     closeNativeBrowser(profileKey, ownerId, child.pid);
     throw error;
@@ -790,6 +821,7 @@ async function launchOwnedBrowser({
     port: browserEntry.port,
     profileDir,
     profileKey,
-    exitInfo
+    exitInfo,
+    sessionCheck: browserEntry.sessionCheck || null
   };
 }
