@@ -64,32 +64,68 @@ test('the system configuration tab reads, changes and confirms the actual saved 
   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
   const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  t.after(() => context.close());
-  await interceptDesign(context);
-  let mode = { automatic: false, version: 0 };
-  const page = await context.newPage();
-  await page.route('**/api/admin/payment-approvals/mode', route => {
-    if (route.request().method() === 'PUT') {
-      const input = route.request().postDataJSON();
-      assert.equal(input.version, mode.version);
-      mode = { automatic: input.automatic, version: mode.version + 1 };
-    }
-    return route.fulfill({ json: mode });
+  for (const [width, dark] of [[1440, false], [390, true]]) await t.test(String(width), async () => {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    try {
+      await interceptDesign(context);
+      let mode = { automatic: false, version: 0 };
+      let conflictOnce = false;
+      const page = await context.newPage();
+      await page.route('**/api/admin/payment-approvals/mode', route => {
+        if (route.request().method() === 'PUT') {
+          if (conflictOnce) {
+            conflictOnce = false;
+            mode = { automatic: false, version: mode.version + 1 };
+            return route.fulfill({ status: 409, json: { message: '模式已被修改' } });
+          }
+          const input = route.request().postDataJSON();
+          assert.equal(input.version, mode.version);
+          mode = { automatic: input.automatic, version: mode.version + 1 };
+        }
+        return route.fulfill({ json: mode });
+      });
+      await page.goto(origin + '/#/online-recharge/chatgpt');
+      await page.locator('button[data-view="config"]').click();
+      const frame = page.frameLocator('#main iframe:not([hidden])');
+      const field = frame.locator('#payment-automatic');
+      await frame.getByText('逐单人工确认', { exact: true }).waitFor({ timeout: 7000 });
+      if (dark) await toggleDesignTheme(page);
+      assert.equal(await field.isChecked(), false);
+      const help = frame.locator('#payment-approval-config details');
+      assert.equal(await help.getAttribute('open'), null);
+      const summaryBox = await help.locator('summary').boundingBox();
+      const titleBox = await frame.locator('#payment-approval-config .panel-title').boundingBox();
+      assert(summaryBox.x >= titleBox.x + titleBox.width && Math.abs(summaryBox.y - titleBox.y) < 16);
+      if (width <= 900) {
+        assert(summaryBox.width >= 44 && summaryBox.height >= 44);
+        const toggleBox = await frame.locator('#payment-approval-config .payment-mode-toggle').boundingBox();
+        assert(toggleBox.width >= 44 && toggleBox.height >= 44);
+      }
+      await help.locator('summary').click();
+      assert.equal(await help.getAttribute('open'), '');
+      await page.keyboard.press('Escape');
+      assert.equal(await help.getAttribute('open'), null);
+
+      await frame.locator('#payment-approval-config').scrollIntoViewIfNeeded();
+      await field.check();
+      await frame.getByText('有未保存更改', { exact: true }).waitFor({ timeout: 4000 });
+      await frame.getByRole('button', { name: '保存付款模式' }).click();
+      await frame.getByText('新单自动付款', { exact: true }).waitFor({ timeout: 7000 });
+      await frame.locator('#payment-mode-feedback').getByText('已保存：新单自动付款', { exact: true }).waitFor({ timeout: 4000 });
+      const toast = frame.locator('#message_container .message-item').filter({ hasText: '已保存：新单自动付款' }).first();
+      await toast.waitFor({ timeout: 4000 });
+      const toastBox = await toast.boundingBox();
+      assert(toastBox.y >= 0 && toastBox.y + toastBox.height <= 900, 'toast must appear within visible viewport');
+      assert.deepEqual(mode, { automatic: true, version: 1 });
+      const overflow = await frame.locator('body').evaluate(b => b.scrollWidth > document.documentElement.clientWidth + 1);
+      assert.equal(overflow, false);
+
+      conflictOnce = true;
+      await field.uncheck();
+      await frame.getByRole('button', { name: '保存付款模式' }).click();
+      await frame.locator('#payment-mode-feedback').getByText('模式已被修改，请核对最新配置。', { exact: true }).waitFor({ timeout: 4000 });
+      await frame.getByText('逐单人工确认', { exact: true }).waitFor({ timeout: 4000 });
+      assert.equal(await field.isChecked(), false);
+    } finally { await context.close(); }
   });
-  await page.goto(origin + '/#/online-recharge/chatgpt');
-  await page.locator('button[data-view="config"]').click();
-  const frame = page.frameLocator('#main iframe:not([hidden])');
-  const field = frame.locator('#payment-automatic');
-  await frame.getByText('逐单人工确认', { exact: true }).waitFor({ timeout: 7000 });
-  assert.equal(await field.isChecked(), false);
-  const help = frame.locator('#payment-approval-config details');
-  await help.locator('summary').click();
-  assert.equal(await help.getAttribute('open'), '');
-  await page.keyboard.press('Escape');
-  assert.equal(await help.getAttribute('open'), null);
-  await field.check();
-  await frame.getByRole('button', { name: '保存付款模式' }).click();
-  await frame.getByText('新单自动付款', { exact: true }).waitFor({ timeout: 7000 });
-  assert.deepEqual(mode, { automatic: true, version: 1 });
 });

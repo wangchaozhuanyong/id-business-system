@@ -1,0 +1,18 @@
+{
+  "beforeAssetsSha256": "8ac824e25f569f0d7a93cbe8ae66a4d26da3d93fe19c42a3a030ea88d95f61f8",
+  "assetsSha256": "b5135717cc77dcede19f6630255125b7da3b2e10ff647843d55c1b8a1fc5e3c0",
+  "files": {
+    "modules/recharge/codexdaichong/routing-admin-ui.mjs": {
+      "before": "ebcd882daac7816346ea29c9fc58a6924f52fd2dfc9b75dd27339825a8e35b54",
+      "after": "30f8d472792469c47a585ed2d1744fe1431beb70b6514d39605db65fbf5d9a16"
+    },
+    "modules/recharge/codexdaichong/routing-admin.js": {
+      "before": "f169b466d2049e56b893683d3fd503c3f5fed0e0407ba10e5a820c1d5280b548",
+      "after": "8ddf6d2f1233631c0f30cb7d0a225ffb778da53df5dbb429cb0de0084fa9ee4d"
+    },
+    "modules/recharge/codexdaichong/shell.css": {
+      "before": "2fce32afdaa078a3a97eac9671d242cb6faf6c0c99a1ce7aebc7bf162719dbbc",
+      "after": "b6e7c7333a8b8a9c1e78bbd07f6b83da9d8ecf3a9bf04e29e75f08450ca2f486"
+    }
+  }
+}

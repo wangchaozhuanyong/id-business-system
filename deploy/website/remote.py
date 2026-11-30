@@ -112,6 +112,11 @@ CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/routing-admin.js",
     "modules/recharge/codexdaichong/shell.css",
 )
+PAYMENT_MODE_PRESENTATION_FILES = (
+    "modules/recharge/codexdaichong/routing-admin-ui.mjs",
+    "modules/recharge/codexdaichong/routing-admin.js",
+    "modules/recharge/codexdaichong/shell.css",
+)
 SECURITY_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
 )
@@ -141,8 +146,10 @@ PRESENTATION_SCOPES = {
     "cardPoolLimitPresentation": (CARD_POOL_LIMIT_PRESENTATION_FILES, {"/admin", "/admin.js", "/shell.css"}),
     "cardPoolTogglePresentation": (CARD_POOL_TOGGLE_PRESENTATION_FILES, {"/admin", "/admin.js"}),
     "cardReuseLimitsPresentation": (CARD_REUSE_LIMITS_PRESENTATION_FILES, {"/admin", "/admin.js", "/shell.css"}),
+    "paymentModePresentation": (PAYMENT_MODE_PRESENTATION_FILES, {"/admin", "/admin.js", "/shell.css"}),
 }
 PRESENTATION_MOUNT_ERRORS = {
+    "paymentModePresentation": "recharge_presentation_mount_mismatch",
     "mobileLayoutPresentation": "recharge_presentation_mount_mismatch",
     "cardReuseLimitsPresentation": "recharge_presentation_mount_mismatch",
     "cardPoolTogglePresentation": "recharge_presentation_mount_mismatch",

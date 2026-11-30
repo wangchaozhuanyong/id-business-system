@@ -407,40 +407,119 @@ document.addEventListener('change', event => {
     const editor = event.target.closest('.proxy-country-editor');
     editor.querySelector('[data-proxy-country-save]').disabled = !event.target.value || rechargeProxyCountryEdit.conflict;
 });
-let paymentModeVersion, paymentModeBusy = false, paymentModeLoading;
-async function loadPaymentMode() {
+let paymentModeVersion, paymentModeSaved, paymentModeBusy = false, paymentModeLoading, paymentModeFeedbackState, paymentModeBooted = false;
+function renderPaymentModeUI() {
+    const field = document.getElementById('payment-automatic');
+    const status = document.getElementById('payment-mode-status');
+    const hint = document.getElementById('payment-mode-choice-hint');
+    const switchState = document.getElementById('payment-mode-switch-state');
+    const feedback = document.getElementById('payment-mode-feedback');
+    const saveLabel = document.getElementById('payment-mode-save-label');
+    if (!field || !status) return;
+    if (saveLabel) saveLabel.textContent = paymentModeBusy ? '正在保存…' : '保存付款模式';
+    if (typeof paymentModeSaved === 'boolean') {
+        const dirty = field.checked !== paymentModeSaved;
+        status.textContent = paymentModeSaved ? '新单自动付款' : '逐单人工确认';
+        status.dataset.mode = paymentModeSaved ? 'automatic' : 'manual';
+        if (switchState) {
+            switchState.textContent = field.checked ? '自动付款' : '人工确认';
+            switchState.dataset.checked = String(field.checked);
+        }
+        if (hint) {
+            hint.dataset.dirty = String(dirty);
+            hint.textContent = dirty
+                ? (field.checked ? '已选开启，保存后对新受理订单自动付款' : '已选关闭，保存后新单及未完成待办均逐单人工确认')
+                : (paymentModeSaved ? '已与当前生效配置同步，新受理充值将自动付款' : '已与当前生效配置同步，付款前由超级管理员逐单确认');
+        }
+        if (feedback) {
+            const state = paymentModeFeedbackState || (dirty ? { text: '有未保存更改', tone: 'warning' } : null);
+            feedback.textContent = state?.text || '';
+            if (state?.tone) feedback.dataset.tone = state.tone;
+            else feedback.removeAttribute('data-tone');
+            feedback.setAttribute('role', state?.tone === 'error' ? 'alert' : 'status');
+        }
+    } else if (feedback) {
+        feedback.textContent = paymentModeFeedbackState?.text || '';
+        if (paymentModeFeedbackState?.tone) feedback.dataset.tone = paymentModeFeedbackState.tone;
+        else feedback.removeAttribute('data-tone');
+        feedback.setAttribute('role', paymentModeFeedbackState?.tone === 'error' ? 'alert' : 'status');
+    }
+}
+async function loadPaymentMode({ preserveFeedback = false, keepDraft = false } = {}) {
     if (paymentModeLoading) return paymentModeLoading;
     const field = document.getElementById('payment-automatic'), save = document.getElementById('payment-mode-save');
     if (!field) return;
+    const previousDraft = keepDraft && typeof paymentModeSaved === 'boolean' && field.checked !== paymentModeSaved
+        ? field.checked : undefined;
+    if (!preserveFeedback) paymentModeFeedbackState = undefined;
     paymentModeLoading = (async () => {
         field.disabled = save.disabled = true;
         try {
             const reply = await authFetch('/api/admin/payment-approvals/mode');
-            if (!reply.ok) throw new Error();
-            const mode = await reply.json();
-            if (typeof mode.automatic !== 'boolean' || !Number.isSafeInteger(mode.version)) throw new Error();
-            field.checked = mode.automatic;
+            const mode = await reply.json().catch(() => null);
+            if (!reply.ok) throw Object.assign(new Error(mode?.message || ''), { status: reply.status });
+            if (!mode || typeof mode.automatic !== 'boolean' || !Number.isSafeInteger(mode.version)) throw new Error();
+            paymentModeSaved = mode.automatic;
             paymentModeVersion = mode.version;
-            document.getElementById('payment-mode-status').textContent = mode.automatic ? '新单自动付款' : '逐单人工确认';
+            field.checked = previousDraft !== undefined ? previousDraft : mode.automatic;
             field.disabled = save.disabled = false;
-        } catch { document.getElementById('payment-mode-status').textContent = '暂时无法核对付款模式，请重新打开系统配置。'; }
+            renderPaymentModeUI();
+        } catch (error) {
+            const denied = error?.status === 403;
+            const status = document.getElementById('payment-mode-status');
+            const hint = document.getElementById('payment-mode-choice-hint');
+            const switchState = document.getElementById('payment-mode-switch-state');
+            paymentModeSaved = undefined;
+            if (status) {
+                status.textContent = denied ? '仅超级管理员可配置' : '暂时无法核对付款模式，请重新打开系统配置。';
+                status.dataset.mode = 'error';
+            }
+            if (hint) {
+                hint.dataset.dirty = 'false';
+                hint.textContent = denied ? '当前登录账号无超级管理员权限，无法查看或修改此项。' : '未能读取当前付款配置，请刷新页面或重新打开系统配置。';
+            }
+            if (switchState) {
+                switchState.textContent = '不可用';
+                delete switchState.dataset.checked;
+            }
+            renderPaymentModeUI();
+        }
     })().finally(() => { paymentModeLoading = undefined; });
     return paymentModeLoading;
 }
 async function savePaymentMode() {
     const field = document.getElementById('payment-automatic'), save = document.getElementById('payment-mode-save');
     if (paymentModeBusy || field.disabled) return;
+    const targetAutomatic = field.checked;
     paymentModeBusy = field.disabled = save.disabled = true;
+    paymentModeFeedbackState = { text: '正在保存付款模式…', tone: 'neutral' };
+    renderPaymentModeUI();
     try {
         const reply = await authFetch('/api/admin/payment-approvals/mode', { method: 'PUT',
-            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ automatic: field.checked, version: paymentModeVersion }) });
-        if (!reply.ok) throw new Error(reply.status === 409 ? '模式已被修改，请核对最新配置。' : '保存未确认，请核对最新配置。');
-        showMessage('付款模式已保存', 'success');
-    } catch (error) { showMessage(error.message, 'error'); }
-    finally { await loadPaymentMode(); paymentModeBusy = false; }
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ automatic: targetAutomatic, version: paymentModeVersion }) });
+        const payload = await reply.json().catch(() => null);
+        if (!reply.ok) throw new Error(reply.status === 409 ? '模式已被修改，请核对最新配置。' : (payload?.message || '保存未确认，请核对最新配置。'));
+        const savedLabel = (payload && typeof payload.automatic === 'boolean' ? payload.automatic : targetAutomatic)
+            ? '新单自动付款' : '逐单人工确认';
+        paymentModeFeedbackState = { text: '已保存：' + savedLabel, tone: 'success' };
+        showMessage('已保存：' + savedLabel, 'success');
+    } catch (error) {
+        paymentModeFeedbackState = { text: error.message || '保存未确认，请核对最新配置。', tone: 'error' };
+        showMessage(paymentModeFeedbackState.text, 'error');
+    } finally {
+        await loadPaymentMode({ preserveFeedback: true });
+        paymentModeBusy = false;
+        renderPaymentModeUI();
+    }
 }
+document.addEventListener('change', event => {
+    if (event.target?.id !== 'payment-automatic' || paymentModeBusy) return;
+    paymentModeFeedbackState = undefined;
+    renderPaymentModeUI();
+});
 const originalRoutingLoadRegion = loadRegionConfig;
 loadRegionConfig = async function () {
+    paymentModeBooted = true;
     void loadPaymentMode();
     await originalRoutingLoadRegion();
     try { await loadRechargeRouting(); }
@@ -469,6 +548,9 @@ const originalRoutingSwitchPage = switchPage;
 switchPage = function (page, item) {
     if (page !== 'checkout_debug' && (checkoutServerCheck || checkoutServerObservation || checkoutServerNotice))
         resetCheckoutServerDiagnostic();
+    if (page === 'config' && paymentModeBooted && !paymentModeBusy &&
+        !document.getElementById('config')?.classList.contains('active'))
+        void loadPaymentMode({ keepDraft: true });
     return originalRoutingSwitchPage(page, item);
 };
 window.idRechargeClearTransient = resetCheckoutServerDiagnostic;
