@@ -567,6 +567,7 @@ async function launchOwnedBrowser({
   proxyUrl = '',
   token = '',
   deviceId = '',
+  accountId = '',
   customArgs = [],
   headless = process.env.NATIVE_BROWSER_HEADLESS === '1' || (process.platform === 'linux' && !process.env.DISPLAY),
   windowSize = '1520,960',
@@ -704,6 +705,19 @@ async function launchOwnedBrowser({
       value: deviceId,
       url: 'https://chatgpt.com/',
       httpOnly: false,
+      secure: true,
+      sameSite: 'Lax'
+    });
+  }
+
+  // 参考自动充值 session-auth.js：_account 是前端判断当前登录账号的依据，
+  // 缺失时页面显示未登录。与 session-token、oai-did 一起注入。
+  if (accountId) {
+    cookiesToSet.push({
+      name: '_account',
+      value: accountId,
+      url: 'https://chatgpt.com/',
+      httpOnly: true,
       secure: true,
       sameSite: 'Lax'
     });
