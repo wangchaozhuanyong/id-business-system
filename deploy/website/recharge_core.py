@@ -92,9 +92,11 @@ def ready_native(sha, image, expected_mounts):
                     sources = json.loads(run(["docker", "exec", state["id"], "node", "--input-type=module",
                                               "-e", script], timeout=30))
                     require(sources.get("revision") == PINNED_UPSTREAM and sources.get("files") == 203 and
-                            sources.get("originalFiles") == 194 and
+                            sources.get("originalFiles") == 193 and
                             sources.get("plusTrialFiles") == ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'] and sources.get("retryFiles") == ["server.js"] and
-                            sources.get("paymentApprovalFiles") == ["payment-retry.js", "server.js", "stripe-payment.js"],
+                            sources.get("paymentApprovalFiles") == ["payment-retry.js", "server.js", "stripe-payment.js"] and
+                            sources.get("submitWaitFiles") == ["stripe-payment.js"] and
+                            sources.get("sessionRefreshFiles") == ["index.js", "mysql-store.js", "server.js", "session-auth.js"],
                             "running_native_sources_mismatch")
                     return state
         except ContainerMetadataError as error:
