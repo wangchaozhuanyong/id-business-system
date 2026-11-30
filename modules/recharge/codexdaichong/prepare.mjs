@@ -19,6 +19,8 @@ const providerRetirementFiles = ['mysql-store.js', 'server.js'];
 const cardPlanPatch = new URL('./card-plans/upstream-card-plans.patch', import.meta.url);
 const cardPlanFiles = ['mysql-store.js', 'payment-retry.js', 'server.js'];
 const plusTrialPatch = new URL('./plus-trial/upstream-plus-trial.patch', import.meta.url);
+const submitWaitPatch = new URL('./submit-wait/upstream-submit-wait.patch', import.meta.url);
+const submitWaitFiles = ['stripe-payment.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const retryFiles = ['server.js'];
@@ -105,6 +107,20 @@ async function approvedPlusTrial(routing) {
   return manifest;
 }
 
+async function approvedSubmitWait(payment) {
+  const manifest = JSON.parse(await readFile(new URL('./submit-wait/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(submitWaitPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(submitWaitFiles) ||
+      JSON.stringify(names) !== JSON.stringify(submitWaitFiles) ||
+      // 提交按钮等待逻辑接在付款前确认补丁之后，stripe-payment.js 的基准就是该补丁的输出。
+      manifest.files['stripe-payment.js'].original !== payment.files['stripe-payment.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('提交按钮等待补丁与审查清单不符');
+  return manifest;
+}
+
 async function verifyPatchPreimage(directory, manifest) {
   for (const [name, expected] of Object.entries(manifest.files)) {
     const file = resolve(directory, name), stat = await lstat(file);
@@ -154,6 +170,11 @@ export async function applyApprovedRechargeRouting(directory) {
   await verifyPatchPreimage(directory, payment);
   await exec('git', [...args, '--check', fileURLToPath(paymentPatch)], { cwd: directory });
   await exec('git', [...args, fileURLToPath(paymentPatch)], { cwd: directory });
+  const submitWait = await approvedSubmitWait(payment);
+  await verifyPatchPreimage(directory, submitWait);
+  const submitWaitPath = fileURLToPath(submitWaitPatch);
+  await exec('git', [...args, '--check', submitWaitPath], { cwd: directory });
+  await exec('git', [...args, submitWaitPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -200,6 +221,7 @@ export async function verifyCodexdaichongSource(directory) {
   const plusTrial = await approvedPlusTrial(routing);
   const retry = await approvedRetry(cardPlans);
   const payment = await approvedPayment(retry, plusTrial, cardPlans);
+  const submitWait = await approvedSubmitWait(payment);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -222,7 +244,10 @@ export async function verifyCodexdaichongSource(directory) {
     const afterPlusTrial = plusTrialFile?.approved || afterCardPlans;
     const retryFile = retry.files[name];
     if (retryFile && retryFile.original !== afterPlusTrial) throw new Error('失败重试补丁基准不符：' + name);
-    const expected = payment.files[name]?.approved || retryFile?.approved || afterPlusTrial;
+    const submitWaitFile = submitWait.files[name];
+    if (submitWaitFile && submitWaitFile.original !== payment.files[name]?.approved)
+      throw new Error('提交按钮等待补丁基准不符：' + name);
+    const expected = submitWaitFile?.approved || payment.files[name]?.approved || retryFile?.approved || afterPlusTrial;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -247,7 +272,8 @@ export async function verifyCodexdaichongSource(directory) {
     routingPatchSha256: routing.patchSha256, providerRetirementFiles: [...providerRetirementFiles],
     providerRetirementPatchSha256: retirement.patchSha256, cardPlanFiles: [...cardPlanFiles],
     cardPlanPatchSha256: cardPlans.patchSha256, plusTrialFiles: [...plusTrialFiles], retryFiles: [...retryFiles],
-    plusTrialPatchSha256: plusTrial.patchSha256, retryPatchSha256: retry.patchSha256 };
+    plusTrialPatchSha256: plusTrial.patchSha256, retryPatchSha256: retry.patchSha256,
+    submitWaitFiles: [...submitWaitFiles], submitWaitPatchSha256: submitWait.patchSha256 };
 }
 
 export async function prepareCodexdaichong(outputDir = resolve(runtimeRoot, 'codexdaichong')) {

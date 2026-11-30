@@ -1,0 +1,63 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 0c55f5e..08f1bff 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -2599,6 +2599,46 @@ async function clickCheckoutSubmitButton(page, approvalCard) {
+     });
+     await page.waitForTimeout(400);
+ 
++    // 提交按钮经常先以 disabled 渲染，Stripe 完成校验后才变可用；直接跳过会误报
++    // 「无法找到提交/支付按钮」。等待期间轻触支付 iframe 内的输入框，促使校验完成。
++    const nudgeStripeInputs = async () => {
++        if (typeof page.frames !== 'function') return;
++        for (const frame of page.frames()) {
++            if (frame === page.mainFrame()) continue;
++            try {
++                const inputs = frame.locator('input');
++                const count = await inputs.count();
++                for (let i = 0; i < count; i += 1) {
++                    const el = inputs.nth(i);
++                    if (!(await el.isVisible({ timeout: 150 }).catch(() => false))) continue;
++                    await el.focus({ timeout: 400 }).catch(() => { });
++                    await el.blur({ timeout: 400 }).catch(() => { });
++                }
++            } catch (_) { /* next frame */ }
++        }
++    };
++
++    const waitForSubmitEnabled = async (target, label, timeoutMs = 15000) => {
++        const readAriaDisabled = async () => {
++            if (typeof target.getAttribute !== 'function') return null;
++            try { return await target.getAttribute('aria-disabled'); } catch (_) { return null; }
++        };
++        const blocked = async () => (await target.isDisabled().catch(() => false)) ||
++            (await readAriaDisabled()) === 'true';
++        if (!(await blocked())) return true;
++        const deadline = Date.now() + timeoutMs;
++        let ticks = 0;
++        while (Date.now() < deadline) {
++            await page.waitForTimeout(500);
++            if (!(await blocked())) {
++                console.log(`[Stripe] ✅ 提交按钮已可用 (${label})`);
++                return true;
++            }
++            if (++ticks % 6 === 0) await nudgeStripeInputs();
++        }
++        return false;
++    };
++
+     const tryClick = async (locator, label) => {
+         let atBoundary = false, dispatched = false;
+         try {
+@@ -2606,8 +2646,9 @@ async function clickCheckoutSubmitButton(page, approvalCard) {
+             if (!(await target.isVisible({ timeout: 2000 }).catch(() => false))) {
+                 return false;
+             }
+-            if (await target.isDisabled().catch(() => false)) {
+-                console.log(`[Stripe] ⚠️ 提交按钮暂不可用 (${label})`);
++            if (!(await waitForSubmitEnabled(target, label))) {
++                const html = await target.evaluate((el) => el.outerHTML.slice(0, 240)).catch(() => '');
++                console.log(`[Stripe] ⚠️ 提交按钮暂不可用 (${label}) ${html}`);
+                 return false;
+             }
+             await target.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
