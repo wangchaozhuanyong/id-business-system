@@ -127,7 +127,8 @@ async function activationTrace(source, analyses, integrated, failReselect = fals
     markCdkUnused: async () => { trace.push(['release-code']); },
     resetCdkFailure: async () => { trace.push(['reset-code']); },
     resetActivationAttemptFailure: async () => {},
-    recordCdkFailure: async () => false
+    recordCdkFailure: async () => false,
+    releaseActivationAccountLock: async () => false
   };
   const routing = {
     nextAttempt: async accepted => {
@@ -149,6 +150,7 @@ async function activationTrace(source, analyses, integrated, failReselect = fals
     process: { env: {} }, console: { error: (...values) => failures.push(String(values[1])), warn() {} },
     store: nativeStore, MAX_PROCESS_ATTEMPTS: 3,
     extractEmailFromSession: () => 'fixture@example.test', getActivationAccountKey: () => 'synthetic-account',
+    accountSerializer: { release: () => false },
     requireReadablePlanType: value => value, getRechargeRouting: async () => routing,
     normalizeTaskProgress: value => value, broadcastToTask() {}, logTask() {},
     buildHcaptchaEnvFromConfig: () => ({ env: {} }),
