@@ -1168,7 +1168,13 @@ def release_with_manual_workspace(plan):
     expected = website_release_dropin(old, base, ops / "run-app")
     if plan.get("externalEvents"):
         expected = wire_event_credential(expected)
-    installed = manual_host_command("install", release, image)["started"]
+    try:
+        installed = manual_host_command("install", release, image)["started"]
+    except ReleaseError as error:
+        # 已安装旧版 broker 时 install 会拒绝；走受控升级（停旧 broker、写新文件、重启验证）。
+        if "different_broker_release_active" not in str(error):
+            raise
+        installed = manual_host_command("upgrade", release, image)["started"]
     try:
         require(manual_host_command("smoke", release, image).get("renewalLifecycleVerified") is True,
                 "renewal_workspace_lifecycle_not_verified")
