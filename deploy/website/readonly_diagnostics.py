@@ -29,6 +29,12 @@ if [ -n "__TASK_FILTER__" ]; then
 fi
 echo '=== APP LOG: manual recharge / cookie lines ==='
 docker logs --since 12h id-business-independent-app 2>&1 | grep -E '手动充值|登录自检|sessionCheck|未登录' | tail -60
+echo '=== BROWSER POOL ERRORS (24h, with context) ==='
+docker logs --since 24h id-business-independent-recharge-native 2>&1 | grep -A12 'BrowserPool' | tail -160
+echo '=== BROWSER POOL PROFILE / SHM ==='
+docker exec id-business-independent-recharge-native sh -c 'id; df -h /dev/shm; ls -ld /candidate/.runtime/codexdaichong/data/browser-pool /candidate/.runtime/codexdaichong/data/browser-pool/slot-0 2>&1; ls -l /candidate/.runtime/codexdaichong/data/browser-pool 2>&1 | head -12' 2>&1 | tail -25
+echo '=== CHROMIUM PROBE ==='
+docker exec id-business-independent-recharge-native sh -c 'ls -1 /root/.cache/ms-playwright 2>/dev/null || ls -1 /ms-playwright 2>/dev/null || echo no-playwright-dir' 2>&1 | tail -8
 echo '=== ADAPTER LOG TAIL ==='
 docker logs --tail 80 id-business-independent-recharge 2>&1 | tail -60
 echo '=== DISK ==='
