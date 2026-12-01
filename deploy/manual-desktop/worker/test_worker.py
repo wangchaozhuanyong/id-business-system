@@ -181,6 +181,12 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([spec['name'] for spec in worker.session_cookie_specs(short)],
                          ['__Secure-next-auth.session-token'])
 
+    def test_browser_locale_and_timezone_follow_the_selected_region(self):
+        self.assertEqual(worker.workspace_region(None), ('en-US', 'UTC'))
+        self.assertIn('--lang=en-PH', worker.browser_command(locale='en-PH'))
+        self.assertEqual(worker.REGION_LOCALE['PH'], ('en-PH', 'Asia/Manila'))
+        self.assertEqual(worker.REGION_LOCALE['EG'], ('en-US', 'Africa/Cairo'))
+
     def test_gui_listens_only_on_private_unix_socket_and_disables_clipboard(self):
         args = worker.display_command(Path("rfb.sock"))
         for flag, value in (("-rfbport", "-1"), ("-rfbunixmode", "0600"), ("-nolisten", "tcp"),

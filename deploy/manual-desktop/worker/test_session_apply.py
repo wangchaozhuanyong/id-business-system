@@ -28,6 +28,10 @@ class SessionApplyTest(unittest.TestCase):
         self.assertTrue(session_apply.apply_workspace_session(proof))
         methods = [call[0] for call in proof.calls]
         self.assertEqual(methods[:3], ['Target.createTarget', 'Target.attachToTarget', 'Network.enable'])
+        self.assertIn('Page.addScriptToEvaluateOnNewDocument', methods)
+        self.assertLess(methods.index('Page.addScriptToEvaluateOnNewDocument'), methods.index('Page.navigate'))
+        diagnostic = next(call for call in proof.calls if call[0] == 'Page.addScriptToEvaluateOnNewDocument')
+        self.assertIn('Checkout could not be completed', diagnostic[1]['source'])
         self.assertIn('Network.setCookie', methods)
         self.assertLess(max(index for index, name in enumerate(methods) if name == 'Network.setCookie'),
                         methods.index('Page.navigate'))

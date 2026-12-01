@@ -101,7 +101,7 @@ def display_command(socket_path, shared=False):
     ]
 
 
-def browser_command(proxy_port=None, verify_first=False):
+def browser_command(proxy_port=None, verify_first=False, locale=None):
     # A startup URL on subsequent launches would add a tab to the restored session.
     args = [
         "/usr/lib/chromium/chromium", "--ozone-platform=x11", "--user-data-dir=/profile",
@@ -109,6 +109,8 @@ def browser_command(proxy_port=None, verify_first=False):
         "--no-first-run", "--no-default-browser-check",
         "--start-maximized",
     ]
+    if locale:
+        args.append("--lang=" + locale)
     if proxy_port is not None:
         if not 1 <= proxy_port <= 65535:
             raise RuntimeError("充值工作区代理不可用")
@@ -255,13 +257,29 @@ class BrowserProof:
         apply_workspace_session(self)
 
 
+REGION_LOCALE = {
+    "PH": ("en-PH", "Asia/Manila"),
+    "EG": ("en-US", "Africa/Cairo"),
+    "US": ("en-US", "America/New_York"),
+}
+
+
+def workspace_region(port):
+    """与自动代充 region-config 对齐：浏览器语言和时区跟随所选线路国家。"""
+    if isinstance(port, BrowserProof):
+        country = str((port.config or {}).get("expectedCountry") or "").upper()
+        return REGION_LOCALE.get(country, ("en-US", "UTC"))
+    return ("en-US", "UTC")
+
+
 def run_desktop(private_tmp, proxy_port=None, report_ready=None):
     auth = private_tmp / "Xauthority"
     auth.touch(mode=0o600)
+    locale, timezone = workspace_region(proxy_port)
     env = {
         "PATH": "/usr/bin:/bin", "HOME": str(PROFILE), "USER": "workspace",
         "LANG": "C.UTF-8", "DISPLAY": DISPLAY, "XAUTHORITY": str(auth),
-        "XDG_RUNTIME_DIR": str(private_tmp),
+        "XDG_RUNTIME_DIR": str(private_tmp), "TZ": timezone,
     }
     subprocess.run(
         ["/usr/bin/xauth", "-f", str(auth), "source", "-"],
@@ -326,7 +344,7 @@ def run_desktop(private_tmp, proxy_port=None, report_ready=None):
             return
         start(["/usr/bin/matchbox-window-manager", "-use_titlebar", "no"], signal.SIGTERM)
         if isinstance(proxy_port, BrowserProof):
-            browser = proxy_port.start(browser_command(proxy_port.proxy.port, verify_first=True), env, cleanup)
+            browser = proxy_port.start(browser_command(proxy_port.proxy.port, verify_first=True, locale=locale), env, cleanup)
             children.append(browser)
             cleanup.callback(stop_process, browser, signal.SIGINT)
             try:
@@ -335,7 +353,7 @@ def run_desktop(private_tmp, proxy_port=None, report_ready=None):
             except (OSError, KeyError, ValueError, TimeoutError):
                 raise RuntimeError('浏览器实际出口与测速结果不匹配或无法核实') from None
         else:
-            browser = start(browser_command(proxy_port), signal.SIGINT)
+            browser = start(browser_command(proxy_port, locale=locale), signal.SIGINT)
         if not wait_ready(has_window):
             return
         if stat.S_IMODE(STAGING_SOCKET.lstat().st_mode) != 0o600:
