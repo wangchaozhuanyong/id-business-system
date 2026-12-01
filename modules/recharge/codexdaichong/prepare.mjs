@@ -23,6 +23,8 @@ const submitWaitPatch = new URL('./submit-wait/upstream-submit-wait.patch', impo
 const submitWaitFiles = ['stripe-payment.js'];
 const fastCheckoutPatch = new URL('./fast-checkout/upstream-fast-checkout.patch', import.meta.url);
 const fastCheckoutFiles = ['stripe-payment.js'];
+const apiPageFetchPatch = new URL('./api-page-fetch/upstream-api-page-fetch.patch', import.meta.url);
+const apiPageFetchFiles = ['chatgpt.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -125,6 +127,20 @@ async function approvedSubmitWait(payment) {
   return manifest;
 }
 
+async function approvedApiPageFetch(plusTrial) {
+  const manifest = JSON.parse(await readFile(new URL('./api-page-fetch/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(apiPageFetchPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(apiPageFetchFiles) ||
+      JSON.stringify(names) !== JSON.stringify(apiPageFetchFiles) ||
+      // 建单请求改走页面内 fetch，基准是 0 元试用补丁输出。
+      manifest.files['chatgpt.js'].original !== plusTrial.files['chatgpt.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('API 页面建单补丁与审查清单不符');
+  return manifest;
+}
+
 async function approvedFastCheckout(submitWait) {
   const manifest = JSON.parse(await readFile(new URL('./fast-checkout/manifest.json', import.meta.url), 'utf8'));
   const patch = await readFile(fastCheckoutPatch);
@@ -203,6 +219,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const plusTrialPath = fileURLToPath(plusTrialPatch);
   await exec('git', [...args, '--check', plusTrialPath], { cwd: directory });
   await exec('git', [...args, plusTrialPath], { cwd: directory });
+  const apiPageFetch = await approvedApiPageFetch(plusTrial);
+  await verifyPatchPreimage(directory, apiPageFetch);
+  const apiPageFetchPath = fileURLToPath(apiPageFetchPatch);
+  await exec('git', [...args, '--check', apiPageFetchPath], { cwd: directory });
+  await exec('git', [...args, apiPageFetchPath], { cwd: directory });
   const retry = await approvedRetry(cardPlans);
   await verifyPatchPreimage(directory, retry);
   const retryPath = fileURLToPath(retryPatch);
@@ -271,6 +292,7 @@ export async function verifyCodexdaichongSource(directory) {
   const retirement = await approvedProviderRetirement(returns);
   const cardPlans = await approvedCardPlans(retirement);
   const plusTrial = await approvedPlusTrial(routing);
+  const apiPageFetch = await approvedApiPageFetch(plusTrial);
   const retry = await approvedRetry(cardPlans);
   const payment = await approvedPayment(retry, plusTrial, cardPlans);
   const submitWait = await approvedSubmitWait(payment);
@@ -296,9 +318,13 @@ export async function verifyCodexdaichongSource(directory) {
     const plusTrialFile = plusTrial.files[name];
     if (plusTrialFile && plusTrialFile.original !== afterCardPlans) throw new Error('0 元试用补丁基准不符：' + name);
     const afterPlusTrial = plusTrialFile?.approved || afterCardPlans;
+    const apiPageFetchFile = apiPageFetch.files[name];
+    if (apiPageFetchFile && apiPageFetchFile.original !== afterPlusTrial)
+      throw new Error('API 页面建单补丁基准不符：' + name);
+    const afterApiPageFetch = apiPageFetchFile?.approved || afterPlusTrial;
     const retryFile = retry.files[name];
-    if (retryFile && retryFile.original !== afterPlusTrial) throw new Error('失败重试补丁基准不符：' + name);
-    const afterRetry = retryFile?.approved || afterPlusTrial;
+    if (retryFile && retryFile.original !== afterApiPageFetch) throw new Error('失败重试补丁基准不符：' + name);
+    const afterRetry = retryFile?.approved || afterApiPageFetch;
     const afterPayment = payment.files[name]?.approved || afterRetry;
     const submitWaitFile = submitWait.files[name];
     if (submitWaitFile && submitWaitFile.original !== afterPayment)
@@ -340,6 +366,7 @@ export async function verifyCodexdaichongSource(directory) {
     plusTrialPatchSha256: plusTrial.patchSha256, retryPatchSha256: retry.patchSha256,
     submitWaitFiles: [...submitWaitFiles], submitWaitPatchSha256: submitWait.patchSha256,
     fastCheckoutFiles: [...fastCheckoutFiles], fastCheckoutPatchSha256: fastCheckout.patchSha256,
+    apiPageFetchFiles: [...apiPageFetchFiles], apiPageFetchPatchSha256: apiPageFetch.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 

@@ -1,0 +1,10 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "1b8f050a1622f374429ab16136f5c25d6b522567136488f729ba2c50b9e3fe89",
+  "files": {
+    "chatgpt.js": {
+      "original": "5ea9f8833ecfcf1d0bba2b57aac24bedf205687a",
+      "approved": "f8e7b26ee9a8a34c0c6d81aa8f4fa83a579fabb0"
+    }
+  }
+}

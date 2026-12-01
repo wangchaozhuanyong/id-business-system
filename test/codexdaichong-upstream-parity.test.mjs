@@ -31,13 +31,15 @@ before(async () => {
   beforeApproval = join(fixture, 'before-payment-approval');
   await mkdir(beforeApproval);
   for (const name of ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js',
-    'payment-retry.js', 'stripe-payment.js'])
+    'payment-retry.js', 'stripe-payment.js', 'chatgpt.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
-  // prepared 已含会话补丁与提交等待补丁；按相反顺序逐层逆向，才能得到 payment-approval 的输入。
+  // prepared 已含会话补丁、提交等待、结账提速与 API 页面建单补丁；按相反顺序逐层逆向。
   const sessionPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/session/upstream-session-refresh.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', sessionPatch], { cwd: beforeApproval });
   const fastCheckoutPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/fast-checkout/upstream-fast-checkout.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', fastCheckoutPatch], { cwd: beforeApproval });
+  const apiPageFetchPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/api-page-fetch/upstream-api-page-fetch.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', apiPageFetchPatch], { cwd: beforeApproval });
   const submitWaitPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/submit-wait/upstream-submit-wait.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', submitWaitPatch], { cwd: beforeApproval });
   const approvalPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/payment-approval/upstream-payment-approval.patch', import.meta.url));
