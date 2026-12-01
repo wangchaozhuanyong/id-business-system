@@ -1,0 +1,64 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 08f1bff..277ec41 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -602,7 +602,7 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+ 
+         // 等待账单地址区域出现（chatgpt.com/checkout 在填完卡号后才会展示）
+         console.log('[Stripe] Step 5: 等待账单地址表单出现...');
+-        await waitForBillingFields(page, 25000);
++        await waitForBillingFields(page, 8000);
+         await page.waitForTimeout(1200);
+ 
+         holderName = generateRandomName();
+@@ -1127,8 +1127,10 @@ async function waitForBillingFields(page, timeout = 20000) {
+     const attachedSelectors = [
+         '#billingAddress-countryInput',
+         'select[name="country"]',
++        'select[name*="country" i]',
+         '#billingAddress-administrativeAreaInput',
+-        'select[name="administrativeArea"]'
++        'select[name="administrativeArea"]',
++        'select[name*="administrativeArea" i]'
+     ];
+     const visibleSelectors = [
+         '#billingAddress-nameInput',
+@@ -1136,6 +1138,8 @@ async function waitForBillingFields(page, timeout = 20000) {
+         'input[name="addressLine1"]',
+         'input[autocomplete="billing address-line1"]',
+         'input[autocomplete="address-line1"]',
++        'input[autocomplete*="address"]',
++        'input[name*="address" i]',
+         '#billingAddressLine1'
+     ];
+     const deadline = Date.now() + timeout;
+@@ -1890,10 +1894,12 @@ async function selectBillingCountry(page, optionLabels) {
+             return false;
+         }
+     })();
+-    const timed = new Promise((resolve) => setTimeout(() => {
++    let countryTimer;
++    const timed = new Promise((resolve) => { countryTimer = setTimeout(() => {
+         console.log('  [Stripe] ⚠️ 选择国家超时（25s），继续填后续字段');
+         resolve(false);
+-    }, 25000));
++    }, 25000); });
++    attempt.finally(() => clearTimeout(countryTimer));
+     return Promise.race([attempt, timed]);
+ }
+ async function selectBillingState(page, stateFullName, stateRaw) {
+@@ -1938,10 +1944,12 @@ async function selectBillingState(page, stateFullName, stateRaw) {
+             return false;
+         }
+     })();
+-    const timed = new Promise((resolve) => setTimeout(() => {
++    let stateTimer;
++    const timed = new Promise((resolve) => { stateTimer = setTimeout(() => {
+         console.log('  [Stripe] ⚠️ 选择州超时（20s），继续后续步骤');
+         resolve(false);
+-    }, 20000));
++    }, 20000); });
++    attempt.finally(() => clearTimeout(stateTimer));
+     return Promise.race([attempt, timed]);
+ }
+ async function locateOpenAiBillingHeading(page) {

@@ -36,6 +36,8 @@ before(async () => {
   // prepared 已含会话补丁与提交等待补丁；按相反顺序逐层逆向，才能得到 payment-approval 的输入。
   const sessionPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/session/upstream-session-refresh.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', sessionPatch], { cwd: beforeApproval });
+  const fastCheckoutPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/fast-checkout/upstream-fast-checkout.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', fastCheckoutPatch], { cwd: beforeApproval });
   const submitWaitPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/submit-wait/upstream-submit-wait.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', submitWaitPatch], { cwd: beforeApproval });
   const approvalPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/payment-approval/upstream-payment-approval.patch', import.meta.url));
