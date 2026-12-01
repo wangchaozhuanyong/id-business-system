@@ -9,6 +9,7 @@ class FakeProof:
 
     def __init__(self, session):
         self.session = session
+        self.config = {'expectedCountry': 'PH'}
         self.startup_target = 'old-target'
         self.lock = threading.Lock()
         self.calls = []
@@ -32,6 +33,8 @@ class SessionApplyTest(unittest.TestCase):
         self.assertLess(methods.index('Page.addScriptToEvaluateOnNewDocument'), methods.index('Page.navigate'))
         diagnostic = next(call for call in proof.calls if call[0] == 'Page.addScriptToEvaluateOnNewDocument')
         self.assertIn('Checkout could not be completed', diagnostic[1]['source'])
+        self.assertIn('"PH"', diagnostic[1]['source'])
+        self.assertIn('PHP', diagnostic[1]['source'])
         self.assertIn('Network.setCookie', methods)
         self.assertLess(max(index for index, name in enumerate(methods) if name == 'Network.setCookie'),
                         methods.index('Page.navigate'))
