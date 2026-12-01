@@ -97,3 +97,8 @@
 - `index.js` 只增加任务结束前的会话回写：关闭 context 前读取 storageState，按域过滤后把最新 Cookie 与拼回的 sessionToken 写回当前任务的 `task_logs.session_payload`；逻辑在 `session-writeback.cjs` 并按摘要核验，失败不改任务结果。
 - `server.js` 增加账号串行：进程内串行器 + 数据库锁。同一账号 ID（优先）或邮箱同时只允许一个自动充值任务，在占用 CDK 之前抢占，被占用时返回 409 `account_task_running`；任务 `finally` 按 `jobKey` 释放，迟到的旧任务不能释放新任务。串行器在 `account-serializer.cjs` 按摘要核验；`mysql-store.js` 在 `ensureReady()` 幂等创建 `activation_account_locks`（45 分钟 TTL，过期自动回收）。锁表不可用时回退为进程内串行，不阻断业务。
 - 203 份上游文件继续全量核验：193 份完全不变，10 份按既有六份补丁加本次会话补丁的精确哈希串联核验。自动代充修复已随 `619f1d94` 上线；手动充值工作区需用新 main SHA 单独发布（`include_manual_workspace` + `include_recharge_adapter`），不能与 `include_recharge_core` 同批，也不能复用已在线 SHA。
+
+## 2026-12-01 线上建单恢复与手动工作区容器发布
+
+- 自动代充 `api-page-fetch`（PR #1181）与 API 优先建单回退 UI（PR #1183）已随 `099fded7`（`include_recharge_core=true`，Run `46668261403`）完成线上发布。
+- 手动充值工作区 PR #1182（`deploy/manual-desktop/worker/session_apply.py` 线路与页面币种一致性检测）位于独立桌面镜像中，需以新 `main` SHA 单独触发 `include_manual_workspace=true`（保持 `include_recharge_core` 与 `include_recharge_adapter` 为 `false`）重建并切换线上容器。
