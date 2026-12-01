@@ -4,6 +4,7 @@
 便于在任意平台单测注入顺序与 Cookie 规则。
 """
 
+import json
 import time
 
 WORKSPACE_ORIGIN = "https://chatgpt.com/"
@@ -11,36 +12,73 @@ SESSION_COOKIE = "__Secure-next-auth.session-token"
 SESSION_CHUNK = 3936
 SAME_SITE_VALUES = {"Strict", "Lax", "None"}
 
-# 与自动代充 chatgpt.js 的结账判定保持一致，把失败原因直接显示在工作区页面里。
+# 与自动代充的结账判定和地区设定保持一致：既显示结账失败原因，也用页面可见的
+# 币种标记核对“线路国家”和“定价地区”是否一致，不依赖未公开接口。
 CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
 (() => {
-  const FLAGS = [
+  const EXPECTED = __EXPECTED_COUNTRY__;
+  const CURRENCY = {
+    PH: { label: 'PHP', marks: ['₱', 'PHP'] },
+    EG: { label: 'EGP', marks: ['EGP', 'E£'] },
+    US: { label: 'USD', marks: ['USD', 'US$'] }
+  };
+  const FAILURES = [
     ['Checkout could not be completed', '结账未能完成：通常是出口 IP 被风控，或出口国家与所选套餐国家不一致。请回到工作台更换线路并重新测速。'],
     ['checkout session has expired', '结账会话已过期：请返回定价页重新发起，或回工作台换线路重试。'],
     ['You already have a subscription', '该账号已有未到期订阅：不能重复购买，请核对账号或改用手动续费流程。'],
     ['Your account is not eligible', '该账号不符合当前套餐或地区条件：请确认出口 IP 国家与套餐国家一致。']
   ];
-  let shown = false;
-  const show = (text) => {
-    if (shown || !document.documentElement) return;
-    shown = true;
-    const box = document.createElement('div');
-    box.setAttribute('data-lcs-checkout-diagnostic', '1');
-    box.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483647;' +
-      'background:#1f2937;color:#fff;font:14px/1.6 system-ui,-apple-system,sans-serif;' +
-      'padding:12px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35);white-space:pre-line';
-    box.textContent = text;
-    document.documentElement.appendChild(box);
+  let failureShown = false;
+  const bar = document.createElement('div');
+  bar.setAttribute('data-lcs-region-check', '1');
+  bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483646;' +
+    'font:13px/1.5 system-ui,-apple-system,sans-serif;padding:6px 12px;color:#fff;' +
+    'background:#374151;box-shadow:0 2px 8px rgba(0,0,0,.25)';
+  const fail = document.createElement('div');
+  fail.setAttribute('data-lcs-checkout-diagnostic', '1');
+  fail.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483647;' +
+    'background:#1f2937;color:#fff;font:14px/1.6 system-ui,-apple-system,sans-serif;' +
+    'padding:12px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35);white-space:pre-line;display:none';
+  const mount = () => {
+    if (!document.documentElement) return false;
+    if (!bar.isConnected) document.documentElement.appendChild(bar);
+    if (!fail.isConnected) document.documentElement.appendChild(fail);
+    return true;
+  };
+  const paint = (text, ok) => {
+    bar.textContent = text;
+    bar.style.background = ok === true ? '#166534' : ok === false ? '#991b1b' : '#374151';
   };
   const scan = () => {
-    if (shown || !document.body) return;
+    if (!mount() || !document.body) return;
     const text = document.body.innerText || '';
-    for (const [flag, message] of FLAGS) {
-      if (text.includes(flag)) { show(message); return; }
+    if (!failureShown) {
+      for (const [flag, message] of FAILURES) {
+        if (text.includes(flag)) {
+          failureShown = true;
+          fail.textContent = message;
+          fail.style.display = 'block';
+          break;
+        }
+      }
+    }
+    if (!EXPECTED || !CURRENCY[EXPECTED]) return;
+    const expected = CURRENCY[EXPECTED];
+    const hasExpected = expected.marks.some((mark) => text.includes(mark));
+    const other = Object.entries(CURRENCY)
+      .filter(([code]) => code !== EXPECTED)
+      .find(([, item]) => item.marks.some((mark) => text.includes(mark)));
+    if (hasExpected) {
+      paint('线路 ' + EXPECTED + ' · 页面币种 ' + expected.label + ' · 一致', true);
+    } else if (other) {
+      paint('线路 ' + EXPECTED + ' · 页面币种 ' + other[1].label + ' · 不一致：请回工作台更换 ' +
+        EXPECTED + ' 线路并重新测速', false);
+    } else {
+      paint('线路 ' + EXPECTED + ' · 尚未识别页面币种（打开定价页后自动核对）', null);
     }
   };
+  setInterval(scan, 2500);
   new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
-  setInterval(scan, 3000);
 })();
 """
 
@@ -115,8 +153,10 @@ def apply_workspace_session(proof):
         page = proof.command("Target.attachToTarget", {"targetId": target, "flatten": True}, deadline)["sessionId"]
         proof.command("Network.enable", {}, deadline, page)
         # 结账失败的诊断提示要在首个文档加载前注册，否则长会话里只刷新页面看不到。
+        country = str((getattr(proof, "config", None) or {}).get("expectedCountry") or "").upper()
+        source = CHECKOUT_DIAGNOSTIC_SCRIPT.replace("__EXPECTED_COUNTRY__", json.dumps(country))
         proof.command("Page.addScriptToEvaluateOnNewDocument",
-                      {"source": CHECKOUT_DIAGNOSTIC_SCRIPT}, deadline, page)
+                      {"source": source}, deadline, page)
         # Cookies are written before the first navigation so the page opens
         # already signed in; an unusable export leaves the window on the login UI.
         for spec in session_cookie_specs(proof.session):
