@@ -38,3 +38,7 @@
 ## 正式启用条件
 
 本目录随源码提供。启用前需要在目标宿主核验 Chromium 沙箱、资料卷隔离、对宿主及内部服务的网络阻断、可用内存和额外出站流量。测试网的轻量网页无法代表实际网站的资源峰值。正式接入沿用网站的统一发布入口及回滚。停用网站接入时移除其套接字配置，保留工作区资料卷。
+
+## 结账失败诊断
+
+工作区在导航前注入诊断脚本：页面出现 `Checkout could not be completed`、`checkout session has expired`、`You already have a subscription` 或 `Your account is not eligible` 时，底部显示中文原因和“回工作台更换线路并重新测速”的建议。浏览器语言和时区跟随所选线路国家（PH：en-PH / Asia/Manila，EG：en-US / Africa/Cairo），与自动代充的地区设定保持一致。已安装旧版 broker 时，发布流程走受控升级（停旧 broker、写入新文件、重启验证），不会重建工作区资料卷。
