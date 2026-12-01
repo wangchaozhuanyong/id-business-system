@@ -84,7 +84,7 @@ def docker_arguments(role, sha, database_ip, image, native_url=None, source=None
         if source is not None:
             raise ValueError('The original engine uses its own image')
         args += ['--network', 'bridge', '--publish', '127.0.0.1:' + NATIVE_PORT + ':3000',
-                 '--shm-size', '2g', '-e', 'CHECKOUT_MODE=ui']
+                 '--shm-size', '2g']
         for directory in ['debug_screenshots', 'product_files', 'data']:
             args += ['--mount', 'type=bind,src=' + str(ROOT / 'formal/recharge-data' / directory) +
                      ',dst=/candidate/.runtime/codexdaichong/' + directory]
