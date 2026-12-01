@@ -11,6 +11,40 @@ SESSION_COOKIE = "__Secure-next-auth.session-token"
 SESSION_CHUNK = 3936
 SAME_SITE_VALUES = {"Strict", "Lax", "None"}
 
+# 与自动代充 chatgpt.js 的结账判定保持一致，把失败原因直接显示在工作区页面里。
+CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
+(() => {
+  const FLAGS = [
+    ['Checkout could not be completed', '结账未能完成：通常是出口 IP 被风控，或账号地区与当前线路不一致。请回到工作台更换线路并重新测速。'],
+    ['checkout session has expired', '结账会话已过期：请返回定价页重新发起，或回工作台换线路重试。'],
+    ['You already have a subscription', '该账号已有未到期订阅：不能重复购买，请核对账号或改用手动续费流程。'],
+    ['Your account is not eligible', '该账号不符合当前套餐或地区条件：请确认账号地区与线路国家一致。']
+  ];
+  let shown = false;
+  const show = (text) => {
+    if (shown || !document.documentElement) return;
+    shown = true;
+    const box = document.createElement('div');
+    box.setAttribute('data-lcs-checkout-diagnostic', '1');
+    box.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:2147483647;' +
+      'background:#1f2937;color:#fff;font:14px/1.6 system-ui,-apple-system,sans-serif;' +
+      'padding:12px 16px;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.35);white-space:pre-line';
+    box.textContent = text;
+    document.documentElement.appendChild(box);
+  };
+  const scan = () => {
+    if (shown || !document.body) return;
+    const text = document.body.innerText || '';
+    for (const [flag, message] of FLAGS) {
+      if (text.includes(flag)) { show(message); return; }
+    }
+  };
+  new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(scan, 3000);
+})();
+"""
+
+
 
 def cookie_spec(name, value, *, domain=None, path="/", secure=None, http_only=None,
                 same_site=None, host_only=False):
@@ -80,6 +114,9 @@ def apply_workspace_session(proof):
         target = proof.command("Target.createTarget", {"url": "about:blank"}, deadline)["targetId"]
         page = proof.command("Target.attachToTarget", {"targetId": target, "flatten": True}, deadline)["sessionId"]
         proof.command("Network.enable", {}, deadline, page)
+        # 结账失败的诊断提示要在首个文档加载前注册，否则长会话里只刷新页面看不到。
+        proof.command("Page.addScriptToEvaluateOnNewDocument",
+                      {"source": CHECKOUT_DIAGNOSTIC_SCRIPT}, deadline, page)
         # Cookies are written before the first navigation so the page opens
         # already signed in; an unusable export leaves the window on the login UI.
         for spec in session_cookie_specs(proof.session):
