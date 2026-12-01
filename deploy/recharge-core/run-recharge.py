@@ -27,6 +27,27 @@ def inspect(name):
     return json.loads(subprocess.check_output(['docker', 'inspect', name], text=True))[0]
 
 
+def clear_browser_pool_singletons(pool):
+    """A killed container leaves Chromium's process-singleton files behind.
+
+    Chromium records the previous container's hostname and pid in
+    SingletonLock/SingletonCookie. After a restart the profile looks "in use by
+    another computer" and every pooled slot exits with code 21, so the pool is
+    never available. Clearing them before the engine starts is safe: the old
+    container has already stopped.
+    """
+    if pool.is_symlink() or not pool.is_dir():
+        return
+    for slot in sorted(pool.glob('slot-*')):
+        if slot.is_symlink() or not slot.is_dir():
+            continue
+        for name in ('SingletonLock', 'SingletonCookie', 'SingletonSocket'):
+            try:
+                (slot / name).unlink()
+            except FileNotFoundError:
+                pass
+
+
 def network_proof(data, bridge, native_url, container=NATIVE, now=None):
     now = int(time.time() * 1000) if now is None else now
     payload = {'v': 1, 'nativeUrl': native_url, 'container': container,
@@ -130,6 +151,7 @@ def main():
             path = ROOT / 'formal/recharge-data' / directory
             if path.is_symlink() or not path.is_dir() or path.stat().st_mode & 0o077:
                 raise ValueError('Private runtime output directory unavailable')
+        clear_browser_pool_singletons(ROOT / 'formal/recharge-data/data/browser-pool')
     mysql = inspect(DATABASE)
     if not mysql['State']['Running']:
         raise ValueError('Database is not running')
