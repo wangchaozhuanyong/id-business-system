@@ -146,7 +146,7 @@ DEFERRED_RETRY_INPUTS = frozenset({
 RETRY_DEPLOY_SCRIPT = "deploy/website/recharge_core.py"
 NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "deploy/recharge-core/README.md", "deploy/recharge-core/canary.py", "deploy/recharge-core/health.mjs",
-    "deploy/recharge-core/cleanup_failed_task.py",
+    "deploy/recharge-core/cleanup_failed_task.py", "deploy/recharge-core/run-recharge.py",
     "deploy/recharge-core/card-plans-canary.mjs", "deploy/recharge-core/check-provider-cutover.mjs",
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/card-plan-admin.mjs",
     "modules/recharge/codexdaichong/demo-site.mjs", "modules/recharge/codexdaichong/gateway.mjs",
