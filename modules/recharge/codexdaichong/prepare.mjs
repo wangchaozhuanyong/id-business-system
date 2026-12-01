@@ -21,6 +21,8 @@ const cardPlanFiles = ['mysql-store.js', 'payment-retry.js', 'server.js'];
 const plusTrialPatch = new URL('./plus-trial/upstream-plus-trial.patch', import.meta.url);
 const submitWaitPatch = new URL('./submit-wait/upstream-submit-wait.patch', import.meta.url);
 const submitWaitFiles = ['stripe-payment.js'];
+const fastCheckoutPatch = new URL('./fast-checkout/upstream-fast-checkout.patch', import.meta.url);
+const fastCheckoutFiles = ['stripe-payment.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -123,6 +125,20 @@ async function approvedSubmitWait(payment) {
   return manifest;
 }
 
+async function approvedFastCheckout(submitWait) {
+  const manifest = JSON.parse(await readFile(new URL('./fast-checkout/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(fastCheckoutPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(fastCheckoutFiles) ||
+      JSON.stringify(names) !== JSON.stringify(fastCheckoutFiles) ||
+      // 结账提速接在提交按钮补丁之后，基准是该补丁的输出。
+      manifest.files['stripe-payment.js'].original !== submitWait.files['stripe-payment.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('结账提速补丁与审查清单不符');
+  return manifest;
+}
+
 async function approvedSessionRefresh(plusTrial, payment, cardPlans) {
   const directory = new URL('./session/', import.meta.url);
   const manifest = JSON.parse(await readFile(new URL('manifest.json', directory), 'utf8'));
@@ -201,6 +217,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const submitWaitPath = fileURLToPath(submitWaitPatch);
   await exec('git', [...args, '--check', submitWaitPath], { cwd: directory });
   await exec('git', [...args, submitWaitPath], { cwd: directory });
+  const fastCheckout = await approvedFastCheckout(submitWait);
+  await verifyPatchPreimage(directory, fastCheckout);
+  const fastCheckoutPath = fileURLToPath(fastCheckoutPatch);
+  await exec('git', [...args, '--check', fastCheckoutPath], { cwd: directory });
+  await exec('git', [...args, fastCheckoutPath], { cwd: directory });
   const sessionRefresh = await approvedSessionRefresh(plusTrial, payment, cardPlans);
   await verifyPatchPreimage(directory, sessionRefresh);
   const sessionPath = fileURLToPath(sessionPatch);
@@ -253,6 +274,7 @@ export async function verifyCodexdaichongSource(directory) {
   const retry = await approvedRetry(cardPlans);
   const payment = await approvedPayment(retry, plusTrial, cardPlans);
   const submitWait = await approvedSubmitWait(payment);
+  const fastCheckout = await approvedFastCheckout(submitWait);
   const sessionRefresh = await approvedSessionRefresh(plusTrial, payment, cardPlans);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -282,10 +304,14 @@ export async function verifyCodexdaichongSource(directory) {
     if (submitWaitFile && submitWaitFile.original !== afterPayment)
       throw new Error('提交按钮等待补丁基准不符：' + name);
     const afterSubmitWait = submitWaitFile?.approved || afterPayment;
+    const fastCheckoutFile = fastCheckout.files[name];
+    if (fastCheckoutFile && fastCheckoutFile.original !== afterSubmitWait)
+      throw new Error('结账提速补丁基准不符：' + name);
+    const afterFastCheckout = fastCheckoutFile?.approved || afterSubmitWait;
     const sessionFile = sessionRefresh.files[name];
     if (sessionFile && sessionFile.original !== afterSubmitWait)
       throw new Error('会话刷新补丁基准不符：' + name);
-    const expected = sessionFile?.approved || afterSubmitWait;
+    const expected = sessionFile?.approved || afterFastCheckout;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -313,6 +339,7 @@ export async function verifyCodexdaichongSource(directory) {
     cardPlanPatchSha256: cardPlans.patchSha256, plusTrialFiles: [...plusTrialFiles], retryFiles: [...retryFiles],
     plusTrialPatchSha256: plusTrial.patchSha256, retryPatchSha256: retry.patchSha256,
     submitWaitFiles: [...submitWaitFiles], submitWaitPatchSha256: submitWait.patchSha256,
+    fastCheckoutFiles: [...fastCheckoutFiles], fastCheckoutPatchSha256: fastCheckout.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 
