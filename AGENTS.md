@@ -96,4 +96,4 @@
 - 线上自动代充新增 `session/session-refresh.patch`，基准分别是 0 元试用补丁后的 `session-auth.js`、付款前确认补丁后的 `server.js`、银行卡套餐补丁后的 `mysql-store.js` 与原版 `index.js`。在线校验通过后采用服务端新签发的 accessToken、user 与 expires；`/api/auth/session` 与 csrf 改为真实优先、失败才回退快照；`Authorization` 只补缺失的请求头且不再注入 Stripe 托管页。该项针对“操作后自动登出”。
 - `index.js` 只增加任务结束前的会话回写：关闭 context 前读取 storageState，按域过滤后把最新 Cookie 与拼回的 sessionToken 写回当前任务的 `task_logs.session_payload`；逻辑在 `session-writeback.cjs` 并按摘要核验，失败不改任务结果。
 - `server.js` 增加账号串行：进程内串行器 + 数据库锁。同一账号 ID（优先）或邮箱同时只允许一个自动充值任务，在占用 CDK 之前抢占，被占用时返回 409 `account_task_running`；任务 `finally` 按 `jobKey` 释放，迟到的旧任务不能释放新任务。串行器在 `account-serializer.cjs` 按摘要核验；`mysql-store.js` 在 `ensureReady()` 幂等创建 `activation_account_locks`（45 分钟 TTL，过期自动回收）。锁表不可用时回退为进程内串行，不阻断业务。
-- 203 份上游文件继续全量核验：193 份完全不变，10 份按既有六份补丁加本次会话补丁的精确哈希串联核验。本次改动不提交、不推送、不部署，真实支付与发布另行授权。
+- 203 份上游文件继续全量核验：193 份完全不变，10 份按既有六份补丁加本次会话补丁的精确哈希串联核验。自动代充修复已随 `619f1d94` 上线；手动充值工作区需用新 main SHA 单独发布（`include_manual_workspace` + `include_recharge_adapter`），不能与 `include_recharge_core` 同批，也不能复用已在线 SHA。
