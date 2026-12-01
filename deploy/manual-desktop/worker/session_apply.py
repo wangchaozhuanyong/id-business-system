@@ -15,10 +15,10 @@ SAME_SITE_VALUES = {"Strict", "Lax", "None"}
 CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
 (() => {
   const FLAGS = [
-    ['Checkout could not be completed', '结账未能完成：通常是出口 IP 被风控，或账号地区与当前线路不一致。请回到工作台更换线路并重新测速。'],
+    ['Checkout could not be completed', '结账未能完成：通常是出口 IP 被风控，或出口国家与所选套餐国家不一致。请回到工作台更换线路并重新测速。'],
     ['checkout session has expired', '结账会话已过期：请返回定价页重新发起，或回工作台换线路重试。'],
     ['You already have a subscription', '该账号已有未到期订阅：不能重复购买，请核对账号或改用手动续费流程。'],
-    ['Your account is not eligible', '该账号不符合当前套餐或地区条件：请确认账号地区与线路国家一致。']
+    ['Your account is not eligible', '该账号不符合当前套餐或地区条件：请确认出口 IP 国家与套餐国家一致。']
   ];
   let shown = false;
   const show = (text) => {
