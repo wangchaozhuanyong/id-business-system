@@ -1,0 +1,72 @@
+diff --git a/chatgpt.js b/chatgpt.js
+index 5ea9f88..f8e7b26 100644
+--- a/chatgpt.js
++++ b/chatgpt.js
+@@ -193,20 +193,50 @@ class ChatGPTService {
+      * @param {string} [planNameOverride] - 可选，覆盖默认 plan_name
+      * @returns {Promise<{ sessionId: string|null, checkoutUrl: string|null, error?: string }>}
+      */
+-    async createCheckoutSession(planType, country, currency, planNameOverride) {
++    async createCheckoutSession(planType, country, currency, planNameOverride, page = null) {
+         const started = Date.now();
+         try {
+             const planName = String(planNameOverride || store.resolvePlanName(planType)).trim();
+             const payload = buildCheckoutPayload(planName, country, currency);
+             console.log(`[ChatGPT] 创建 Checkout Session: plan_name=${planName}, country=${country}, currency=${currency}, checkout_ui_mode=${payload.checkout_ui_mode}`);
+ 
+-            const response = await this.request.post("https://chatgpt.com/backend-api/payments/checkout", {
+-                headers: this.headers,
+-                data: payload,
+-                timeout: 30000,
+-                maxRetries: 0,
+-                maxRedirects: 0
+-            });
++            // Cloudflare 按 TLS/HTTP2 指纹判定请求：Node（undici）与页面内 Chrome 网络栈
++            // 指纹不同，同一会话常出现「页面能建单、APIRequestContext 建单 400 unusual activity」。
++            // 优先在 chatgpt.com 页面里用 fetch 发起，失败再回退到 APIRequestContext。
++            let pagePost = null;
++            if (page && typeof page.evaluate === 'function') {
++                try {
++                    pagePost = await page.evaluate(async ({ payload, token }) => {
++                        try {
++                            const res = await fetch('/backend-api/payments/checkout', {
++                                method: 'POST',
++                                credentials: 'include',
++                                headers: {
++                                    'Content-Type': 'application/json',
++                                    'Accept': 'application/json',
++                                    'Authorization': 'Bearer ' + token
++                                },
++                                body: JSON.stringify(payload)
++                            });
++                            const text = await res.text();
++                            return { status: res.status, body: text.slice(0, 6000) };
++                        } catch (error) {
++                            return { status: 0, body: String((error && error.message) || error) };
++                        }
++                    }, { payload, token: this.token });
++                } catch (_) {
++                    pagePost = null;
++                }
++            }
++            const response = pagePost && pagePost.status > 0
++                ? { status: () => pagePost.status, text: async () => pagePost.body, headers: () => ({}) }
++                : await this.request.post("https://chatgpt.com/backend-api/payments/checkout", {
++                    headers: this.headers,
++                    data: payload,
++                    timeout: 30000,
++                    maxRetries: 0,
++                    maxRedirects: 0
++                });
+ 
+             const bodyText = await response.text().catch(() => null);
+             const headers = typeof response.headers === 'function' ? response.headers() : {};
+@@ -437,7 +467,7 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+     const actualSession = await readCheckoutSession(request, { accessToken, sessionData });
+     const token = actualSession.accessToken;
+     const gpt = new ChatGPTService(request, token);
+-    const checkout = await gpt.createCheckoutSession(planType, region, billingCurrency, planNameOverride);
++    const checkout = await gpt.createCheckoutSession(planType, region, billingCurrency, planNameOverride, page);
+     if (!checkout.checkoutUrl) {
+         throw checkoutError(`API 创建 Checkout 失败: ${checkout.error || '未返回 data.url'}`,
+             checkout.diagnostic, [accessToken, token]);
