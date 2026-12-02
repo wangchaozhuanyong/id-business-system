@@ -27,6 +27,8 @@ const apiPageFetchPatch = new URL('./api-page-fetch/upstream-api-page-fetch.patc
 const apiPageFetchFiles = ['chatgpt.js'];
 const deviceProfilePatch = new URL('./device-profile/upstream-device-profile.patch', import.meta.url);
 const deviceProfileFiles = ['index.js'];
+const checkoutProbePatch = new URL('./checkout-probe/upstream-checkout-probe.patch', import.meta.url);
+const checkoutProbeFiles = ['index.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -140,6 +142,20 @@ async function approvedApiPageFetch(plusTrial) {
       manifest.files['chatgpt.js'].original !== plusTrial.files['chatgpt.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('API 页面建单补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedCheckoutProbe(deviceProfile) {
+  const manifest = JSON.parse(await readFile(new URL('./checkout-probe/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(checkoutProbePatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(checkoutProbeFiles) ||
+      JSON.stringify(names) !== JSON.stringify(checkoutProbeFiles) ||
+      // 建单诊断接在设备指纹补丁之后，index.js 的基准是该补丁的输出。
+      manifest.files['index.js'].original !== deviceProfile.files['index.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('建单诊断补丁与审查清单不符');
   return manifest;
 }
 
@@ -269,6 +285,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const deviceProfilePath = fileURLToPath(deviceProfilePatch);
   await exec('git', [...args, '--check', deviceProfilePath], { cwd: directory });
   await exec('git', [...args, deviceProfilePath], { cwd: directory });
+  const checkoutProbe = await approvedCheckoutProbe(deviceProfile);
+  await verifyPatchPreimage(directory, checkoutProbe);
+  const checkoutProbePath = fileURLToPath(checkoutProbePatch);
+  await exec('git', [...args, '--check', checkoutProbePath], { cwd: directory });
+  await exec('git', [...args, checkoutProbePath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -320,6 +341,7 @@ export async function verifyCodexdaichongSource(directory) {
   const fastCheckout = await approvedFastCheckout(submitWait);
   const sessionRefresh = await approvedSessionRefresh(plusTrial, payment, cardPlans);
   const deviceProfile = await approvedDeviceProfile(sessionRefresh);
+  const checkoutProbe = await approvedCheckoutProbe(deviceProfile);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -363,7 +385,11 @@ export async function verifyCodexdaichongSource(directory) {
     const deviceFile = deviceProfile.files[name];
     if (deviceFile && deviceFile.original !== afterSession)
       throw new Error('会话设备指纹补丁基准不符：' + name);
-    const expected = deviceFile?.approved || afterSession;
+    const afterDevice = deviceFile?.approved || afterSession;
+    const probeFile = checkoutProbe.files[name];
+    if (probeFile && probeFile.original !== afterDevice)
+      throw new Error('建单诊断补丁基准不符：' + name);
+    const expected = probeFile?.approved || afterDevice;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -394,6 +420,7 @@ export async function verifyCodexdaichongSource(directory) {
     fastCheckoutFiles: [...fastCheckoutFiles], fastCheckoutPatchSha256: fastCheckout.patchSha256,
     apiPageFetchFiles: [...apiPageFetchFiles], apiPageFetchPatchSha256: apiPageFetch.patchSha256,
     deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
+    checkoutProbeFiles: [...checkoutProbeFiles], checkoutProbePatchSha256: checkoutProbe.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 
