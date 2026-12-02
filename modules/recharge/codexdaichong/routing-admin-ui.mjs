@@ -3,7 +3,7 @@ export const routingAdminPanel = `
   <div class="panel-header payment-mode-header">
     <div class="title-with-help"><h2 class="panel-title">充值付款</h2>
       <details class="title-help"><summary aria-label="查看充值付款说明">ⓘ</summary>
-      <div class="title-description">关闭时由超级管理员逐笔确认，包含 0 元订阅。开启只对新受理的充值生效。待确认提醒使用系统监控的充值 Telegram 渠道。</div></details></div>
+      <div class="title-description">开关开启＝新受理的充值自动付款；开关关闭＝由超级管理员逐笔确认（含 0 元订阅）。待确认提醒使用系统监控的充值 Telegram 渠道。</div></details></div>
     <div class="payment-mode-summary">
       <span class="payment-mode-summary-label">当前生效</span>
       <span id="payment-mode-status" class="status-badge payment-mode-badge" role="status" data-mode="loading">正在读取…</span>
@@ -11,7 +11,7 @@ export const routingAdminPanel = `
   </div>
   <div class="toggle-field payment-mode-field">
     <label class="toggle-label payment-mode-label" for="payment-automatic">
-      <span class="payment-mode-title">完整充值流程（自动付款）</span>
+      <span class="payment-mode-title">自动付款</span>
       <span id="payment-mode-choice-hint" class="payment-mode-choice-hint">正在读取当前付款规则…</span>
     </label>
     <div class="payment-mode-switch-wrap">
