@@ -422,7 +422,7 @@ function renderPaymentModeUI() {
         status.textContent = paymentModeSaved ? '新单自动付款' : '逐单人工确认';
         status.dataset.mode = paymentModeSaved ? 'automatic' : 'manual';
         if (switchState) {
-            switchState.textContent = field.checked ? '自动付款' : '人工确认';
+            switchState.textContent = field.checked ? '开 · 自动付款' : '关 · 人工确认';
             switchState.dataset.checked = String(field.checked);
         }
         if (hint) {
