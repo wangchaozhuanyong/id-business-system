@@ -1,0 +1,35 @@
+diff --git a/index.js b/index.js
+index 52d669a..7c17e08 100644
+--- a/index.js
++++ b/index.js
+@@ -547,6 +547,30 @@ async function run() {
+             console.log(`[Info] 账号邮箱: ${loginInfo.email}`);
+         }
+ 
++        // 诊断：记录页面自己发出的建单请求头名与 payload 键，用于对比 API 请求缺了什么。
++        // 只记录头名与键名，不记录 Authorization / Cookie / 头的值。
++        try {
++            page.on('request', (request) => {
++                try {
++                    const url = String(request.url() || '');
++                    if (!/\/backend-api\/payments\/checkout/.test(url)) return;
++                    const headers = request.headers() || {};
++                    const names = Object.keys(headers).filter((name) => !/authorization|cookie/i.test(name));
++                    const body = String(request.postData() || '');
++                    let keys = [];
++                    try { keys = Object.keys(JSON.parse(body)); } catch (_) { keys = []; }
++                    console.log(`[CheckoutProbe] request headers=${JSON.stringify(names.sort())}`
++                        + ` bodyKeys=${JSON.stringify(keys)} bodyLength=${body.length}`);
++                } catch (_) { /* ignore */ }
++            });
++            page.on('response', (response) => {
++                try {
++                    if (!/\/backend-api\/payments\/checkout/.test(String(response.url() || ''))) return;
++                    console.log(`[CheckoutProbe] response status=${response.status()}`);
++                } catch (_) { /* ignore */ }
++            });
++        } catch (_) { /* ignore */ }
++
+         // --- Phase 2: API 创建 Checkout（注入账单地区），失败时回退 UI 定价页 ---
+         const checkoutMode = String(process.env.CHECKOUT_MODE || 'api').toLowerCase();
+         // This flag is diagnostic-only; formal recharge always keeps its pricing fallback.
