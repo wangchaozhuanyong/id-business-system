@@ -42,3 +42,5 @@
 ## 结账失败诊断
 
 工作区在导航前注入诊断脚本：页面出现 `Checkout could not be completed`、`checkout session has expired`、`You already have a subscription` 或 `Your account is not eligible` 时，底部显示中文原因和“回工作台更换线路并重新测速”的建议。页面顶部同时显示“线路国家 · 页面币种”状态条：读取定价页可见的币种标记（PH：₱/PHP，EG：EGP/E£，US：USD/US$），一致显示绿色，不一致显示红色并提示换线，未识别保持中性。浏览器语言和时区跟随所选线路国家（PH：en-PH / Asia/Manila，EG：en-US / Africa/Cairo），与自动代充的地区设定保持一致。网页结账的币种和地区跟随出口 IP，因此不强制指定币种；只需保证出口 IP 国家与套餐国家一致。已安装旧版 broker 时，发布流程走受控升级（停旧 broker、写入新文件、重启验证），不会重建工作区资料卷。
+
+验收：PH 线路打开定价页应显示“线路 PH · 页面币种 PHP · 一致”；显示 USD 或 EGP 时回工作台换同国家线路并重新测速；结账失败时底部提示直接给出下一步动作。
