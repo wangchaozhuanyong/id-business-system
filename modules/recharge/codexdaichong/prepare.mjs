@@ -25,6 +25,8 @@ const fastCheckoutPatch = new URL('./fast-checkout/upstream-fast-checkout.patch'
 const fastCheckoutFiles = ['stripe-payment.js'];
 const apiPageFetchPatch = new URL('./api-page-fetch/upstream-api-page-fetch.patch', import.meta.url);
 const apiPageFetchFiles = ['chatgpt.js'];
+const deviceProfilePatch = new URL('./device-profile/upstream-device-profile.patch', import.meta.url);
+const deviceProfileFiles = ['index.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -141,6 +143,20 @@ async function approvedApiPageFetch(plusTrial) {
   return manifest;
 }
 
+async function approvedDeviceProfile(sessionRefresh) {
+  const manifest = JSON.parse(await readFile(new URL('./device-profile/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(deviceProfilePatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(deviceProfileFiles) ||
+      JSON.stringify(names) !== JSON.stringify(deviceProfileFiles) ||
+      // 设备指纹接在会话补丁之后，index.js 的基准是该补丁的输出。
+      manifest.files['index.js'].original !== sessionRefresh.files['index.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('会话设备指纹补丁与审查清单不符');
+  return manifest;
+}
+
 async function approvedFastCheckout(submitWait) {
   const manifest = JSON.parse(await readFile(new URL('./fast-checkout/manifest.json', import.meta.url), 'utf8'));
   const patch = await readFile(fastCheckoutPatch);
@@ -248,6 +264,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const sessionPath = fileURLToPath(sessionPatch);
   await exec('git', [...args, '--check', sessionPath], { cwd: directory });
   await exec('git', [...args, sessionPath], { cwd: directory });
+  const deviceProfile = await approvedDeviceProfile(sessionRefresh);
+  await verifyPatchPreimage(directory, deviceProfile);
+  const deviceProfilePath = fileURLToPath(deviceProfilePatch);
+  await exec('git', [...args, '--check', deviceProfilePath], { cwd: directory });
+  await exec('git', [...args, deviceProfilePath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -298,6 +319,7 @@ export async function verifyCodexdaichongSource(directory) {
   const submitWait = await approvedSubmitWait(payment);
   const fastCheckout = await approvedFastCheckout(submitWait);
   const sessionRefresh = await approvedSessionRefresh(plusTrial, payment, cardPlans);
+  const deviceProfile = await approvedDeviceProfile(sessionRefresh);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -335,9 +357,13 @@ export async function verifyCodexdaichongSource(directory) {
       throw new Error('结账提速补丁基准不符：' + name);
     const afterFastCheckout = fastCheckoutFile?.approved || afterSubmitWait;
     const sessionFile = sessionRefresh.files[name];
-    if (sessionFile && sessionFile.original !== afterSubmitWait)
+    if (sessionFile && sessionFile.original !== afterFastCheckout)
       throw new Error('会话刷新补丁基准不符：' + name);
-    const expected = sessionFile?.approved || afterFastCheckout;
+    const afterSession = sessionFile?.approved || afterFastCheckout;
+    const deviceFile = deviceProfile.files[name];
+    if (deviceFile && deviceFile.original !== afterSession)
+      throw new Error('会话设备指纹补丁基准不符：' + name);
+    const expected = deviceFile?.approved || afterSession;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -367,6 +393,7 @@ export async function verifyCodexdaichongSource(directory) {
     submitWaitFiles: [...submitWaitFiles], submitWaitPatchSha256: submitWait.patchSha256,
     fastCheckoutFiles: [...fastCheckoutFiles], fastCheckoutPatchSha256: fastCheckout.patchSha256,
     apiPageFetchFiles: [...apiPageFetchFiles], apiPageFetchPatchSha256: apiPageFetch.patchSha256,
+    deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 

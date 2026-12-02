@@ -1,0 +1,47 @@
+diff --git a/index.js b/index.js
+index 120a2eb..52d669a 100644
+--- a/index.js
++++ b/index.js
+@@ -218,17 +218,39 @@ async function run() {
+     const regionCfg = getRegionConfig(paymentRegion);
+     const browserProfile = getRegionBrowserProfile(paymentRegion);
+ 
++    // 让浏览器指纹贴近用户自己的设备：session 里带着导出时的 UA 与国家，
++    // 用同一设备身份付款，服务端才不会判定为「新设备登录」并在付款后踢掉原设备。
++    let sessionMeta = {};
++    try {
++        sessionMeta = JSON.parse(sessionRaw) || {};
++    } catch (_) {
++        sessionMeta = {};
++    }
++    const statsig = sessionMeta.statsigContext || {};
++    const sessionUserAgent = String(statsig.userAgent || '').trim();
++    const sessionCountry = String(statsig.country || '').trim().toUpperCase();
++    const COUNTRY_TIMEZONES = {
++        MY: 'Asia/Kuala_Lumpur', SG: 'Asia/Singapore', PH: 'Asia/Manila', TH: 'Asia/Bangkok',
++        ID: 'Asia/Jakarta', VN: 'Asia/Ho_Chi_Minh', US: 'America/New_York', JP: 'Asia/Tokyo',
++        KR: 'Asia/Seoul', TW: 'Asia/Taipei', HK: 'Asia/Hong_Kong', GB: 'Europe/London',
++    };
++    const sessionTimezone = COUNTRY_TIMEZONES[sessionCountry] || '';
++    const effectiveUserAgent = sessionUserAgent || realUserAgent;
++    const uaVersion = (effectiveUserAgent.match(/Chrome\/(\d+)/) || [])[1] || String(chromeMajor);
++    console.log(`[Device] 会话设备指纹: UA=${sessionUserAgent ? 'Chrome/' + uaVersion : 'default'}`
++        + `, tz=${sessionTimezone || browserProfile.timezoneId}`);
++
+     const contextOptions = {
+-        userAgent: realUserAgent,
++        userAgent: effectiveUserAgent,
+         viewport,
+         locale: browserProfile.locale,
+-        timezoneId: browserProfile.timezoneId,
++        timezoneId: sessionTimezone || browserProfile.timezoneId,
+         screen: { width: 1920, height: 1080 },
+         deviceScaleFactor: 1,
+         isMobile: false,
+         hasTouch: false,
+         extraHTTPHeaders: {
+-            'sec-ch-ua': `"Not)A;Brand";v="8", "Chromium";v="${chromeMajor}", "Google Chrome";v="${chromeMajor}"`,
++            'sec-ch-ua': `"Not)A;Brand";v="8", "Chromium";v="${uaVersion}", "Google Chrome";v="${uaVersion}"`,
+             'sec-ch-ua-mobile': '?0',
+             'sec-ch-ua-platform': '"Windows"'
+         }
