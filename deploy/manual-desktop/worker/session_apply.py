@@ -36,6 +36,7 @@ CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
     'Enable JavaScript and cookies to continue'
   ];
   let failureShown = false;
+  const detail = [];
   const bar = document.createElement('div');
   bar.setAttribute('data-lcs-region-check', '1');
   bar.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483646;' +
@@ -71,7 +72,7 @@ CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
       for (const [flag, message] of FAILURES) {
         if (text.includes(flag)) {
           failureShown = true;
-          fail.textContent = message;
+          fail.textContent = message + (detail.length ? '\n\n接口诊断：' + detail.join('\n') : '');
           fail.style.display = 'block';
           break;
         }
@@ -92,6 +93,29 @@ CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
       paint('线路 ' + EXPECTED + ' · 尚未识别页面币种（打开定价页后自动核对）', null);
     }
   };
+  (() => {
+    const original = window.fetch;
+    if (!original) return;
+    window.fetch = function (...args) {
+      return original.apply(this, args).then((response) => {
+        try {
+          const url = String((args[0] && args[0].url) || args[0] || '');
+          if (url.indexOf('/backend-api/payments/checkout') >= 0) {
+            const clone = response.clone();
+            clone.text().then((body) => {
+              detail.push('checkout ' + response.status + ' ' + body.replace(/\s+/g, ' ').slice(0, 260));
+              scan();
+            }).catch(() => {});
+          }
+        } catch (error) {}
+        return response;
+      });
+    };
+    original('https://chatgpt.com/cdn-cgi/trace').then((r) => r.text()).then((text) => {
+      const loc = (text.match(/^loc=([A-Za-z]{2})/m) || [])[1];
+      if (loc) { detail.push('出口国家 ' + loc); scan(); }
+    }).catch(() => {});
+  })();
   setInterval(scan, 2500);
   new MutationObserver(scan).observe(document.documentElement, { childList: true, subtree: true });
 })();
