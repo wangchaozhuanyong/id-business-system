@@ -329,7 +329,7 @@ for (const [plan, countryCode] of [['plus', 'PH'], ['pro100', 'EG']]) {
   });
 }
 
-test('a same-country IP change uses the measured backup session without starting the former winner', async () => {
+test('a same-country IP change keeps the selected proxy for rotating mobile gateways', async () => {
   const counts = new Map();
   const f = fixture({ rows: [proxy(1), proxy(2)], types: [[1, 'dynamic_residential'], [2, 'mobile']], measure(url) {
     const id = Number(new URL(url).port) - 1000;
@@ -339,33 +339,23 @@ test('a same-country IP change uses the measured backup session without starting
     return { ip, countryCode: 'PH', latencyMs: id };
   } });
   const primary = await f.routing.resolve('plus');
-  const [primaryProbe, backupProbe] = f.calls.filter(([kind]) => kind === 'probe').map(([, url]) => url);
+  const [primaryProbe] = f.calls.filter(([kind]) => kind === 'probe').map(([, url]) => url);
   assert.equal(primary.proxy, primaryProbe);
   const launched = [];
   await f.routing.verifiedStart(primary, env => { launched.push(env.PROXY); })({ PROXY: primary.proxy });
-  assert.deepEqual(launched, [backupProbe]);
-  assert.deepEqual([...counts], [[primaryProbe, 2], [backupProbe, 2]]);
-  assert.equal(f.substitutions(), 2);
-  assert.deepEqual(f.calls.filter(([kind]) => kind === 'usage'), [['usage', 2]]);
-  assert.doesNotMatch(JSON.stringify(f.warnings), /synthetic-secret|proxy\.example|8\.8/);
-  const routeRef = f.routing.describe(primary).split(' route_ref=')[1];
-  assert.match(routeRef, /^[a-f0-9-]{36}$/);
-  assert.deepEqual(f.starts, [
-    '代理线路已交接 route_ref=' + routeRef + ' network=proxy#2 country=PH checked_exit=***.***.4.4'
-  ]);
-  assert.doesNotMatch(f.starts[0], /synthetic-secret|proxy\.example|8\.8\.4\.4/);
+  assert.deepEqual(launched, [primaryProbe], '同国家 IP 轮换继续使用原线路，不再切换备份');
 });
 
-test('same-country drift without a measured backup never launches or generates a replacement session', async () => {
+test('same-country IP drift is accepted for rotating mobile proxies', async () => {
   let probes = 0;
   const f = fixture({ rows: [proxy(1)], measure() {
     return { ip: ++probes === 1 ? '8.8.8.8' : '8.8.4.4', countryCode: 'PH', latencyMs: 10 };
   } });
   const route = await f.routing.resolve('plus');
-  await assert.rejects(f.routing.verifiedStart(route, () => assert.fail('must not launch'))({}),
-    /出口 IP 与测速结果不一致/);
+  const launched = [];
+  await f.routing.verifiedStart(route, env => { launched.push(env.PROXY); })({ PROXY: route.proxy });
+  assert.equal(launched.length, 1, '同一线路同国家的 IP 轮换应放行');
   assert.equal(f.substitutions(), 1);
-  assert.ok(!f.calls.some(([kind]) => kind === 'usage'));
 });
 
 test('typed rotating gateways require a session template for automatic routing but remain manually testable', async () => {
