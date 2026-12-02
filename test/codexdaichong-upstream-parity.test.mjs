@@ -33,7 +33,9 @@ before(async () => {
   for (const name of ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js',
     'payment-retry.js', 'stripe-payment.js', 'chatgpt.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
-  // prepared 已含会话补丁、提交等待、结账提速与 API 页面建单补丁；按相反顺序逐层逆向。
+  // prepared 已含会话补丁、提交等待、结账提速、API 页面建单与设备指纹补丁；按相反顺序逐层逆向。
+  const deviceProfilePatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/device-profile/upstream-device-profile.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', deviceProfilePatch], { cwd: beforeApproval });
   const sessionPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/session/upstream-session-refresh.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', sessionPatch], { cwd: beforeApproval });
   const fastCheckoutPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/fast-checkout/upstream-fast-checkout.patch', import.meta.url));
