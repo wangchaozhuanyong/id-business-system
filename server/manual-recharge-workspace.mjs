@@ -161,8 +161,9 @@ export function createManualRechargeHandler({ routes, remote, store, publicOrigi
       send(200, await dispatch(request, actor, action, new URL(request.url, origin).searchParams));
     } catch (error) {
       const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599 ? error.status : 503;
+      const cause = String(error?.message || error || '').replace(/\s+/g, ' ').slice(0, 120);
       send(status, { error: status >= 500 && !(error instanceof ManualRenewalError)
-        ? '充值工作区暂不可用，请刷新核对后重试' : error.message });
+        ? `充值工作区暂不可用，请刷新核对后重试${cause ? `（${cause}）` : ''}` : error.message });
     }
   };
 }
