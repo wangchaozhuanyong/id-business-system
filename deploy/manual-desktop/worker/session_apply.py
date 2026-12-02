@@ -28,6 +28,13 @@ CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
     ['You already have a subscription', '该账号已有未到期订阅：不能重复购买，请核对账号或改用手动续费流程。'],
     ['Your account is not eligible', '该账号不符合当前套餐或地区条件：请确认出口 IP 国家与套餐国家一致。']
   ];
+  const VERIFY = [
+    'Verify you are human',
+    'Just a moment',
+    'Checking your browser',
+    'Complete the security check',
+    'Enable JavaScript and cookies to continue'
+  ];
   let failureShown = false;
   const bar = document.createElement('div');
   bar.setAttribute('data-lcs-region-check', '1');
@@ -53,6 +60,14 @@ CHECKOUT_DIAGNOSTIC_SCRIPT = r"""
     if (!mount() || !document.body) return;
     const text = document.body.innerText || '';
     if (!failureShown) {
+      const verify = VERIFY.find((flag) => text.includes(flag)) ||
+        (document.querySelector('iframe[src*="challenges.cloudflare.com"], iframe[src*="hcaptcha"]') ? '人机验证' : '');
+      if (verify) {
+        failureShown = true;
+        fail.textContent = '当前线路触发了人机验证（' + verify + '）：请在窗口内完成验证。' +
+          '若反复出现或一直无法通过，说明该线路 IP 已被标记，请回工作台更换住宅线路后重试。';
+        fail.style.display = 'block';
+      }
       for (const [flag, message] of FAILURES) {
         if (text.includes(flag)) {
           failureShown = true;

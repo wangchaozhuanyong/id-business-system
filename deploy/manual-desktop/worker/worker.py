@@ -107,6 +107,7 @@ def browser_command(proxy_port=None, verify_first=False, locale=None):
         "/usr/lib/chromium/chromium", "--ozone-platform=x11", "--user-data-dir=/profile",
         "--no-startup-window" if verify_first else "--restore-last-session",
         "--no-first-run", "--no-default-browser-check",
+        "--disable-blink-features=AutomationControlled",
         "--start-maximized",
     ]
     if locale:
