@@ -366,6 +366,20 @@ def require_payment_approval_recovery(before, sha):
         raise RuntimeError("payment_approval_recovery_native_sources_changed")
 
 
+MANUAL_WORKSPACE_RELEASE_FILES = frozenset({
+    "deploy/website/release.py",
+    "server/manual-recharge-workspace.mjs",
+    "server/manual-remote-access.mjs",
+    "frontend/manual-recharge-workspace.js",
+})
+
+
+def manual_workspace_release_changed(paths):
+    """手动工作区发布允许改动的文件：工作区目录、工作区服务端与相关前端。"""
+    return all(path in MANUAL_WORKSPACE_RELEASE_FILES or path.startswith("deploy/manual-desktop/")
+               for path in paths)
+
+
 def require_website_scope(base, sha, include_adapter=False, include_core=False, partner_api=False,
                           native_publication=None, manual_workspace=False):
     require_ancestor(base, sha)
@@ -375,6 +389,10 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     changed.discard(BACKUP_OPERATION)
     native = native_publication or {}
     native_revision = native.get("identity", {}).get("revision")
+    # 手动充值工作区的发布经常只改 broker/worker、工作区服务端和文档；
+    # 这些文件不属于原生核心 scope，需要单独的精确允许集合。
+    if manual_workspace and not include_adapter and changed and manual_workspace_release_changed(changed):
+        return None, None
     if (changed in (PLUS_TRIAL_SCOPE, DEPLOYED_TRIAL_BUILD_INPUTS) and
             not any((include_adapter, include_core, partner_api)) and
             native.get("imageLabelsVerified") is True and
