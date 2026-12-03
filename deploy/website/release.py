@@ -391,8 +391,9 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     # 否则同一批提交里的 manual 与 core/展示改动会让各入口互相拒绝。
     manual_changed = {path for path in changed
                       if path in MANUAL_WORKSPACE_RELEASE_FILES or path.startswith("deploy/manual-desktop/")}
+    had_changes = bool(changed)
     changed = changed - manual_changed
-    if not changed and not manual_workspace:
+    if had_changes and not changed and not manual_workspace:
         raise RuntimeError("manual_workspace_release_required")
     native = native_publication or {}
     native_revision = native.get("identity", {}).get("revision")
