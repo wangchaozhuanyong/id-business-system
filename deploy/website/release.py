@@ -392,7 +392,9 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     manual_changed = {path for path in changed
                       if path in MANUAL_WORKSPACE_RELEASE_FILES or path.startswith("deploy/manual-desktop/")}
     changed = changed - manual_changed
-    if not changed and not manual_workspace:
+    # 只改手动工作区文件（含发布脚本本身）时不算空发布，避免脚本更新被
+    # 误判成“没有网站改动”；真正的空提交才要求显式 manual 发布。
+    if not changed and not manual_changed and not manual_workspace:
         raise RuntimeError("manual_workspace_release_required")
     native = native_publication or {}
     native_revision = native.get("identity", {}).get("revision")
