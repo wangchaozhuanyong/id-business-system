@@ -387,6 +387,8 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     # The host backup timer is managed independently from the immutable payment
     # image. This exact path is installed and read back by the website release.
     changed.discard(BACKUP_OPERATION)
+    # 发布脚本自身随网站源码部署，不参与 scope 判断；否则任何修发布器的提交都无法发布。
+    changed.discard("deploy/website/release.py")
     # 手动工作区的文件由单独的发布入口处理，不参与网站/原生 scope 判断；
     # 否则同一批提交里的 manual 与 core/展示改动会让各入口互相拒绝。
     # 发布脚本本身不是工作区内容，只改它时按“无网站改动”处理。
