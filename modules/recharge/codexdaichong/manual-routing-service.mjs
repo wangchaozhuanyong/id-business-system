@@ -1,3 +1,4 @@
+// release: routing group 2026-12-03 (same-country exit IP drift)
 import { randomBytes } from 'node:crypto';
 import { isProxyType } from '../bitbrowser/proxy-types.mjs';
 import { DEFAULT_PLAN_ROUTES, ROUTE_REGIONS, RechargeRouteError } from './native-routing.mjs';

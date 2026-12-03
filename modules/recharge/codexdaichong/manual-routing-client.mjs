@@ -1,3 +1,4 @@
+// release: routing group 2026-12-03 (same-country exit IP drift)
 import { createHash } from 'node:crypto';
 import { Agent, request as httpRequest } from 'node:http';
 import { signRechargeAssertion } from '../assertion.mjs';

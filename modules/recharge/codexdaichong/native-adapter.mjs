@@ -1,3 +1,4 @@
+// release: routing group 2026-12-03 (same-country exit IP drift)
 import { createServer, request as httpRequest } from 'node:http';
 import { verifyRechargeAssertion } from '../assertion.mjs';
 import { handleManualRouting } from './manual-routing-service.mjs';
