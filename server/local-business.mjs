@@ -3528,6 +3528,20 @@ export function createLocalBusinessStore(databasePath) {
         return data;
       });
     },
+    rememberRechargeSubmitter(jobKey, employeeId) {
+      if (typeof jobKey !== 'string' || !jobKey || typeof employeeId !== 'string' || !employeeId.trim()) return null;
+      return writeTransaction(() => {
+        const current = readDocument('order-sync');
+        const base = current.data || { since: Date.now(), rows: [] };
+        const entries = Object.entries(base.submitters || {}).filter(([id]) => id !== jobKey);
+        entries.push([jobKey, employeeId.trim()]);
+        const submitters = Object.fromEntries(entries.slice(-200));
+        const data = { ...base, submitters };
+        const version = current.version + 1;
+        put.run('order-sync', version, encrypt(key, 'order-sync', version, JSON.stringify(data)));
+        return data;
+      });
+    },
     orderCompletionView(actor, params, readOrderOwners) {
       return readOrderCompletion(readDocument('commerce').data, readDocument('settings').data, actor, params, readOrderOwners, {
         archive: readDocument(orderCardArchiveDocument).data,

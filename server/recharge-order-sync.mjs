@@ -15,6 +15,7 @@ const readbackFailure = '本次回读未确认，可重试';
 const failedReadback = row => !row.excluded && row.needs?.includes(readbackFailure);
 const retryable = row => !row.excluded && row.needs?.some(issue =>
   [readbackFailure, rechargeAdmissionPending, rechargeAdmissionConflict, rechargeEvidenceConflict].includes(issue));
+const pendingRetry = row => retryable(row) || (!row.excluded && !row.orderNo && !row.checkedAt);
 const hasReadbackNeeds = row => row.needs?.some(issue => issue !== renewalExpiryIssue && issue !== renewalAssociationIssue);
 const orderPending = row => !row.excluded && (!row.orderNo || hasReadbackNeeds(row));
 const fallbackRules = Object.freeze({
@@ -55,7 +56,7 @@ function providerReceipt(task) {
 }
 
 export function rechargeOrderEvidence(task, {
-  bills = [], codes = [], cards = [], orbitCards = [], ownerData, runtimeEntries = [], now = Date.now()
+  bills = [], codes = [], cards = [], orbitCards = [], ownerData, submittedOwner = '', runtimeEntries = [], now = Date.now()
 } = {}) {
   if (task?.status !== 'success' || !jobPattern.test(task.jobKey || '')) return null;
   const created = utcInstant(task.createdAt);
@@ -96,6 +97,7 @@ export function rechargeOrderEvidence(task, {
   const completed = Number.isFinite(provider?.completedAt) ? provider.completedAt : terminal?.ts;
   const start = Number.isFinite(completed) && completed >= created && completed <= now ? beijing(completed) : '';
   const owner = lookupRechargeCodeOwner(ownerData, code);
+  const submitterId = !owner && typeof submittedOwner === 'string' ? submittedOwner.trim() : '';
   const firstUse = cardId && orbit && Number.isSafeInteger(orbit.useNumber) && orbit.useNumber >= 1
     ? orbit.useNumber === 1
     : cardId && card && Number(card.usage_count) === 1 && bill &&
@@ -115,7 +117,7 @@ export function rechargeOrderEvidence(task, {
     completedAt: start ? new Date(completed).toISOString() : '',
     expiry: start ? expiryFor(start) : '',
     paidAmount: provider?.paidAmount || '', paidCurrency: provider?.paidCurrency || '',
-    paymentId: tail, cardId, employeeId: owner?.employeeId || '',
+    paymentId: tail, cardId, employeeId: owner?.employeeId || submitterId || '',
     code, rechargeCode: code,
     ...(/^\d{12,19}$/.test(savedNumber || '') && tail && savedNumber.endsWith(tail) && { proCardNumber: savedNumber }),
     firstUse, needs, conflict: conflict || verifiedEmails.size > 1,
@@ -169,10 +171,6 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
     let checkpoint = store.featureDocument(domain);
     if (apply && !checkpoint.data) checkpoint = store.saveFeatureDocument(domain, checkpoint.version, { since: startAt, rows: [] });
     let saved = checkpoint.data || { since: startAt, rows: [] };
-    if (retry) {
-      const failed = saved.rows.filter(retryable).slice(0, maxChecks);
-      if (failed.length) selected = failed.map(row => row.jobKey);
-    }
     const jobs = new Set(selected || []);
     let more = false;
     let nextOffset = 100;
@@ -198,7 +196,7 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
     const candidates = [...jobs].filter((id) => {
       const row = prior.get(id);
       return !row?.excluded && !(row?.orderNo && !hasReadbackNeeds(row)) &&
-        (selected || !row?.checkedAt || clock() - row.checkedAt >= retryAfter);
+        (selected || !row?.checkedAt || (retry && retryable(row)) || clock() - row.checkedAt >= retryAfter);
     })
       .sort((a, b) => (prior.get(a)?.checkedAt || 0) - (prior.get(b)?.checkedAt || 0));
     if (!candidates.length) return { rows: [], more, checked: !selected };
@@ -218,6 +216,7 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
       return shared;
     }
     const ownerData = store.featureDocument('recharge-codes').data;
+    const submitters = saved.submitters && typeof saved.submitters === 'object' ? saved.submitters : null;
     const settings = store.load('settings').data;
     const rows = [];
     for (const jobKey of candidates.slice(0, maxChecks)) {
@@ -260,7 +259,8 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
           } catch (error) { if (committed) throw error; }
         }
         const evidence = rechargeOrderEvidence(task, {
-          bills, codes: [admission.code], cards, orbitCards, ownerData, runtimeEntries, now: checkedAt
+          bills, codes: [admission.code], cards, orbitCards, ownerData,
+          submittedOwner: submitters?.[jobKey], runtimeEntries, now: checkedAt
         });
         if (evidence.conflict) {
           rows.push(publicSummary(saveStatus({ needs: [rechargeEvidenceConflict] })));
@@ -283,7 +283,7 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
         result = saveStatus({ needs: evidence.needs }, { order, admission: admission.code,
           firstUse: evidence.firstUse, codeRenewal: evidence.codeRenewal });
       } catch (error) {
-        result = saveStatus({ needs: [committed && !taskRead && error.upstreamStatus === 404
+        result = saveStatus({ needs: [!taskRead && error.upstreamStatus === 404
           ? '原代充任务已移除，请人工核对' : readbackFailure] });
       }
       rows.push(publicSummary(result));
@@ -302,7 +302,7 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
         if (failed) onStatus?.(false);
         else if (checked && !pendingReadback) onStatus?.(true);
       }
-      return retry ? { ...result, pending: saved.filter(retryable).length } : result;
+      return retry ? { ...result, pending: saved.filter(pendingRetry).length } : result;
     }).catch((error) => {
       if (apply) {
         lastError = '最近一轮读取失败，等待重试';

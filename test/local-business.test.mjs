@@ -541,3 +541,96 @@ test('客户标签设置兼容旧设置写入，停用后保留历史标签并�
     store.close();
   }
 });
+
+test('工作台启动代充成功时在预览服务记录提交人并兜底归属新入单', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'id-preview-submitter-'));
+  const authPath = join(directory, 'auth.json');
+  const jobKey = 'job-preview-submitter-1';
+  const cdk = 'UNOWNED-CODE-1';
+  let activatedAt = '';
+  const rechargeUpstream = createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const json = (status, body) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === 'POST' && url.pathname === '/api/run-process') {
+      activatedAt = new Date().toISOString();
+      return json(200, { success: true, jobKey, message: '任务已启动，正在为您开通中...' });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/sessions') {
+      const items = activatedAt ? [{ job_key: jobKey, cdk_code: cdk, status: 'success', progress: 100 }] : [];
+      return json(200, { total: items.length, items });
+    }
+    if (req.method === 'GET' && url.pathname === `/api/admin/task-logs/${jobKey}`) {
+      return json(200, {
+        task: {
+          jobKey, status: 'success', progress: 100, cdk, createdAt: activatedAt,
+          cardLast4: '2345', tokenPreview: 'buyer@example.test',
+          result: { success: true, completedAt: activatedAt, paidAmount: '20', paidCurrency: 'USD' }
+        },
+        runtimeEntries: []
+      });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/cdks') {
+      return json(200, [{ code: cdk, type: '自助', status: 'used', session_job_key: jobKey, plan_type: 'plus' }]);
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/cards') return json(200, { cards: [] });
+    if (req.method === 'GET' && url.pathname === '/api/admin/billing') return json(200, { total: 0, records: [] });
+    res.writeHead(404).end();
+  });
+  t.after(async () => {
+    rechargeUpstream.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  rechargeUpstream.listen(0, '127.0.0.1');
+  await once(rechargeUpstream, 'listening');
+  const preview = await startPreview(0, {
+    databasePath: ':memory:',
+    authPath,
+    rechargeOrderSync: true,
+    rechargeConfig: {
+      upstreamUrl: `http://127.0.0.1:${rechargeUpstream.address().port}`,
+      secret: 'fixture-only-recharge-shared-secret'
+    }
+  });
+  t.after(() => preview.server.close());
+  await initializeLocalAdmin(authPath, {
+    email: 'root@example.test',
+    name: '提交管理员',
+    password: 'isolated-fixture-only-password'
+  });
+  const origin = new URL(preview.url).origin;
+  const login = await fetch(preview.url + 'api/local/auth/login', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'root@example.test', password: 'isolated-fixture-only-password' })
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';', 1)[0];
+  const { actor } = await login.json();
+
+  const started = await fetch(preview.url + 'integrations/codexdaichong/api/run-process', {
+    method: 'POST',
+    headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cdk, session: 'tok' })
+  });
+  assert.equal(started.status, 200);
+  assert.deepEqual(await started.json(), { success: true, jobKey, stage: 'preparing' });
+
+  const retried = await fetch(preview.url + 'api/local/order-sync', {
+    method: 'POST',
+    headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'retry' })
+  });
+  assert.equal(retried.status, 200);
+  const syncBody = await retried.json();
+  assert.match(syncBody.rows[0].orderNo, /^OD-LOCAL-/);
+
+  const commerceRes = await fetch(preview.url + 'api/local/commerce', { headers: { Cookie: cookie } });
+  const { data } = await commerceRes.json();
+  const imported = data.orders.find(row => row.taskId === jobKey);
+  assert.ok(imported);
+  assert.equal(imported.createdById, actor.id);
+  assert.equal(imported.rechargeOwnerId, actor.id);
+});

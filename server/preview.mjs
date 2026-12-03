@@ -91,6 +91,46 @@ function requireSecurityConfirmation(response) {
   return response.end(JSON.stringify({ error: '请用当前登录密码确认这项操作', code: 'SECURITY_CONFIRMATION_REQUIRED' }));
 }
 
+function observeWorkspaceActivation(request, response, store, auth, actor, next) {
+  if (!store || !actor?.id || request.method !== 'POST') return next();
+  const eligible = auth
+    ? auth.orderOwners?.().some(row => row.id === actor.id && ['employee', 'admin', 'super'].includes(row.role))
+    : ['employee', 'admin', 'super'].includes(actor.role);
+  if (!eligible) return next();
+  const chunks = [];
+  let bytes = 0;
+  let captured = false;
+  const recordChunk = (chunk, encoding) => {
+    if (!chunk || typeof chunk === 'function' || bytes > 16_384) return;
+    const buffer = typeof chunk === 'string'
+      ? Buffer.from(chunk, typeof encoding === 'string' ? encoding : 'utf8')
+      : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes <= 16_384) chunks.push(buffer);
+  };
+  const flushSubmitter = () => {
+    if (captured || response.statusCode !== 200 || bytes === 0 || bytes > 16_384) return;
+    captured = true;
+    try {
+      const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const jobKey = typeof parsed?.jobKey === 'string' ? parsed.jobKey.trim() : '';
+      if (parsed?.success === true && jobKey) store.rememberRechargeSubmitter?.(jobKey, actor.id);
+    } catch {}
+  };
+  const rawWrite = response.write.bind(response);
+  const rawEnd = response.end.bind(response);
+  response.write = (...args) => {
+    recordChunk(args[0], args[1]);
+    return rawWrite(...args);
+  };
+  response.end = (...args) => {
+    recordChunk(args[0], args[1]);
+    flushSubmitter();
+    return rawEnd(...args);
+  };
+  return next();
+}
+
 const publicAssetTypes = new Set(['text/css; charset=utf-8', 'text/javascript; charset=utf-8', 'image/png']);
 
 const files = new Map([
@@ -374,8 +414,9 @@ export async function startPreview(
   let handleAutomaticSnapshot = null;
   let financeCollection = null, handleFinanceCollection = null, handleOrderExpense = null;
   let handleOrderAuxiliary, handleCardManagement, handleClaudeGoogleSubscriptions, handleSubscriptions, handleRechargeCodes, orderSync;
+  const runBackgroundOrderSync = () => void orderSync?.run({ apply: true }).catch(() => {});
   let partnerRecharge, partnerPage;
-  let rechargeActivity, rechargeEvents, approvalNotices;
+  let rechargeActivity, rechargeEvents, approvalNotices, reviewFallbackTimer;
   let handleEmployeeStatistics, handleCustomerQuery;
   let handleStaffWorkspaces, handleRenewalHandoff;
   let systemMonitoring, monitoringSources, handleMonitoring, handleProbeReport, handleReadiness, siteObservations, handleSiteManagement;
@@ -607,10 +648,27 @@ export async function startPreview(
       orderSync = createRechargeOrderSync({ store, client: orderRechargeClient, quoteService, publicOrigin: secureOrigin,
         background: Boolean(rechargeOrderSync && rechargeConfig),
         onStatus: success => monitoringSources?.recordOrderSync(success) });
-      if (rechargeEventsConfig) rechargeEvents = createRechargeEvents({ config: rechargeEventsConfig,
-        store, orderSync, activity: rechargeActivity,
-        onPaymentApprovals: approvalNotices?.collect,
-        onReaderStatus: state => monitoringSources?.recordOrderSyncReader(state) });
+      if (rechargeEventsConfig) {
+        const stopReviewFallback = () => {
+          if (!reviewFallbackTimer) return;
+          clearInterval(reviewFallbackTimer);
+          reviewFallbackTimer = undefined;
+        };
+        const startReviewFallback = () => {
+          if (!rechargeOrderSync || !orderSync || !rechargeConfig || reviewFallbackTimer) return;
+          reviewFallbackTimer = setInterval(runBackgroundOrderSync, 60_000);
+          reviewFallbackTimer.unref();
+          runBackgroundOrderSync();
+        };
+        rechargeEvents = createRechargeEvents({ config: rechargeEventsConfig,
+          store, orderSync, activity: rechargeActivity,
+          onPaymentApprovals: approvalNotices?.collect,
+          onReaderStatus: state => {
+            monitoringSources?.recordOrderSyncReader(state);
+            if (state === 'review') startReviewFallback();
+            else if (state === 'connected') stopReviewFallback();
+          } });
+      }
       await installFinanceAssets(assets, { automaticQuotes: true });
     } catch (error) {
       financeCollection?.close();
@@ -1069,7 +1127,12 @@ export async function startPreview(
       if (auth?.shouldVerify() && nativeBrowserVerification(nativeRoute, request.method) && !auth.recentlyPasswordConfirmed(request))
         return requireSecurityConfirmation(response);
       const gateway = gatewayFor(request.headers.host);
-      if (gateway) return gateway.handle(request, response);
+      if (gateway) {
+        if (nativeRoute === '/api/run-process') {
+          return observeWorkspaceActivation(request, response, store, auth, actor, () => gateway.handle(request, response));
+        }
+        return gateway.handle(request, response);
+      }
       if (route === '/integrations/codexdaichong/status' && request.method === 'GET') {
         response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
         return response.end(JSON.stringify({ ready: false, message: '充值服务未接入' }));
@@ -1155,14 +1218,19 @@ export async function startPreview(
   server.once('close', () => manualRemote.close());
   if (approvalNotices) server.once('close', approvalNotices.close);
   if (rechargeActivity) server.once('close', () => rechargeActivity.close());
-  if (rechargeEvents) server.once('close', () => rechargeEvents.close());
+  if (rechargeEvents) server.once('close', () => {
+    if (reviewFallbackTimer) {
+      clearInterval(reviewFallbackTimer);
+      reviewFallbackTimer = undefined;
+    }
+    rechargeEvents.close();
+  });
   if (store) server.once('close', () => { relay?.close(); handleManagedMailboxQuery?.close(); store.close(); });
   if (dataChanges) server.once('close', () => dataChanges.close());
   if (rechargeOrderSync && orderSync && rechargeConfig && !rechargeEvents) {
-    const syncOrders = () => void orderSync.run({ apply: true }).catch(() => {});
-    const timer = setInterval(syncOrders, 60_000);
+    const timer = setInterval(runBackgroundOrderSync, 60_000);
     timer.unref();
-    server.once('listening', syncOrders);
+    server.once('listening', runBackgroundOrderSync);
     server.once('close', () => clearInterval(timer));
   }
   server.on('upgrade', (request, socket, head) => {

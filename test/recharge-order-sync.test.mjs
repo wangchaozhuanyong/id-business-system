@@ -551,3 +551,54 @@ test('订单写入事务拒绝伪造或冲突的充值码关联', t => {
   assert.equal(result.orderNo, undefined);
   assert.equal(store.load('commerce').data.orders.length, 1);
 });
+
+test('retry 扫描新成功任务不被历史待核对阻塞，且 404 保持已移除核对状态并支持工作台提交人兜底归属', async t => {
+  const store = createLocalBusinessStore(':memory:');
+  t.after(() => store.close());
+  const since = Date.parse('2026-10-31T15:00:00.000Z');
+  store.saveFeatureDocument('order-sync', 0, { since, rows: [
+    { jobKey: 'stuck-conflict', checkedAt: now, needs: [rechargeAdmissionPending] },
+    { jobKey: 'removed-old', checkedAt: now - 15 * 60_000, needs: ['原代充任务已移除，请人工核对'] }
+  ] });
+  store.saveFeatureDocument('recharge-codes', 0, ownerData);
+  store.rememberRechargeSubmitter('direct-submit', 'admin-submitter');
+  store.rememberRechargeSubmitter(session.jobKey, 'other-submitter');
+
+  const direct = { ...session, jobKey: 'direct-submit', cdk: 'direct-code' };
+  const missingTask = Object.assign(new Error('not found'), { upstreamStatus: 404 });
+  const client = {
+    listCodes: async () => [usedRechargeCode(direct), usedRechargeCode(session)],
+    async get(path) {
+      if (path.includes('&search=')) {
+        const key = decodeURIComponent(path.split('&search=')[1]);
+        return rechargeSessions([direct, session].filter(task => task.cdk === key));
+      }
+      if (path.startsWith('/api/admin/sessions')) return rechargeSessions([direct, session]);
+      if (path === '/api/admin/task-logs/removed-old') throw missingTask;
+      if (path === '/api/admin/task-logs/stuck-conflict') return { task: { jobKey: 'stuck-conflict', status: 'success', progress: 100, cdk: 'missing-cdk', createdAt } };
+      if (path === '/api/admin/task-logs/' + direct.jobKey) return { task: direct };
+      if (path === '/api/admin/task-logs/' + session.jobKey) return { task: session };
+      if (path === '/api/admin/cards') return { cards: [] };
+      if (path.startsWith('/api/admin/billing')) return { total: 0, records: [] };
+      throw new Error('unexpected path: ' + path);
+    }
+  };
+  const sync = createRechargeOrderSync({ store, client, background: true, clock: () => now, publicOrigin: 'http://fixture.local' });
+  const response = { writeHead(status) { this.status = status; }, end(body) { this.body = JSON.parse(body); } };
+  await sync.handle({ method: 'POST', headers: { origin: 'http://fixture.local' },
+    async *[Symbol.asyncIterator]() { yield JSON.stringify({ mode: 'retry' }); } },
+    response, { id: 'admin-1', role: 'admin' });
+  assert.equal(response.status, 200);
+  const byJob = Object.fromEntries(response.body.rows.map(row => [row.jobKey, row]));
+  assert.match(byJob[direct.jobKey].orderNo, /^OD-LOCAL-/);
+  assert.match(byJob[session.jobKey].orderNo, /^OD-LOCAL-/);
+  assert.deepEqual(byJob['removed-old'].needs, ['原代充任务已移除，请人工核对']);
+  assert.equal(response.body.pending, 1);
+
+  const orders = Object.fromEntries(store.load('commerce').data.orders.map(order => [order.taskId, order]));
+  assert.equal(orders[direct.jobKey].createdById, 'admin-submitter');
+  assert.equal(orders[direct.jobKey].rechargeOwnerId, 'admin-submitter');
+  // 充值码领用人优先于工作台提交人兜底
+  assert.equal(orders[session.jobKey].createdById, 'employee-a');
+  assert.equal(orders[session.jobKey].rechargeOwnerId, 'employee-a');
+});

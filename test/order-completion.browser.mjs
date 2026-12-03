@@ -123,6 +123,7 @@ test('员工桌面和窄屏可选客户、恢复草稿、核对冲突并写回�
     const { page, drawer, errors, traffic, writes } = await open(t, browser, data, a, width, theme);
     assert.equal(await page.locator('table[data-table="订单补全"] tbody tr[data-row-id]').count(), 1);
     assert.equal(await page.getByText('SYN-other', { exact: true }).count(), 0);
+    assert.equal(await page.getByText('SYN-unassigned', { exact: true }).count(), 0);
     assert.equal(await page.getByRole('button', { name: '待分配', exact: true }).count(), 0);
     const pending = page.getByRole('button', { name: '补全资料', exact: true });
     await pending.click();
@@ -184,6 +185,9 @@ test('管理员待归属，归属员工可快捷新增客户并随原单保存',
   t.after(() => browser.close());
   const data = model();
   const manager = await open(t, browser, data, admin, 1440, 'dark');
+  assert.equal(await manager.page.locator('#completion-count-pending').textContent(), '3');
+  assert.equal(await manager.page.locator('#completion-count-unassigned').textContent(), '1');
+  await manager.page.locator('tr[data-row-id="unassigned"]').getByText('SYN-unassigned', { exact: true }).waitFor();
   await manager.page.getByRole('button', { name: '待分配', exact: true }).click();
   await manager.page.getByRole('button', { name: '补全资料', exact: true }).click();
   await manager.drawer.locator('#completion-owner').selectOption(b.id);
