@@ -342,8 +342,10 @@ def verify_deferred_native_receipt(receipt, approval, before, expected_assets=No
 
 def require_manual_routing_baseline(adapter_revision, website_revision):
     require_ancestor(adapter_revision, website_revision)
+    # 管理页展示文件由网站发布负责，适配器只需与路由运行时代码一致，
+    # 否则一次纯 UI 的网站发布会把后续路由发布永久卡在基线不一致。
     if git("diff", "--name-only", adapter_revision, website_revision, "--",
-           "modules/recharge", "deploy/recharge-core").strip():
+           *MANUAL_ROUTING_FILES, "deploy/recharge-core").strip():
         raise RuntimeError("manual_routing_adapter_baseline_mismatch")
 
 

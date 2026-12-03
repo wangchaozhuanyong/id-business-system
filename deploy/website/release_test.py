@@ -770,7 +770,7 @@ class WebsiteReleaseTests(unittest.TestCase):
         release.require_manual_routing_baseline(BASE, TARGET)
         ancestor.assert_called_once_with(BASE, TARGET)
         git.assert_called_once_with("diff", "--name-only", BASE, TARGET, "--",
-                                    "modules/recharge", "deploy/recharge-core")
+                                    *release.MANUAL_ROUTING_FILES, "deploy/recharge-core")
         git.return_value = "modules/recharge/assertion.mjs"
         with self.assertRaisesRegex(RuntimeError, "manual_routing_adapter_baseline_mismatch"):
             release.require_manual_routing_baseline(BASE, TARGET)
