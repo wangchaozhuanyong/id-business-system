@@ -386,15 +386,17 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     changed = set(git("diff", "--name-only", base, sha, "--", *CORE_PATHS).splitlines())
     # The host backup timer is managed independently from the immutable payment
     # image. This exact path is installed and read back by the website release.
+    backup_only = changed == {BACKUP_OPERATION}
     changed.discard(BACKUP_OPERATION)
     # 手动工作区的文件由单独的发布入口处理，不参与网站/原生 scope 判断；
     # 否则同一批提交里的 manual 与 core/展示改动会让各入口互相拒绝。
     manual_changed = {path for path in changed
                       if path in MANUAL_WORKSPACE_RELEASE_FILES or path.startswith("deploy/manual-desktop/")}
     changed = changed - manual_changed
-    # 只改手动工作区文件（含发布脚本本身）时不算空发布，避免脚本更新被
-    # 误判成“没有网站改动”；真正的空提交才要求显式 manual 发布。
-    if not changed and not manual_changed and not manual_workspace:
+    # 只有真正没有任何改动才要求显式 manual 发布：仅改手动工作区/发布脚本、
+    # 仅改宿主机备份程序、以及 include_core 的镜像重建都允许空 scope。
+    if (not changed and not manual_changed and not backup_only
+            and not include_core and not manual_workspace):
         raise RuntimeError("manual_workspace_release_required")
     native = native_publication or {}
     native_revision = native.get("identity", {}).get("revision")
