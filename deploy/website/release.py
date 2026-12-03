@@ -387,6 +387,13 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     # The host backup timer is managed independently from the immutable payment
     # image. This exact path is installed and read back by the website release.
     changed.discard(BACKUP_OPERATION)
+    # 手动工作区的文件由单独的发布入口处理，不参与网站/原生 scope 判断；
+    # 否则同一批提交里的 manual 与 core/展示改动会让各入口互相拒绝。
+    manual_changed = {path for path in changed
+                      if path in MANUAL_WORKSPACE_RELEASE_FILES or path.startswith("deploy/manual-desktop/")}
+    changed = changed - manual_changed
+    if not changed and not manual_workspace:
+        raise RuntimeError("manual_workspace_release_required")
     native = native_publication or {}
     native_revision = native.get("identity", {}).get("revision")
     # 手动充值工作区的发布经常只改 broker/worker、工作区服务端和文档；
