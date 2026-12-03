@@ -389,13 +389,15 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     changed.discard(BACKUP_OPERATION)
     # 手动工作区的文件由单独的发布入口处理，不参与网站/原生 scope 判断；
     # 否则同一批提交里的 manual 与 core/展示改动会让各入口互相拒绝。
+    # 发布脚本本身不是工作区内容，只改它时按“无网站改动”处理。
+    publisher = {"deploy/website/release.py"}
     manual_changed = {path for path in changed
-                      if path in MANUAL_WORKSPACE_RELEASE_FILES or path.startswith("deploy/manual-desktop/")}
-    changed = changed - manual_changed
-    # 只改手动工作区文件（含发布脚本本身）时不算空发布，避免脚本更新被
-    # 误判成“没有网站改动”；真正的空提交才要求显式 manual 发布。
-    if not changed and not manual_changed and not manual_workspace:
+                      if path not in publisher and
+                      (path in MANUAL_WORKSPACE_RELEASE_FILES or path.startswith("deploy/manual-desktop/"))}
+    remaining = changed - manual_changed - publisher
+    if (changed - publisher) and not remaining and not manual_workspace:
         raise RuntimeError("manual_workspace_release_required")
+    changed = remaining
     native = native_publication or {}
     native_revision = native.get("identity", {}).get("revision")
     # 手动充值工作区的发布经常只改 broker/worker、工作区服务端和文档；
