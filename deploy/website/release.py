@@ -447,6 +447,10 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
         if native_changes != approved and not (carried and native_changes == approved | published_routing):
             raise RuntimeError("payment_approval_running_native_scope_mismatch")
     elif include_core:
+        # 手动工作区的文件会随网站源码一起发布，但不参与原生镜像 scope 判断；
+        # 否则同一批提交里的 core 与 manual 改动会让两种发布互相拒绝。
+        changed = changed - MANUAL_WORKSPACE_RELEASE_FILES - {
+            path for path in changed if path.startswith("deploy/manual-desktop/")}
         reviewed_patches = NATIVE_PATCH_FILES | PLUS_TRIAL_PATCH_FILES
         approved_patches = any(required <= changed <= NATIVE_CORE_SCOPE
                                for required in (NATIVE_PATCH_FILES, PLUS_TRIAL_PATCH_FILES))
