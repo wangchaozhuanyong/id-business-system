@@ -103,6 +103,8 @@
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+  min-width: 72px;
+  text-align: right;
 }
 [data-recharge-view='admin'] .payment-mode-switch-state[data-checked='true'] {
   color: var(--primary-text);
