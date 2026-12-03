@@ -568,8 +568,9 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     if (remaining <= 0) throw new RechargeRouteError(startupTimeoutMessage);
     const result = await inspectExit(route.proxyId, raw, route.proxy, Math.min(timeout, remaining), false);
     if (result.countryCode !== route.region) throw new RechargeRouteError('启动前出口国家发生变化，未启动充值');
+    // 移动代理每次连接都可能换 IP；只要国家一致、代理配置未变，就继续。
     if (route.proxyId && comparableIp(result.ip) !== comparableIp(route.ip))
-      throw new RechargeRouteError('启动前代理出口 IP 与测速结果不一致');
+      console.warn(`[Route] 启动前出口 IP 变化：选路 ${route.ip} → 实际 ${result.ip}（国家一致，继续）`);
     await readBeforeDeadline(deadline, verify, startupTimeoutMessage);
     return result;
   }
