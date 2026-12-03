@@ -31,13 +31,17 @@
     const available = snapshot?.canAssign ? tabs : tabs.slice(0, 2);
     const manual = current === 'manual' && snapshot?.canAssign;
     const query = S.query.trim().toLowerCase();
-    const sourceRows = manual ? snapshot.manualItems || [] : (snapshot?.items || []).filter(row => row.state === current);
+    const pendingVisible = row => row.state === 'pending' || (snapshot?.canAssign && row.state === 'unassigned');
+    const sourceRows = manual ? snapshot.manualItems || []
+      : (snapshot?.items || []).filter(row => current === 'pending' ? pendingVisible(row) : row.state === current);
     const rows = sourceRows.filter(row => !query ||
       [row.orderNo, row.email, row.customerName || row.customer?.name].some(value => value?.toLowerCase().includes(query)));
     const counts = new Map();
     for (const row of snapshot?.items || []) counts.set(row.state, (counts.get(row.state) || 0) + 1);
     const tabMarkup = available.map(([id, label]) => {
-      const count = snapshot ? id === 'manual' ? (snapshot.manualItems || []).length : counts.get(id) || 0 : '—';
+      const count = snapshot ? id === 'manual' ? (snapshot.manualItems || []).length
+        : id === 'pending' ? (counts.get('pending') || 0) + (snapshot.canAssign ? counts.get('unassigned') || 0 : 0)
+        : counts.get(id) || 0 : '—';
       const countId = 'completion-count-' + id;
       return '<button type="button" class="button completion-filter" data-action="completion-tab" data-id="' + id +
         '" aria-label="' + label + '" aria-describedby="' + countId + '" aria-pressed="' + (id === current) + '">' + label +

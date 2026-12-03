@@ -254,7 +254,8 @@
       if (epoch !== generation) return;
       const checked = result.rows?.filter(row => row.orderNo).length || 0;
       const message = checked ? `已回读 ${checked} 笔 GPT 订单` : '本次没有取得新的入单回执';
-      A.notify(message + (result.pending ? `，仍有 ${result.pending} 笔任务待重读` : ''));
+      const remaining = result.pending ? `，仍有 ${result.pending} 笔任务待重读` : result.more ? '，仍有更多待扫任务，可继续点击重试' : '';
+      A.notify(message + remaining);
       if (feedback.current()) A.closeDrawer();
       if (A.state.route === 'monitor') await load(true);
     } catch (error) {
