@@ -70,7 +70,7 @@ export function createManualRouteTickets(routing, { now = Date.now } = {}) {
         entry.expiresAt = now() + ticketLifetimeMs;
         entry.expiry = setTimeout(() => forget(owner, entry), ticketLifetimeMs).unref();
         return { ticket: entry.ticket, expiresAt: entry.expiresAt, ip: route.ip, countryCode: route.region, latencyMs: route.latencyMs,
-          name: '线路 #' + route.proxyId, protocol: route.protocol };
+          name: '代理池 #' + route.proxyId, protocol: route.protocol };
       } catch (error) { forget(owner, entry); throw error; }
     }
     const entry = latest.get(owner);

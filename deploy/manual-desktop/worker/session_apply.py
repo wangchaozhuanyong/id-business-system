@@ -188,6 +188,12 @@ def apply_workspace_session(proof):
         return False
     with proof.lock:
         deadline = time.monotonic() + 15
+        if (getattr(proof, "config", None) or {}).get("existingProfile"):
+            # The profile owns this history. Never extract or replay its URLs in the workbench.
+            proof.command("Target.createTarget", {"url": "chrome://history/"}, deadline)
+            proof.command("Target.closeTarget", {"targetId": proof.startup_target}, deadline)
+            proof.startup_target = None
+            return True
         target = proof.command("Target.createTarget", {"url": "about:blank"}, deadline)["targetId"]
         page = proof.command("Target.attachToTarget", {"targetId": target, "flatten": True}, deadline)["sessionId"]
         proof.command("Network.enable", {}, deadline, page)

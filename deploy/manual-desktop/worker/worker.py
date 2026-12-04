@@ -406,7 +406,8 @@ def workspace_settings(source):
         if not isinstance(data, dict) or not (set(data) == base
                                               or set(data) == managed
                                               or set(data) == base | {"session"}
-                                              or set(data) == managed | {"session"}):
+                                              or set(data) == managed | {"session"}
+                                              or (set(data) == managed | {"existingProfile"} and data["existingProfile"] is True)):
             raise ValueError
         email, url, country = data["email"], data["proxyUrl"], data["expectedCountry"]
         if (not isinstance(email, str) or len(email) > 254 or
@@ -429,6 +430,8 @@ def workspace_settings(source):
             if not country or not ipaddress.ip_address(data['expectedIp']).is_global:
                 raise ValueError
             binding = {k: data[k] for k in ('runId', 'expectedCountry', 'expectedIp')}
+            if data.get('existingProfile'):
+                binding['existingProfile'] = True
         session = data.get("session")
         if session is not None:
             session = workspace_session(session)
@@ -455,6 +458,10 @@ def workspace_proxy_context():
         bootstrap.connect(str(INPUT / "bootstrap.sock"))
         with bootstrap.makefile("rb") as source:
             mode, authorization, expected_country, binding, session = workspace_settings(source)
+        if binding and binding.get("existingProfile") and not (
+                (PROFILE / "Local State").is_file() and (PROFILE / "Default").is_dir()):
+            bootstrap.sendall(b'{"error":"profile_missing"}\n')
+            raise RuntimeError("服务器缺少原浏览器资料")
         loop = asyncio.new_event_loop()
         proxy = None
         runner = None

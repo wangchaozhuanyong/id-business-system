@@ -119,7 +119,7 @@
 #manual-workspace .mr-bar:not(.mr-searching) #mr-address-search-form:not([hidden]) { display: flex; flex: 1; }
 #manual-workspace .mr-list-tools :is(#mr-search-toggle,#mr-search-close) { display: none; }
 #manual-workspace .mr-bar.mr-searching .mr-tabs { display: flex; }
-#manual-workspace .mr-history .button { width: 100%; min-height: 44px; }
+#manual-workspace .mr-list-footer .button { min-height: 44px; }
 
 .toolbar-right.mobile-action-group {
   flex: 1 1 100%; min-width: 0; width: 100%; max-width: 100%; margin: 0;

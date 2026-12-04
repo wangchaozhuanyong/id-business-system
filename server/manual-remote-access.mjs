@@ -18,7 +18,7 @@ const wsAccept = key => createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA
 const staleRouteMessage = '套餐或代理线路配置已变更，请返回工作台重新测速。';
 const errors = new Map([[400, '工作区请求无效。'], [401, '请先登录业务系统，再打开工作区。'],
   [403, '无权访问此工作区。'], [404, '找不到此记录或资源。'], [405, '不支持此操作。'],
-  [409, '桌面连接已断开，请重新连接。'],
+  [409, '桌面连接已断开，请重新连接。'], [410, '服务器上找不到原浏览器资料，无法恢复该窗口。'],
   [423, '你已有另一个账号工作区正在运行。请回到该账号的工作区，点击「保存并关闭工作区」，再连接此账号。'],
   [422, '浏览器出口未通过核验，请返回工作台重新测速。'],
   [429, '可用工作区已满，请稍后重试。'],
@@ -43,6 +43,10 @@ const legacy = recharge && !run;
 const viewId = recharge ? crypto.randomUUID() : '';
 const runHeaders = recharge ? {'X-Manual-View': viewId} : {};
 const workbench = '/#/recharge/start';
+function returnToWorkbench() {
+  if (window.name === 'id-manual-workspace-viewer') window.close();
+  if (!window.closed) location.replace(workbench);
+}
 const activityWarning = document.getElementById('idle-warning');
 let idleDeadline = 0;
 let lastTouch = 0;
@@ -116,7 +120,7 @@ toggle.addEventListener('click', async () => {
       if (stopping) {
         desktop = null;
         keyboard.hidden = scale.hidden = stop.hidden = true;
-      } else reset(recharge ? '连接已断开。窗口仍运行时可重连，结束后请返回工作台重新测速。' : event.detail.clean ? '已断开。再次连接可继续操作。' : '连接中断，请重新连接。');
+      } else reset(recharge ? '连接已断开。窗口仍运行时可重连，结束后可从工作台的浏览器窗口记录打开。' : event.detail.clean ? '已断开。再次连接可继续操作。' : '连接中断，请重新连接。');
     });
     rfb.addEventListener('credentialsrequired', () => rfb.disconnect());
   } catch (error) {
@@ -137,7 +141,7 @@ stop.addEventListener('click', async () => {
     const stillConnected = desktop === current;
     reset(recharge ? '窗口已关闭，浏览器资料已保留。' : '工作区已关闭。下次连接会恢复浏览器保存的网页。');
     if (stillConnected) current?.disconnect();
-    if (recharge) { leaving = true; location.replace(workbench); }
+    if (recharge) { leaving = true; returnToWorkbench(); }
     return;
   }
   const message = result?.status === 423 ? ${JSON.stringify(errors.get(423))} : '未能确认工作区已保存并关闭，请重新检查连接后重试。';
@@ -191,7 +195,7 @@ if (recharge) {
     if (leaving) return;
     leaving = true;
     try { if (!legacy) await fetch('./leave' + run, {method:'POST',credentials:'same-origin',headers:runHeaders,signal:AbortSignal.timeout(45000)}); }
-    finally { location.replace(workbench); }
+    finally { returnToWorkbench(); }
   });
   for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchstart', 'input']) {
     document.addEventListener(name, event => {
@@ -281,7 +285,7 @@ function brokerRequest(socketPath, path, method, owner, payload, runId, leavingV
         try {
           if (![200, 204].includes(response.statusCode)) {
             response.destroy();
-            throw new AccessError([404, 409, 422, 423, 429].includes(response.statusCode) ? response.statusCode : 503);
+            throw new AccessError([404, 409, 410, 422, 423, 429].includes(response.statusCode) ? response.statusCode : 503);
           }
           let size = 0;
           const chunks = [];
@@ -403,7 +407,7 @@ export function createManualRemoteAccess({ socketPath, publicOrigin, getActor, s
     }
   }
 
-  async function prepareRecharge(request, { email, proxyUrl, expectedCountry, expectedIp, runId, session }) {
+  async function prepareRecharge(request, { email, proxyUrl, expectedCountry, expectedIp, runId, session, existingProfile }) {
     const actor = rechargeActor(request, true);
     if (!runPattern.test(runId) || !isIP(expectedIp || '') || !/^[A-Z]{2}$/.test(expectedCountry))
       throw new AccessError(400);
@@ -412,7 +416,7 @@ export function createManualRemoteAccess({ socketPath, publicOrigin, getActor, s
     const key = manualDesktopWorkspaceKey({ operatorId: actor.id, accountId: id });
     const result = rechargeResult(await brokerRequest(socketPath, '/v1/workspaces/' + key + '/prepare', 'POST',
       manualDesktopOwnerKey(actor.id), { email, proxyUrl, expectedCountry, expectedIp, runId, id,
-        ...(session ? { session: brokerSession(session) } : {}) }));
+        ...(session ? { session: brokerSession(session) } : {}), ...(existingProfile && { existingProfile: true }) }));
     if (canonicalIp(result.exitIp) !== canonicalIp(expectedIp) || result.country !== expectedCountry) {
       await releaseRecharge(request, {id, runId});
       throw new AccessError(422);

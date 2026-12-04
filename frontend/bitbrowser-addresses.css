@@ -154,20 +154,25 @@
 .mr-form { gap: 16px; }
 #manual-workspace .panel-body.mr-form { padding-block-start: var(--toolbar-padding-block); }
 .mr-auth { gap: 8px; }
-.mr-email, .mr-bar, .mr-list-tools, #mr-address-search-form,
+.mr-bar, .mr-list-tools, #mr-address-search-form,
 .mr-row-actions, .manual-address-actions { display: flex; align-items: center; gap: 8px; }
 .mr-form .input, .mr-form .select { width: 100%; min-width: 0; }
 .mr-form textarea.input { height: auto; min-height: 64px; padding-block: 8px; resize: vertical; }
 #mr-json { font-family: ui-monospace, monospace; }
-.mr-email, #mr-country, .mr-result, .mr-occupancy { background: var(--surface-soft); border-radius: 8px; padding: 8px 10px; }
-.mr-email output { min-width: 0; overflow-wrap: anywhere; font-weight: 600; flex: 1; }
-.mr-email > span { color: var(--secondary); }
+.mr-account-summary, #mr-country, .mr-result, .mr-occupancy { background: var(--surface-soft); border-radius: 8px; padding: 8px 10px; }
+.mr-account-summary {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  column-gap: 12px; row-gap: 2px;
+}
+.mr-account-summary > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; min-width: 0; }
+.mr-account-label { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; color: var(--secondary); }
+.mr-account-summary output { overflow-wrap: anywhere; font-weight: 600; }
 #mr-country { display: flex; align-items: center; min-height: 40px; }
 .mr-pair, .mr-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .mr-actions .button { min-height: 44px; }
 #mr-paste:enabled { color: var(--primary); background: var(--primary-soft); }
 #mr-paste:enabled:hover { border-color: var(--primary); }
-.mr-form [role=status]:empty, #mr-list-message:empty { display: none; }
+.mr-form [role=status]:empty, #mr-list-message:empty, #mr-open-message:empty { display: none; }
 #mr-result { overflow-wrap: anywhere; }
 #mr-occupancy > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 #mr-occupied-text { overflow-wrap: anywhere; }
@@ -182,13 +187,18 @@
 #mr-search-toggle { display: none; }
 .mr-list-tools button { flex: none; }
 #mr-window-panel { padding-top: var(--toolbar-padding-block); }
-#mr-list-message:not(:empty) { margin-bottom: 12px; }
+#mr-list-message:not(:empty), #mr-open-message:not(:empty) { margin-bottom: 12px; }
 .mr-records th:first-child { width: 35%; }
 .mr-records th:last-child { width: 108px; }
 .mr-note { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .mr-row-actions { justify-content: flex-end; flex-wrap: wrap; }
-.mr-history { display: flex; justify-content: flex-end; margin-top: 8px; }
-.mr-history .button { min-height: 32px; }
+.mr-list-footer {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px;
+  padding-block: var(--toolbar-padding-block); border-top: 1px solid var(--line);
+}
+.mr-list-footer .id-pagination { border-top: 0; }
+.mr-list-footer .pagination-inner { padding: 0; }
+.mr-list-footer .button { min-height: 36px; }
 #mr-address-panel #bit-addresses-panel { border: 0; border-radius: 0; box-shadow: none; }
 #mr-address-panel .mobile-records { padding-block-start: 0; }
 #mr-address-panel .bit-address-body { padding-block-start: 0; gap: 0; }
@@ -211,6 +221,16 @@
   .mr-records td[data-label="备注"] { grid-column: 1/-1; }
   .mr-records td[data-label="备注"]::before { content: '备注 · '; color: var(--secondary); }
   .mr-records td .text-button { min-height: 44px; }
+  .mr-list-footer:has(.pagination-jump) { grid-template-columns: minmax(0,1fr); }
+  .mr-list-footer:has(.pagination-jump) > * { grid-area: 1 / 1; }
+  .mr-list-footer:has(.pagination-jump) > .button { align-self: start; justify-self: end; }
+  .mr-list-footer:has(.pagination-jump) .pagination-inner { display: grid; }
+  .mr-list-footer:has(.pagination-jump) .pagination-count {
+    display: flex; align-items: center; min-height: 44px; margin-inline-end: 88px;
+  }
+}
+@container (max-width: 300px) {
+  .mr-list-footer .id-pagination:not(:has(.pagination-jump)) .pagination-range { display: none; }
 }
 @media (max-width: 1179px) {
   .mr-jump { display: inline-flex; }

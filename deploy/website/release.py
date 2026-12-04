@@ -1081,7 +1081,8 @@ def main(sample_backup_resources=False):
         files += tuple(sorted(DEPLOYED_TRIAL_BUILD_INPUTS))
     if manual_workspace:
         files += ("frontend/native-workbench-prototype.html", "frontend/native-workbench-prototype.mjs",
-                  "frontend/native-workbench-prototype.css", "server/manual-remote-access.mjs",
+                  "frontend/native-workbench-prototype.css", "frontend/mobile-layout.css",
+                  "frontend/pagination.js", "server/manual-remote-access.mjs",
                   "server/manual-desktop-workspace.mjs", "frontend/bitbrowser-addresses.js",
                   "frontend/operations-prototype.js", "deploy/manual-desktop/broker.py",
                   "deploy/manual-desktop/worker/recharge_proxy.py", "deploy/manual-desktop/worker/worker.py",

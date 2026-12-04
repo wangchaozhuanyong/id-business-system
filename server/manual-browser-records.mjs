@@ -40,11 +40,12 @@ export function createManualBrowserRecords({ readDocument, putDocument, writeTra
     putDocument(batch.domain, batch.version + 1, rows);
   }
   return {
-    stageManualBrowser({ runId, email, plan, notes, routeBinding }, actor) {
+    stageManualBrowser({ runId, email, plan, notes, routeBinding, existingProfile }, actor) {
       return writeTransaction(() => {
         email = manualBrowserEmail(email);
         const id = manualRechargeWindowId(actor.id, email);
         const existing = read(browserWindowsDomain, actor).rows.find(row => row.id === id);
+        if (existingProfile && !existing) throw new ManualRenewalError(404, '原窗口记录已移除，请刷新列表');
         const batch = read(preparedDomain, actor);
         const now = Date.now();
         const recent = batch.rows.filter(row => now - row.at < day);
@@ -54,6 +55,11 @@ export function createManualBrowserRecords({ readDocument, putDocument, writeTra
         save(batch, recent);
         return id;
       });
+    },
+    manualBrowserWindow(id, actor) {
+      const row = read(browserWindowsDomain, actor).rows.find(row => row.id === id);
+      if (!row) throw new ManualRenewalError(404, '原窗口记录不存在，请刷新列表');
+      return { email: row.email, plan: row.plan, routeBinding: row.routeBinding };
     },
     markManualBrowserConnected(id, runId, actor) {
       return writeTransaction(() => {

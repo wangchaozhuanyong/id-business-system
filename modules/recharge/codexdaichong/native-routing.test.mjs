@@ -713,24 +713,35 @@ test('manual SOCKS5 uses remote DNS and RFC 1929 byte lengths for both credentia
   }
 });
 
-test('six enabled typed Philippine SOCKS entries yield only the reusable session for manual launch', async () => {
+test('manual pool options include saved fixed-session rows, support single and automatic measurements, and preserve automatic recharge rules', async () => {
   const rows = Array.from({ length: 6 }, (_, index) => {
     const row = proxy(index + 1, 1, 'PH');
-    if (index !== 3) row.proxy_url = row.proxy_url.replace('{session}', 'fixed');
+    if (index !== 3) row.proxy_url = row.proxy_url.replace('{session}', 'fixed-' + row.id);
+    row.last_check_ok = 1;
+    row.last_check_ip = '8.8.4.' + row.id;
     return row;
   });
   const types = rows.map(row => [row.id, row.id % 2 ? 'mobile' : 'dynamic_residential']);
-  const f = fixture({ rows, types });
-  assert.deepEqual((await f.routing.manualOptions('plus')).choices.map(choice => choice.id), ['4']);
-  await assert.rejects(f.routing.manualProbe('plus', '2'), /所选线路测速未通过/);
+  rows.push(proxy(7, 1, 'EG'), proxy(8, 0, 'PH'), { ...proxy(9), last_check_ok: 1, last_check_ip: '8.8.4.9' });
+  const f = fixture({ rows, types, measure: url => ({ countryCode: 'PH', ip: '8.8.8.8',
+    latencyMs: new URL(url).port === '1006' ? 3 : 22 }) });
+  const { choices } = await f.routing.manualOptions('plus');
+  assert.deepEqual(choices.map(choice => choice.id), ['1', '2', '3', '4', '5', '6']);
+  assert.deepEqual(choices.map(choice => choice.referenceIp), rows.slice(0, 6).map(row => row.last_check_ip));
   assert.equal(f.calls.length, 0);
+  const fixed = await f.routing.manualProbe('plus', '2');
+  assert.equal(fixed.proxyId, 2);
+  assert.equal(fixed.ip, '8.8.8.8');
+  assert.equal(fixed.proxy, rows[1].proxy_url.replace('socks5:', 'socks5h:'));
+  assert.deepEqual(f.calls, [['probe', fixed.proxy]]);
+  await f.routing.validateManual(fixed);
   const selected = await f.routing.manualProbe('plus', 'auto');
-  assert.equal(selected.proxyId, 4);
-  assert.equal(f.substitutions(), 1);
-  assert.equal(f.calls[0][1], selected.proxy);
-  assert.equal(new URL(selected.proxy).protocol, 'socks5h:');
+  assert.equal(selected.proxyId, 6);
+  assert.equal(f.calls.length, 7);
   await f.routing.validateManual(selected);
   assert.equal(f.substitutions(), 1);
+  const automatic = await f.routing.resolve('plus');
+  assert.equal(automatic.proxyId, 4);
 });
 
 test('manual choice measures only requested row; mismatched country has no measured fallback', async () => {
@@ -752,7 +763,7 @@ test('manual auto considers unmarked candidates only after named country candida
   assert.equal((await f.routing.manualOptions('plus')).choices.length, 1);
   await f.routing.checkProxy(2); // An independent existing observation makes its IP available as a hint.
   assert.deepEqual((await f.routing.manualOptions('plus')).choices[1], {
-    id: '2', name: '线路 #2', countryCode: 'PH', protocol: 'http', referenceIp: '8.8.8.8'
+    id: '2', name: '代理池 #2', countryCode: 'PH', protocol: 'http', referenceIp: '8.8.8.8'
   });
 });
 

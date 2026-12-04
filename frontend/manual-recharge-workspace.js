@@ -7,7 +7,35 @@
   const labels = { plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500' };
   const planOptions = Object.entries(labels)
     .map(([id, label]) => `<option value="${id}">${esc(label)}</option>`).join('');
+  const draftKey = 'manual-recharge:entry';
   let active;
+  // Keep the original input alive during same-document navigation only.
+  // Its contents never enter the form draft or browser storage.
+  let parkedInput;
+
+  function discardDraft() {
+    if (parkedInput) parkedInput.value = '';
+    parkedInput = undefined;
+    A.state.drafts.delete(draftKey);
+  }
+
+  function subscriptionLabel(data) {
+    const raw = [data.account?.planType, data.account?.plan_type, data.planType, data.plan_type]
+      .find(value => typeof value === 'string' && value.trim());
+    const entitlement = data.account?.entitlement || data.entitlement;
+    const normalize = value => typeof value === 'string'
+      ? value.toLowerCase().replace(/[\s_-]+/g, '').replace(/^chatgpt/, '').replace(/plan$/, '') : '';
+    const explicit = normalize(raw);
+    const detail = entitlement?.has_active_subscription === false ? '' : normalize(entitlement?.subscription_plan);
+    const aliases = { free: '免费用户', pro5x: labels.pro100, prolite: labels.pro100,
+      pro20x: labels.pro200, pro50x: labels.pro500, pro: 'Pro（档位未注明）',
+      promax: 'Pro Max（档位未注明）' };
+    const key = !explicit || (explicit === 'pro' && /^pro(?:100|200|500|5x|20x|50x|lite)$/.test(detail))
+      ? detail : explicit;
+    if (!key) return '未提供';
+    if (Object.hasOwn(labels, key)) return labels[key];
+    return Object.hasOwn(aliases, key) ? aliases[key] : '未识别';
+  }
 
   function render() {
     return `<div class="bit-login-layout" id="manual-workspace">
@@ -16,12 +44,16 @@
           <button type="button" class="text-button mr-jump" id="mr-jump">跳至窗口记录</button></header>
         <div class="panel-body mr-form">
           <div class="mr-field mr-auth">
-            <textarea class="input" id="mr-json" autocomplete="off" spellcheck="false" rows="3" placeholder="粘贴单个账号的授权 JSON"></textarea>
+            <textarea class="input" id="mr-json" data-no-draft autocomplete="off" spellcheck="false" rows="3" placeholder="粘贴单个账号的授权 JSON"></textarea>
             <div class="mr-actions">
               <button class="button" type="button" id="mr-paste">粘贴</button>
               <button class="button" type="button" id="mr-clear">清空</button></div>
-            <div class="mr-email"><span>账号邮箱</span><output id="mr-email">—</output>
-              <button type="button" class="text-button" id="mr-copy" disabled>复制邮箱</button></div>
+            <div class="mr-account-summary">
+              <div><div class="mr-account-label"><label for="mr-email">账号邮箱</label>
+                <button type="button" class="text-button" id="mr-copy" disabled>复制邮箱</button></div>
+                <output id="mr-email" for="mr-json">—</output></div>
+              <div><label class="mr-account-label" for="mr-subscription">订阅套餐</label>
+                <output id="mr-subscription" for="mr-json">—</output></div></div>
             <div id="mr-auth-message" role="status"></div></div>
           <div class="mr-pair"><label class="mr-field">续费套餐<select class="select" id="mr-plan"><option value="">请选择套餐</option>${planOptions}</select></label>
             <div class="mr-field"><span>目标国家</span><output id="mr-country">—</output></div></div>
@@ -55,15 +87,17 @@
         </div></header>
         <div class="panel-body bit-renewals" role="tabpanel" aria-labelledby="mr-window-tab" id="mr-window-panel">
           <div id="mr-list-message" role="status"></div>
+          <div id="mr-open-message" role="status"></div>
           <div class="mr-table-scroll" data-pagination-rows><table class="bit-renewal-records mr-records" aria-label="浏览器窗口记录"><thead><tr><th>账号邮箱</th><th>续费套餐</th><th>备注</th><th>操作</th></tr></thead><tbody></tbody></table></div>
-          <div id="mr-pagination"></div>
-          <div class="mr-history">${button('历史登记', 'ops-manual-history')}</div>
+          <footer class="mr-list-footer"><div id="mr-pagination"></div>
+            ${button('历史登记', 'ops-manual-history')}</footer>
         </div><div id="mr-address-panel" role="tabpanel" aria-labelledby="bit-address-heading" hidden></div>
       </section></div>`;
   }
 
   function mount(root) {
-    if (active?.root === root) return;
+    const actorId = A.state.actor?.id;
+    if (active?.root === root && active.actorId === actorId) return;
     unmount();
     const life = new AbortController();
     const el = id => root.querySelector('#' + id);
@@ -71,14 +105,20 @@
     const message = (id, text) => {
       el(id).textContent = text;
     };
-    const current = () => active?.life === life && root.isConnected && A.state.route === 'recharge/start';
+    const current = () => active?.life === life && root.isConnected && A.state.route === 'recharge/start'
+      && A.state.actor?.id === actorId;
+    if (A.state.drafts.get(draftKey)?.actorId !== actorId) discardDraft();
+    const draft = A.state.drafts.get(draftKey);
+    if (parkedInput && parkedInput !== el('mr-json')) el('mr-json').replaceWith(parkedInput);
+    parkedInput = undefined;
+    A.state.drafts.delete(draftKey);
     let activePane = 'windows',
       addressMounted = Boolean(el('bit-addresses-panel'));
     let account = '',
-      restored = '',
       credentials = null,
       notesEdited = false,
       routesReady = false;
+    let selectedProxy = 'auto';
     let countries = {},
       ticket = null,
       ticketTimer,
@@ -90,13 +130,14 @@
       releasing = false,
       slotKnown = false,
       legacyBlocked = false,
+      legacyRecordEmail = '',
       slot = null,
       slotVersion = 0,
       slotTimer,
       checkingSlot = false,
       leaving = false;
-    let page = Number(root.dataset.windowPage) || 1,
-      pageSize = Number(root.dataset.windowSize) || window.IDPagination.defaultPageSize,
+    let page = draft?.page || 1,
+      pageSize = draft?.pageSize || window.IDPagination.defaultPageSize,
       listVersion = 0,
       rows = [];
 
@@ -105,7 +146,7 @@
         method,
         credentials: 'same-origin',
         cache: 'no-store',
-        signal: AbortSignal.any([life.signal, AbortSignal.timeout(method === 'GET' ? 15000 : 90000)]),
+        signal: AbortSignal.any([life.signal, AbortSignal.timeout(method === 'GET' ? 15000 : path === 'reopen' ? 120000 : 90000)]),
         ...(data ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : {})
       });
       const value = await res.json().catch(() => ({}));
@@ -124,15 +165,17 @@
       el('mr-probe').textContent = busyProbe ? '测速中…' : ticket ? '重新测速' : '一键测速';
       el('mr-launch').textContent = busyLaunch ? '正在打开…' : '打开浏览器';
       el('mr-release').disabled = el('mr-resume').disabled = releasing || checkingSlot || busyLaunch;
-      el('mr-legacy-release').disabled = !account || releasing || checkingSlot || busyLaunch;
+      el('mr-legacy-release').disabled = !(legacyRecordEmail || account) || releasing || checkingSlot || busyLaunch;
+      for (const item of root.querySelectorAll('[data-window-open]')) item.disabled = busyLaunch || releasing;
       root.setAttribute('aria-busy', String(busyLaunch));
     }
-    function resetProbe(text = '请选择套餐并测速。') {
+    function resetProbe(text) {
       clearTimeout(ticketTimer);
       ticket = null;
       busyProbe = false;
       probeVersion++;
-      message('mr-result', text);
+      message('mr-result', text || (!el('mr-plan').value ? '请选择续费套餐并测速。'
+        : account ? '请测速确认执行 IP。' : '请粘贴账号的授权 JSON 后测速。'));
       controls();
     }
     function sessionFromJson(data) {
@@ -167,8 +210,10 @@
       return session.token || session.cookies.length || session.cookieHeader ? session : null;
     }
     function readAccount() {
+      legacyRecordEmail = '';
       const raw = el('mr-json').value;
-      let email = restored,
+      let email = '',
+        subscription = '—',
         error = '';
       credentials = null;
       if (raw.trim()) {
@@ -181,6 +226,7 @@
             email = '';
             error = '授权 JSON 缺少有效邮箱。';
           } else {
+            subscription = subscriptionLabel(data);
             credentials = sessionFromJson(data);
             if (!credentials) error = '该 JSON 不含登录会话，窗口将使用工作区已有登录。';
           }
@@ -195,16 +241,16 @@
       if (account !== email) {
         el('mr-notes').value = rows.find(row => row.email === email)?.notes || '';
         notesEdited = false;
-        el('mr-proxy').value = 'auto';
+        el('mr-proxy').value = selectedProxy = 'auto';
       }
       account = email;
       message('mr-email', account || '—');
+      message('mr-subscription', subscription);
       message('mr-auth-message', error);
       resetProbe();
     }
     function clearEntry() {
       inputVersion++;
-      restored = '';
       credentials = null;
       el('mr-json').value = '';
       el('mr-notes').value = '';
@@ -219,7 +265,6 @@
       const planSelect = el('mr-plan');
       planSelect.value = Object.hasOwn(labels, plan) ? plan : '';
       plan = planSelect.value;
-      const previousChoice = preserveSelection ? el('mr-proxy').value : 'auto';
       if (!preserveSelection) {
         routesReady = false;
         resetProbe();
@@ -239,14 +284,14 @@
         const nextOptions = [
           new Option('自动选择最快线路', 'auto'),
           ...data.choices.map(row => new Option(
-            [row.name, row.protocol?.toUpperCase(), row.referenceIp && '参考 ' + row.referenceIp].filter(Boolean).join(' · '),
+            [row.referenceIp && '上次出口 ' + row.referenceIp, row.name, row.protocol?.toUpperCase()].filter(Boolean).join(' · '),
             String(row.id)
           ))
         ];
         el('mr-proxy').replaceChildren(...nextOptions);
-        const kept = preserveSelection && nextOptions.some(opt => opt.value === previousChoice);
-        el('mr-proxy').value = kept ? previousChoice : 'auto';
-        if (preserveSelection && previousChoice !== 'auto' && !kept) resetProbe('原选线路已变更，请重新测速。');
+        const kept = nextOptions.some(opt => opt.value === selectedProxy);
+        if (!kept) resetProbe('原选线路已变更，请重新测速。');
+        el('mr-proxy').value = selectedProxy = kept ? selectedProxy : 'auto';
         routesReady = true;
         message('mr-route-error', '');
       } catch (err) {
@@ -289,6 +334,7 @@
         if (!Object.hasOwn(data, 'active')) throw new Error('无法确认占用，请重试。');
         slot = data.active;
         legacyBlocked = false;
+        legacyRecordEmail = '';
         slotKnown = true;
         showSlot();
       } catch (err) {
@@ -308,7 +354,7 @@
     }
     async function release(held, legacyEmail) {
       if (!current() || releasing) return;
-      if (legacyEmail ? !legacyBlocked || account !== legacyEmail : !slotKnown || slot?.runId !== held.runId)
+      if (legacyEmail ? !legacyBlocked || (legacyRecordEmail || account) !== legacyEmail : !slotKnown || slot?.runId !== held.runId)
         return;
       clearTimeout(slotTimer);
       slotVersion++;
@@ -333,20 +379,46 @@
         }
       }
     }
-    function openViewer(url) {
-      if (typeof url !== 'string' || !viewerPath.test(url))
-        throw new Error('未收到有效的浏览器连接，请核对当前占用后重试。');
+    async function openViewer(feedback, getUrl) {
+      if (busyLaunch || releasing || !current()) return;
+      const viewer = window.open('about:blank', '_blank');
+      if (!viewer) {
+        message(feedback, '浏览器已拦截新标签页，请允许本站弹出窗口后再点击打开。');
+        return;
+      }
+      viewer.opener = null;
+      viewer.name = 'id-manual-workspace-viewer';
+      viewer.document.title = '正在打开浏览器窗口';
+      viewer.document.body.textContent = '正在连接服务器浏览器窗口…';
+      const closePending = () => viewer.close();
+      life.signal.addEventListener('abort', closePending, { once: true });
       busyLaunch = true;
-      clearEntry();
-      window.location.assign(url);
+      controls();
+      try {
+        const url = await getUrl();
+        if (!current()) return closePending();
+        if (typeof url !== 'string' || !viewerPath.test(url))
+          throw new Error('未收到有效的浏览器连接，请核对当前占用后重试。');
+        if (viewer.closed) throw new Error('新标签页已关闭，可从当前占用继续操作。');
+        viewer.location.replace(url);
+        message(feedback, '已在新标签页打开浏览器窗口。');
+      } catch (err) {
+        closePending();
+        if (current()) message(feedback, err.message);
+      } finally {
+        life.signal.removeEventListener('abort', closePending);
+        busyLaunch = false;
+        if (current()) {
+          slotKnown = false;
+          controls();
+          void occupancy();
+        }
+      }
     }
     function resume() {
       if (!slotKnown || !slot || releasing || checkingSlot || busyLaunch) return;
-      try {
-        openViewer(slot.viewerUrl);
-      } catch (err) {
-        showSlot(err.message);
-      }
+      const url = slot.viewerUrl;
+      void openViewer('mr-result', () => url);
     }
     async function probe() {
       if (el('mr-probe').disabled) return;
@@ -392,13 +464,9 @@
     }
     async function launch() {
       if (el('mr-launch').disabled) return;
-      const selected = ticket,
-        version = inputVersion;
-      ticket = null;
-      busyLaunch = true;
-      controls();
-      message('mr-result', '正在复核测速出口并打开浏览器…');
-      try {
+      return openViewer('mr-result', async () => {
+        const selected = ticket;
+        resetProbe('正在复核测速出口并打开浏览器…');
         const data = await request('launch', 'POST', {
           email: account,
           plan: el('mr-plan').value,
@@ -406,14 +474,8 @@
           ...(notesEdited ? { notes: el('mr-notes').value } : {}),
           ...(credentials ? { session: credentials } : {})
         });
-        if (current() && version === inputVersion) openViewer(data.viewerUrl);
-      } catch (err) {
-        if (current() && version === inputVersion) {
-          busyLaunch = false;
-          resetProbe(err.message);
-          await occupancy();
-        }
-      }
+        return data.viewerUrl;
+      });
     }
     async function list() {
       const serial = ++listVersion;
@@ -464,17 +526,19 @@
       }
     }
     function openRecord(row) {
-      if (busyLaunch) return;
-      if (slotKnown && slot?.email === row.email) return resume();
-      inputVersion++;
-      restored = row.email;
-      el('mr-json').value = '';
-      readAccount();
-      el('mr-notes').value = row.notes;
-      notesEdited = false;
-      void loadRoutes(row.plan);
-      message('mr-auth-message', '已选原窗口账号，请测速后打开。');
-      el('mr-probe').scrollIntoView({ block: 'center' });
+      if (busyLaunch || releasing) return;
+      if (legacyBlocked) {
+        legacyRecordEmail = row.email;
+        showSlot('旧版工作区仍在运行，请先核对并结束旧账号 ' + row.email + '。');
+        el('mr-legacy-release').focus();
+        return;
+      }
+      void openViewer('mr-open-message', async () => {
+        message('mr-open-message', '正在核对原窗口，已关闭的窗口将自动测速并读取原浏览器资料…');
+        if (!slotKnown || !slot) resetProbe('打开历史窗口后可重新测速。');
+        const data = await request('reopen', 'POST', { id: row.id });
+        return data.viewerUrl;
+      });
     }
     function edit(row) {
       A.openDrawer(
@@ -586,14 +650,13 @@
     active = {
       root,
       life,
+      actorId,
       refresh: list,
       refreshRoutes() {
         if (!el('mr-plan').value || busyProbe || busyLaunch || ticket) return true;
         return loadRoutes(el('mr-plan').value, { preserveSelection: true });
       },
       close() {
-        root.dataset.windowPage = String(page);
-        root.dataset.windowSize = String(pageSize);
         clearTimeout(slotTimer);
         clearTimeout(ticketTimer);
         life.abort();
@@ -602,15 +665,18 @@
         slotVersion++;
         routeVersion++;
         listVersion++;
-        el('mr-json').value = '';
-        el('mr-notes').value = '';
-        message('mr-email', '—');
+        if (!leaving && actorId) {
+          A.state.drafts.set(draftKey, { actorId, plan: el('mr-plan').value,
+            proxy: selectedProxy, notes: el('mr-notes').value, notesEdited, activePane,
+            windowSearch: el('mr-window-search').value, page, pageSize });
+          parkedInput = el('mr-json');
+        }
+        credentials = null;
         ticket = null;
       }
     };
     on(el('mr-json'), 'input', () => {
       inputVersion++;
-      restored = '';
       readAccount();
     });
     on(el('mr-clear'), 'click', () => {
@@ -622,7 +688,6 @@
       try {
         const value = await navigator.clipboard.readText();
         if (current() && version === inputVersion && !busyLaunch) {
-          restored = '';
           el('mr-json').value = value;
           readAccount();
         }
@@ -644,15 +709,21 @@
     on(el('mr-notes'), 'input', () => {
       notesEdited = true;
     });
-    on(el('mr-plan'), 'change', () => void loadRoutes());
-    on(el('mr-proxy'), 'change', () => resetProbe('线路已更改，请重新测速。'));
+    on(el('mr-plan'), 'change', () => {
+      selectedProxy = 'auto';
+      void loadRoutes();
+    });
+    on(el('mr-proxy'), 'change', () => {
+      selectedProxy = el('mr-proxy').value;
+      resetProbe('线路已更改，请重新测速。');
+    });
     on(el('mr-reload-routes'), 'click', () => void loadRoutes());
     on(el('mr-probe'), 'click', () => void probe());
     on(el('mr-launch'), 'click', () => void launch());
     on(el('mr-reload-slot'), 'click', () => void occupancy());
     on(el('mr-resume'), 'click', resume);
     on(el('mr-legacy-release'), 'click', () => {
-      const email = account;
+      const email = legacyRecordEmail || account;
       if (!legacyBlocked || !email || releasing || checkingSlot) return;
       A.confirmAction(
         '结束旧版充值窗口',
@@ -744,9 +815,14 @@
         void list();
       }
     });
-    void loadRoutes();
+    readAccount();
+    el('mr-window-search').value = draft?.windowSearch || '';
+    el('mr-notes').value = draft?.notes || '';
+    notesEdited = draft?.notesEdited || false;
+    selectedProxy = draft?.proxy || 'auto';
+    void loadRoutes(draft?.plan || '');
     void occupancy();
-    pane(el('mr-address-panel').hidden ? 'windows' : 'address');
+    pane(draft?.activePane || (el('mr-address-panel').hidden ? 'windows' : 'address'));
     if (activePane === 'address' && addressMounted) void A.modules.bitbrowserAddresses.refreshAddress();
   }
   function unmount() {
@@ -754,8 +830,10 @@
     active = undefined;
   }
   A.modules.manualRecharge = { render, mount, unmount };
+  window.addEventListener('pagehide', discardDraft);
   window.IDDesignModules.push({
     id: 'manual-recharge-windows',
+    clearPageState() { unmount(); discardDraft(); },
     matches: () => false,
     onDataChanges(scopes) {
       if (!active) return;

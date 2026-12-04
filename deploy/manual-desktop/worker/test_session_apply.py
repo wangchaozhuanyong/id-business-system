@@ -24,6 +24,14 @@ class FakeProof:
 
 
 class SessionApplyTest(unittest.TestCase):
+    def test_history_reopens_the_profile_after_proof_without_replaying_an_external_url(self):
+        proof = FakeProof({})
+        proof.config['existingProfile'] = True
+        self.assertTrue(session_apply.apply_workspace_session(proof))
+        self.assertEqual(proof.calls, [('Target.createTarget', {'url': 'chrome://history/'}, None),
+                                      ('Target.closeTarget', {'targetId': 'old-target'}, None)])
+        self.assertIsNone(proof.startup_target)
+
     def test_injection_precedes_navigation_and_closes_the_probe_target(self):
         proof = FakeProof({'token': 't' * 64, 'deviceId': 'did', 'accountId': 'acct'})
         self.assertTrue(session_apply.apply_workspace_session(proof))

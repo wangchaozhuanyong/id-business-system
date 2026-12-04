@@ -127,7 +127,7 @@ test('手动充值查看器确认结束、返回并只报告真实输入，闲�
   const page = await browser.newPage();
   page.setDefaultTimeout(5000);
   const calls = [];
-  await page.route('**/*', async route => {
+  await page.context().route('**/*', async route => {
     const req = route.request(), url = req.url();
     if (url === base + run || url === base) return route.continue();
     if (url === base + 'client/core/rfb.js') return route.fulfill({contentType:'text/javascript',body:client});
@@ -173,4 +173,23 @@ test('手动充值查看器确认结束、返回并只报告真实输入，闲�
   await stop.click();
   await page.waitForURL('**/#/recharge/start');
   assert.equal(calls.filter(c => c.path === 'stop').length, 1);
+  await page.evaluate(() => {
+    document.body.innerHTML = '<input value="工作台草稿"><button>打开原窗口</button>';
+  });
+  await page.getByRole('button').evaluate((button, url) => {
+    button.onclick = () => {
+      const child = window.open('about:blank', '_blank');
+      child.opener = null;
+      child.name = 'id-manual-workspace-viewer';
+      child.location.replace(url);
+    };
+  }, base + run);
+  const opening = page.waitForEvent('popup');
+  await page.getByRole('button').click();
+  const child = await opening;
+  await child.getByText(/已连接 · 出口/).waitFor();
+  child.once('dialog', dialog => dialog.accept());
+  await Promise.all([child.waitForEvent('close'), child.getByRole('button', {name:'结束并返回工作台'}).click()]);
+  assert.equal(await page.locator('input').inputValue(), '工作台草稿');
+  assert.equal(page.url(), origin + '/#/recharge/start');
 });

@@ -312,6 +312,18 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((inputs.root / key / 'egress.sock').exists())
         self.assertEqual(inputs.messages, [config])
 
+    async def test_reopen_reports_missing_profile_and_releases_its_reservation(self):
+        client, inputs = await self.make_recharge_lab({'error': 'profile_missing'})
+        config = dict(email='fixture@example.test', id='recharge-' + 'a' * 64, runId=str(uuid4()),
+                      expectedIp='1.1.1.1', expectedCountry='PH', proxyUrl='http://relay.example.test:8080',
+                      existingProfile=True)
+        route = '/v1/workspaces/' + self.keys[0] + '/prepare'
+        for extra in ({'existingProfile': False}, {'session': {}}):
+            self.assertEqual((await client.post(route, json={**config, **extra})).status, 400)
+        self.assertEqual((await client.post(route, json=config)).status, 410)
+        self.assertEqual(inputs.messages, [config])
+        self.assertEqual(await (await client.get('/v1/recharge/occupancy')).json(), {'active': None})
+
     async def test_recharge_prepares_exact_owner_exit_and_reconnects_without_another_launch(self):
         config = {'email': 'operator@example.test', 'proxyUrl': 'http://relay.example.test:8080',
                   'expectedCountry': 'PH'}
@@ -322,6 +334,7 @@ class BrokerTests(unittest.IsolatedAsyncioTestCase):
         key = self.keys[0]
         route = '/v1/workspaces/' + key
         self.assertEqual((await client.get(route + '/recharge-status')).status, 409)
+
         self.assertEqual((await client.post(route + '/prepare', json={**config, 'unexpected': True})).status, 400)
         oversized = dict(config, email='a' * (96 * 1024) + '@example.test')
         self.assertEqual((await client.post(route + '/prepare', json=oversized)).status, 413)
