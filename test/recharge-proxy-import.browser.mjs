@@ -3,6 +3,60 @@ import { mkdir } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { interceptDesign, origin, root, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
+import { tableColumnAlignment } from './helpers/table-column-alignment.mjs';
+
+const activePage = '#main > [data-page-region]:not([hidden])';
+const proxyRoute = '#/online-recharge/proxies';
+const proxyLink = '#sidebar a[href="' + proxyRoute + '"]';
+
+async function openProxyFromSidebar(page) {
+  if (page.viewportSize().width <= 900) await page.locator('#nav-toggle').click();
+  const group = page.locator('#sidebar .nav-group').filter({ has: page.getByRole('button', { name: '线上代充', exact: true }) });
+  const toggle = group.getByRole('button', { name: '线上代充', exact: true });
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  const link = group.getByRole('link', { name: '代理池', exact: true });
+  assert.equal(await page.locator(proxyLink).count(), 1);
+  assert.equal(await link.innerText(), '代理池');
+  await link.click();
+  await page.waitForURL('**/' + proxyRoute);
+  assert.equal(await link.getAttribute('aria-current'), 'page');
+}
+
+async function assertProxyLayout(frame, width) {
+  const geometry = await frame.locator('#proxies').evaluate(node => {
+    const bounds = (element) => {
+      const { top, bottom, left, right } = element.getBoundingClientRect();
+      return { top, bottom, left, right };
+    };
+    const field = id => ({
+      label: bounds(node.querySelector('label[for="' + id + '"]')),
+      control: bounds(node.querySelector('#' + id))
+    });
+    const input = node.querySelector('#proxy_add_input');
+    return {
+      country: field('proxy_add_country'), type: field('proxy_add_type'), address: field('proxy_add_input'),
+      save: bounds(node.querySelector('[onclick*="saveProxyPool"]')),
+      entry: bounds(input.closest('.panel')), list: bounds(node.querySelector('#proxy_pool_body').closest('.panel'))
+    };
+  });
+  const { country, type, address, save, entry, list } = geometry;
+  const reason = JSON.stringify({ width, geometry });
+  for (const field of [country, type, address]) {
+    assert(field.label.bottom <= field.control.top + 1, '字段名称应位于控件上方 ' + reason);
+  }
+  if (width > 900) {
+    assert(country.control.bottom <= type.label.top && type.control.right < address.control.left, '国家和类型位于左栏 ' + reason);
+    assert(Math.abs(country.label.top - address.label.top) <= 2 &&
+      Math.abs(country.control.top - address.control.top) <= 2, '左右栏标签和控件起点应对齐 ' + reason);
+    assert(Math.abs(type.control.bottom - address.control.bottom) <= 2, '上下两项与右侧地址框底边应对齐 ' + reason);
+  } else {
+    assert(Math.max(country.control.bottom, type.control.bottom) <= address.label.top + 1,
+      '窄屏批量地址应位于国家与类型下方 ' + reason);
+  }
+  assert(address.control.bottom <= save.top + 1 && save.bottom <= entry.bottom &&
+    entry.bottom <= list.top + 1 && Math.abs(entry.left - list.left) <= 1 && Math.abs(entry.right - list.right) <= 1,
+  '保存操作应在表单内，记录完整占据下方宽度 ' + reason);
+}
 
 test('代理国家和类型必选，批量保存、补录类型及慢响应保留后续输入', { timeout: 90_000 }, async t => {
   const browser = await chromium.launch();
@@ -11,7 +65,8 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
   await mkdir(output, { recursive: true });
   for (const width of [1440, 390, 320]) for (const theme of ['light', 'dark']) {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
-    const { external } = await interceptDesign(context);
+    const actor = { id: 'proxy-admin', role: 'admin', name: '代理池管理员' };
+    const { external } = await interceptDesign(context, { actor, localFixtures: {} });
     let fail = true, editFail = true, typeConflict = true, release, pending;
     const writes = [], edits = [], typeEdits = [];
     const proxy = id => ({
@@ -75,12 +130,15 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(origin + '/#/online-recharge/chatgpt');
-    const frame = page.frameLocator('#main iframe:not([hidden])');
+    const frame = page.frameLocator(activePage + ' iframe:not([hidden])');
     await frame.locator('#querySection').waitFor();
     if (theme === 'dark') await toggleDesignTheme(page);
-    await page.locator('button[data-view="proxies"]').click();
+    assert.equal(await page.getByRole('navigation', { name: 'ChatGPT 充值功能' })
+      .getByRole('button', { name: '代理池', exact: true }).count(), 0);
+    await openProxyFromSidebar(page);
     const input = frame.locator('#proxy_add_input');
     await input.waitFor();
+    assert.equal(await page.locator(activePage).getByRole('navigation', { name: 'ChatGPT 充值功能' }).count(), 0);
     const country = frame.getByRole('combobox', { name: '代理国家', exact: true });
     const type = frame.getByRole('combobox', { name: '代理类型', exact: true });
     await country.locator('option[value="MX"]').waitFor({ state: 'attached' });
@@ -88,11 +146,7 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
     assert(await country.getAttribute('required') !== null);
     assert(await type.getAttribute('required') !== null);
     assert.deepEqual(await type.locator('option').allTextContents(), ['请选择代理类型', '动态住宅', '静态住宅', '独享静态住宅', '移动代理']);
-    const countryBox = await country.boundingBox(), inputBox = await input.boundingBox();
-    const labelBox = await frame.locator('label[for="proxy_add_country"]').boundingBox();
-    assert(labelBox.x + labelBox.width <= countryBox.x && countryBox.y + countryBox.height <= inputBox.y);
-    const typeBox = await type.boundingBox();
-    assert(typeBox.y + typeBox.height <= inputBox.y);
+    await assertProxyLayout(frame, width);
     assert.equal(await frame.locator('#proxy_pool_scroll_hint').isVisible(), false);
     const legacy = frame.locator('#proxy_country_1');
     const legacyType = frame.locator('#proxy_type_1');
@@ -116,7 +170,10 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
       });
       assert.equal(geometry.label, '代理类型');
       assert(geometry.content <= geometry.width + 1, '手机代理记录按字段换行展示');
-
+    } else {
+      const columns = await tableColumnAlignment(frame.locator('.proxy-pool-table'));
+      assert(columns.measurements >= 7, '应测量普通值及代理协议、地址和实测出口文字');
+      assert.deepEqual(columns.findings, [], '代理表头与同列实际文字应对齐');
     }
     const hint = frame.locator('#proxy_add_hint');
     const save = frame.getByRole('button', { name: '保存到代理池', exact: true });
@@ -201,10 +258,53 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
     assert.equal(await type.inputValue(), 'mobile');
     assert.deepEqual([writes.at(-1).countryCode, writes.at(-1).proxyType, writes.at(-1).proxies.length], ['MX', 'static_residential', 2]);
     for (const id of [4, 5]) await frame.locator('#proxy_type_' + id).getByText('静态住宅', { exact: true }).waitFor();
+    await input.focus();
+    await input.blur();
+    const pendingInput = await input.inputValue();
+    assert.equal(pendingInput, 'socks5://next-user:next-synthetic-pass@gate.example.test:1080');
+    await page.evaluate(() => { location.hash = '/online-recharge/chatgpt'; });
+    await frame.locator('#querySection').waitFor();
+    await openProxyFromSidebar(page);
+    await input.waitFor();
+    assert.equal(await input.inputValue(), pendingInput);
+    assert.equal(await country.inputValue(), 'EG');
+    assert.equal(await type.inputValue(), 'mobile');
+    assert.equal(writes.length, 3, '返回保留录入状态，不能重复保存');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(await input.evaluate(node => node.ownerDocument.documentElement.scrollWidth <= node.ownerDocument.defaultView.innerWidth), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
     await context.close();
+  }
+});
+
+test('代理池直达和侧栏沿用充值代理管理角色范围', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const role of ['super', 'admin', 'finance', 'employee', 'supervisor', 'registrar']) {
+    await t.test(role, async t => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      t.after(() => context.close());
+      await interceptDesign(context, { actor: { id: 'proxy-' + role, name: '代理池角色验证', role }, localFixtures: {} });
+      const page = await context.newPage();
+      page.setDefaultTimeout(4500);
+      const requests = [];
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.pathname === '/integrations/codexdaichong/api/admin/proxies') requests.push(url.pathname);
+      });
+      await page.goto(origin + '/' + proxyRoute);
+      if (['super', 'admin'].includes(role)) {
+        await page.frameLocator(activePage + ' iframe:not([hidden])').locator('#proxies.active #proxy_add_input').waitFor();
+        assert.equal(await page.locator(proxyLink).getAttribute('aria-current'), 'page');
+        return;
+      }
+      await page.getByText('当前账号无权打开此页面', { exact: true }).waitFor();
+      const group = page.locator('#sidebar').getByRole('button', { name: '线上代充', exact: true });
+      if (await group.count() && await group.getAttribute('aria-expanded') === 'false') await group.click();
+      assert.equal(await page.locator(proxyLink).count(), 0);
+      assert.equal(await page.locator(activePage + ' iframe').count(), 0);
+      assert.deepEqual(requests, []);
+    });
   }
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { interceptDesign, origin, toggleDesignTheme } from './helpers/offline-design.mjs';
+import { interceptDesign, origin, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
 
 test('super-admin receives a spoken pending order, defers, finds it again and confirms the chosen attempt', async t => {
   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
@@ -57,6 +57,74 @@ test('super-admin receives a spoken pending order, defers, finds it again and co
       assert.deepEqual(errors,[]);
     } finally { await ctx.close(); }
   });
+});
+
+test('系统配置按可用宽度排列并发和维护，分区控件及保存按钮完整可见', async t => {
+  const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+  const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  const traffic = await interceptDesign(context);
+  const page = await context.newPage();
+  await page.route('**/api/admin/payment-approvals/mode', route => route.fulfill({ status: 503, json: {} }));
+  await page.route('**/api/admin/region', route => route.fulfill({
+    json: { success: true, region: 'MY', label: '马来西亚', currency: 'MYR' }
+  }));
+  await page.goto(origin + '/#/online-recharge/chatgpt');
+  await page.locator('button[data-view="config"]').click();
+  const config = page.frameLocator('#main iframe:not([hidden])').locator('#config.active');
+  await config.locator('#payment-mode-status').filter({ hasText: '暂时无法核对付款模式' }).waitFor();
+  await config.locator('#region_current_badge').filter({ hasText: '马来西亚' }).waitFor();
+
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    if (width === 390) await toggleDesignTheme(page);
+    await settle(page);
+    const geometry = await config.evaluate(node => {
+      const rect = element => element.getBoundingClientRect();
+      const input = node.querySelector('#max_concurrent_activations');
+      const maintenance = node.querySelector('#maintenance_mode');
+      const switchGraphic = maintenance.parentElement.querySelector('.toggle-switch') || maintenance;
+      const save = node.querySelector('[onclick="saveAllConfigs()"]');
+      const panel = input.closest('.panel');
+      const field = rect(input), toggle = rect(switchGraphic);
+      const left = rect(node.querySelector('#payment-approval-config'));
+      const service = rect(node.querySelector('#hcaptcha_status_hint').closest('.panel'));
+      const region = node.querySelector('#region_selector');
+      const style = getComputedStyle(region);
+      const canvas = document.createElement('canvas').getContext('2d');
+      canvas.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      const available = region.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const regionControls = [region, node.querySelector('[onclick="savePaymentRegion()"]'), node.querySelector('#region_current_badge')].map(rect);
+      const clipped = [...node.querySelectorAll('input, textarea, select, button, summary')].flatMap(control => {
+        const box = rect(control);
+        if (!box.width || !box.height || !control.checkVisibility()) return [];
+        const section = rect(control.closest('.panel') || node);
+        if (box.left >= section.left - 1 && box.right <= section.right + 1 &&
+            box.top >= section.top - 1 && box.bottom <= section.bottom + 1) return [];
+        return [control.id || control.textContent.trim()];
+      });
+      return {
+        clipped,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        sideBySide: field.right <= toggle.left && Math.max(field.top, toggle.top) < Math.min(field.bottom, toggle.bottom),
+        stacked: field.bottom <= toggle.top,
+        policyBesideService: left.right <= service.left && Math.abs(left.top - service.top) <= 1,
+        policyAboveService: left.bottom <= service.top,
+        regionFits: canvas.measureText(region.selectedOptions[0].text).width <= available + 1,
+        regionInOneRow: Math.max(...regionControls.map(box => box.top)) < Math.min(...regionControls.map(box => box.bottom)),
+        saveInPanel: panel.contains(save) && save.checkVisibility()
+      };
+    });
+    assert.deepEqual(geometry.clipped, [], width + 'px 控件超出所属分区');
+    assert(geometry.overflow <= 1, width + 'px 整页横向溢出');
+    assert(geometry.saveInPanel, width + 'px 并发与维护的保存按钮位置错误');
+    assert(width > 900 ? geometry.sideBySide : geometry.stacked, width + 'px 并发输入与维护开关布局错误');
+    assert(width > 900 ? geometry.policyBesideService : geometry.policyAboveService, width + 'px 配置分区排列错误');
+    assert(geometry.regionFits, width + 'px 地区选择文字被截断');
+    if (width === 1440) assert(geometry.regionInOneRow, '桌面地区选择、保存与当前地区应同行');
+  }
+  assert.deepEqual(traffic.external, []);
 });
 
 

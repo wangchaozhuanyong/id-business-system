@@ -33,6 +33,7 @@ MANUAL_WORKBENCH_ASSET_ROUTES = {
     "frontend/native-workbench-prototype.mjs": "/assets/native-workbench/prototype.mjs",
     "frontend/native-workbench-prototype.css": "/assets/native-workbench/prototype.css",
     "frontend/native-workbench-prototype.html": None,  # Authenticated and hashed inside the website container.
+    "frontend/recharge-customer/index.html": None,  # Public read-only page injects data-customer-read when publicUrl is set.
 }
 MANUAL_SITE_ARGS = ('  state+=(--group-add 10001 '
                     '--mount "type=bind,src=/run/id-manual-bridge,dst=/run/id-manual-bridge,readonly" '
@@ -117,6 +118,28 @@ PAYMENT_MODE_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/routing-admin.js",
     "modules/recharge/codexdaichong/shell.css",
 )
+REDEMPTION_PRESENTATION_SOURCE = "modules/recharge/codexdaichong/redemption-presentation.mjs"
+RENEWAL_MANAGEMENT_SOURCE = "modules/recharge/codexdaichong/renewal-management.mjs"
+WORKSPACE_REDEMPTION_SOURCE = "modules/recharge/codexdaichong/workspace-redemption.mjs"
+RECHARGE_PERIPHERAL_UI_ADDED_FILES = (
+    REDEMPTION_PRESENTATION_SOURCE,
+    RENEWAL_MANAGEMENT_SOURCE,
+    WORKSPACE_REDEMPTION_SOURCE,
+)
+RECHARGE_PERIPHERAL_UI_CORE_FILES = (
+    "modules/recharge/codexdaichong/assets.mjs",
+    "modules/recharge/codexdaichong/card-plan-admin.mjs",
+    "modules/recharge/codexdaichong/demo-site.mjs",
+    "modules/recharge/codexdaichong/routing-admin.js",
+    "modules/recharge/codexdaichong/shell.css",
+    "modules/recharge/codexdaichong/shell.js",
+    "modules/recharge/codexdaichong/workspace-guide.mjs",
+    *RECHARGE_PERIPHERAL_UI_ADDED_FILES,
+)
+RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES = (
+    *RECHARGE_PERIPHERAL_UI_CORE_FILES,
+    "frontend/pagination.js",
+)
 SECURITY_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
 )
@@ -147,6 +170,10 @@ PRESENTATION_SCOPES = {
     "cardPoolTogglePresentation": (CARD_POOL_TOGGLE_PRESENTATION_FILES, {"/admin", "/admin.js"}),
     "cardReuseLimitsPresentation": (CARD_REUSE_LIMITS_PRESENTATION_FILES, {"/admin", "/admin.js", "/shell.css"}),
     "paymentModePresentation": (PAYMENT_MODE_PRESENTATION_FILES, {"/admin", "/admin.js", "/shell.css"}),
+    "rechargePeripheralUiPresentation": (
+        RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES,
+        {"/redeem", "/workspace", "/admin", "/admin.js", "/shell.js", "/shell.css"},
+    ),
 }
 PRESENTATION_MOUNT_ERRORS = {
     "paymentModePresentation": "recharge_presentation_mount_mismatch",
@@ -159,6 +186,7 @@ PRESENTATION_MOUNT_ERRORS = {
     "cardFirstPaintPresentation": "recharge_presentation_mount_mismatch",
     "cardListToolbarPresentation": "recharge_presentation_mount_mismatch",
     "rechargeRedemptionCardImportPresentation": "recharge_presentation_mount_mismatch",
+    "rechargePeripheralUiPresentation": "recharge_presentation_mount_mismatch",
 }
 ADAPTER_MOUNTS = ("modules", "deploy/recharge-core")
 LAUNCHERS = ("run-app", "app-entry.mjs", "check-app.mjs")
@@ -979,7 +1007,7 @@ def require_asset_digest(plan, candidate_sha):
             presentation.get("beforeAssetsSha256") == before and presentation.get("assetsSha256") == candidate_sha and
             candidate_sha != before and re.fullmatch(r"[a-f0-9]{64}", candidate_sha),
             "recharge_presentation_approval_mismatch")
-    if scope == "rechargeRedemptionCardImportPresentation":
+    if scope in ("rechargeRedemptionCardImportPresentation", "rechargePeripheralUiPresentation"):
         require(presentation.get("baseWebsiteSha") == plan["before"]["components"]["app"]["revision"] and
                 not any(plan.get(name) for name in ("rechargePartnerApi", "vendureRetryReceipt", "customerProgress")),
                 "recharge_presentation_approval_mismatch")
@@ -1901,6 +1929,8 @@ console.log(JSON.stringify(Object.fromEntries(hashes)));
         "frontend/finance-reconciliation.mjs": "/assets/website/pages/finance-reconciliation.mjs",
         "frontend/recharge-partners.mjs": "/assets/website/pages/recharge-partners.mjs",
         "frontend/recharge-partner-authorize.html": "/recharge/authorize",
+        "frontend/recharge-customer/customer.js": "/recharge/customer.js",
+        "frontend/recharge-customer/customer.css": "/recharge/customer.css",
         "modules/website/pages.mjs": "/assets/website/pages.mjs",
         "modules/recharge/bitbrowser/login/index.mjs": "/assets/bitbrowser/login/index.mjs",
         "modules/recharge/bitbrowser/login/direct-login.mjs": "/assets/bitbrowser/login/direct-login.mjs",
@@ -1911,7 +1941,8 @@ console.log(JSON.stringify(Object.fromEntries(hashes)));
             "modules/orders/renewal-reminders.mjs", "modules/finance/apple-funding.mjs",
             "modules/data/document-delta.mjs", "modules/orders/order-list.mjs", "modules/inventory/list.mjs",
             "modules/finance/accounting.mjs", "modules/data/record-edit.mjs",
-            "modules/recharge/codexdaichong/card-import-preview.mjs"
+            "modules/recharge/codexdaichong/card-import-preview.mjs",
+            "modules/recharge/codexdaichong/redemption-presentation.mjs"
         )},
     }
     for name, expected in plan["files"].items():

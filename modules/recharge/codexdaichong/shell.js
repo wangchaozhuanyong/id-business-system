@@ -38,10 +38,16 @@
   function setVisible(visible) {
     const changed = window.idRechargeVisible !== visible;
     window.idRechargeVisible = visible;
+    if (!visible) window.idRechargeCancelQuery?.();
+    if (!visible) window.idRechargeRenewalManagement?.clear();
     if (changed) window.idRechargeSyncAdminLogs?.();
-    if (!visible && root.dataset.rechargeNavigationLocked !== 'true') {
+    if (changed) window.idWorkspaceVisibilityChanged?.();
+    if (!visible && !document.body?.hasAttribute('data-recharge-workspace') && root.dataset.rechargeNavigationLocked !== 'true') {
       window.idRechargeClearTransient?.();
-      for (const input of document.querySelectorAll('input[type="password"], #checkout_session_input, #tokenInput, #cdkInput, #queryInput, #batchQueryInput')) {
+      const transientInputs = 'input[type="password"], #checkout_session_input, #tokenInput, #cdkInput';
+      const clearInputs = document.body?.hasAttribute('data-recharge-query')
+        ? transientInputs : transientInputs + ', #queryInput, #batchQueryInput';
+      for (const input of document.querySelectorAll(clearInputs)) {
         input.value = '';
         input.dispatchEvent(new Event('input', { bubbles: true }));
       }
@@ -106,7 +112,14 @@
     const recordedSteps = new Set();
     const sourceLabels = { page: '本页', receipt: '状态回执', execution: '执行事件' };
     let latestStep;
+    const desk = document.getElementById('redeemSection');
+    const accountHeading = document.getElementById('workspaceAccountHeadingText');
     const renderStatus = () => {
+      const submitted = ['submitting', 'running', 'uncertain', 'finished'].includes(state);
+      desk.toggleAttribute('data-submitted', submitted);
+      const showSummary = submitted && document.getElementById('tokenInput').readOnly;
+      const title = showSummary ? '本次充值账号' : '账号资料（JSON）';
+      if (accountHeading.textContent !== title) accountHeading.textContent = title;
       refresh.disabled = state !== 'running' || busy;
       refresh.textContent = busy ? '刷新中…' : '刷新';
       if (offline) status.textContent = '连接中断，正在重连';
@@ -343,13 +356,13 @@
       return;
     }
     if (['query', 'redeem'].includes(view) ||
-        (view === 'guide' && document.body.hasAttribute('data-recharge-workspace'))) {
+        (['guide', 'renewal'].includes(view) && document.body.hasAttribute('data-recharge-workspace'))) {
       if (document.body.dataset.rechargeView === 'subscription') {
         window.location.replace('/integrations/codexdaichong/redeem?tab=' + view);
         return;
       }
       const tab = document.querySelector('[data-tab="' + view + '"]');
-      if (tab && !tab.classList.contains('active')) tab.click();
+      if (tab && !tab.hidden && !tab.classList.contains('active')) tab.click();
     }
   };
   window.addEventListener('message', (event) => {
@@ -365,6 +378,7 @@
     } else if (message.type === 'select-card-section') {
       syncCardPoolSection();
     } else if (!standalone && message.type === 'data-change' && Array.isArray(message.scopes)) {
+      window.idWorkspaceDataChanged?.(message.scopes);
       if (cardTabs) {
         if (message.scopes.includes('card-types')) pendingCardTypes = true;
         if (message.scopes.includes('recharge-card-plans')) pendingCardPlanVersion = message.cardPlanVersion;
@@ -418,6 +432,65 @@
     }
   }
 
+  function arrangeCdkTools() {
+    const view = document.getElementById('cdks');
+    const tools = view?.querySelector('.cdk-tools');
+    if (!tools) return;
+    for (const label of tools.querySelectorAll('label[for]')) {
+      const control = label.control;
+      label.after(control.closest('.filter-dropdown') || control);
+    }
+    tools.querySelector('.cdk-generate').append(view.querySelector('[onclick="generateCDKs(this)"]'));
+    const importBox = view.querySelector('#cdk_import_box');
+    window.IDTitleHelp.attach(importBox.querySelector('.import-box-title'), importBox.querySelector('.import-box-tip'));
+  }
+
+  function arrangeSystemConfig() {
+    const config = document.getElementById('config');
+    if (!config || telegramSettings) return;
+    const concurrency = config.querySelector('#max_concurrent_activations');
+    const general = concurrency.closest('.panel');
+    const save = config.querySelector('[onclick="saveAllConfigs()"]');
+    const saveRow = save.parentElement;
+    const header = document.createElement('div');
+    header.className = 'config-general-header';
+    header.append(general.querySelector('h2'), save);
+    general.prepend(header);
+    saveRow.remove();
+    general.classList.add('config-general');
+    general.closest('.config-grid').replaceWith(general);
+    concurrency.previousElementSibling.htmlFor = concurrency.id;
+    const maintenance = config.querySelector('#maintenance_mode');
+    maintenance.setAttribute('aria-describedby', 'maintenance_mode_hint');
+
+    const service = config.querySelector('#hcaptcha_status_hint').closest('.panel');
+    const payment = config.querySelector('#payment-approval-config');
+    const routing = config.querySelector('#recharge-routing-panel');
+    const region = config.querySelector('#region_selector').closest('.panel');
+    const workspace = document.createElement('div');
+    const policies = document.createElement('div');
+    workspace.className = 'config-workspace';
+    policies.className = 'config-policies';
+    service.classList.add('config-service');
+    region.classList.add('config-region');
+    service.before(workspace);
+    workspace.append(policies, service);
+    policies.append(payment, routing, region);
+
+    for (const group of service.querySelectorAll('.form-group')) {
+      const label = group.querySelector('label');
+      label.htmlFor = group.querySelector('input').id;
+      window.IDTitleHelp.attach(label, group.querySelector(':scope > p:not([id])'), 'field-help');
+    }
+    for (const row of config.querySelectorAll('.toggle-field:has(.toggle-label > span):not(.payment-mode-field)')) {
+      const input = row.querySelector('input');
+      const label = row.querySelector('.toggle-label > span');
+      label.id = input.id + '-label';
+      input.setAttribute('aria-labelledby', label.id);
+      window.IDTitleHelp.attach(label, row.querySelector('.toggle-label > p:not([id])'), 'field-help');
+    }
+  }
+
   function styleAdminLayout() {
     for (const table of document.querySelectorAll('table.data-table')) {
       const container = table.parentElement;
@@ -433,17 +506,6 @@
     }
     for (const group of document.querySelectorAll('.panel-header > div:has(> button)'))
       group.classList.add('table-toolbar-actions');
-    const cdkSearch = document.getElementById('cdk_search');
-    if (cdkSearch) {
-      const actions = cdkSearch.parentElement;
-      const filters = document.createElement('div');
-      filters.className = 'table-toolbar-filters';
-      filters.append(
-        cdkSearch,
-        ...document.querySelectorAll('#cdks .batch-actions .filter-dropdown')
-      );
-      actions.before(filters);
-    }
     const viewChanges = new MutationObserver(() => {
       if (reportType === 'ready') report('view-context');
     });
@@ -603,12 +665,16 @@
     for (const actions of document.querySelectorAll('[data-workspace-clipboard]')) {
       const input = document.getElementById(actions.dataset.workspaceClipboard);
       const status = document.getElementById(input.id + 'ClipboardStatus');
-      const paste = actions.querySelector('[data-paste]');
+      const codeField = input.id === 'cdkInput';
+      const paste = codeField ? document.getElementById('redeemBtn') : actions.querySelector('[data-paste]');
       const clear = actions.querySelector('[data-clear]');
-      const singleLine = input instanceof HTMLInputElement;
       let revision = 0;
+      const cancelPendingPaste = () => { revision++; };
+      document.addEventListener('workspace-hidden', cancelPendingPaste);
+      window.addEventListener('pagehide', cancelPendingPaste);
       function syncButtons() {
         paste.disabled = input.readOnly;
+        if (codeField) paste.querySelector('.btn-text').textContent = input.value.trim() ? '验证兑换码' : '粘贴验证';
         clear.disabled = input.readOnly || !input.value;
       }
       function editable() {
@@ -619,10 +685,29 @@
         input.value = value;
         input.dispatchEvent(new Event('input', { bubbles: true }));
       }
-      input.addEventListener('input', () => {
+      function verify() {
+        if (codeField && editable() && input.value.trim())
+          input.dispatchEvent(new Event('workspace-verify'));
+      }
+      function applyCode(value) {
+        const code = value.trim();
+        if (!code || code.length > input.maxLength || /[\r\n]/.test(code)) {
+          status.textContent = '请复制一条完整的兑换码后再粘贴。';
+          return;
+        }
+        apply(code);
+        verify();
+      }
+      if (codeField) input.addEventListener('paste', event => {
+        if (!editable() || !event.clipboardData) return;
+        event.preventDefault();
+        applyCode(event.clipboardData.getData('text/plain'));
+      });
+      input.addEventListener('input', event => {
         revision++;
         status.textContent = '';
         syncButtons();
+        if (codeField && event.inputType === 'insertFromPaste') verify();
       });
       new MutationObserver(() => {
         revision++;
@@ -636,6 +721,7 @@
       });
       paste.addEventListener('click', async () => {
         if (!editable()) return;
+        if (codeField && input.value.trim()) { verify(); return; }
         const started = ++revision;
         const previous = input.value;
         const current = () => started === revision && previous === input.value && editable();
@@ -655,14 +741,8 @@
           status.textContent = '剪贴板没有可粘贴的文本。';
           return;
         }
-        if (singleLine) {
-          text = text.trim();
-          if (text.length > input.maxLength || /[\r\n]/.test(text)) {
-            status.textContent = '请复制一条完整的兑换码后再粘贴。';
-            return;
-          }
-        }
-        apply(text);
+        if (codeField) applyCode(text);
+        else apply(text);
       });
     }
   }
@@ -689,9 +769,41 @@
         result.textContent = '无法自动复制。请手动复制已选中的公开网址。';
       }
     });
-    for (const id of ['workspace-guide-title', 'workspace-query-title']) {
-      const title = document.getElementById(id);
-      window.IDTitleHelp.attach(title, title.nextElementSibling);
+    const title = document.getElementById('workspace-guide-title');
+    window.IDTitleHelp.attach(title, title.nextElementSibling);
+  }
+
+  function setupRenewalAccess() {
+    const form = window.idRechargeRenewalManagement;
+    if (!form) return;
+    const tab = document.querySelector('[data-tab="renewal"]');
+    function applyRole(role) {
+      if (tab) tab.hidden = role !== 'admin' && role !== 'super';
+      form.setAccess(role === 'super');
+      if (tab?.hidden && tab.classList.contains('active')) window.idRechargeSelect('redeem');
+    }
+    if (standalone) {
+      const readRole = async () => {
+        const response = await fetch('/api/local/auth/session', {
+          credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
+        });
+        applyRole(response.ok ? (await response.json())?.actor?.role : null);
+      };
+      readRole().then(() => {
+        if (tab && !tab.hidden && search.get('tab') === 'renewal') window.idRechargeSelect('renewal');
+      }).catch(() => applyRole(null));
+      window.addEventListener('pageshow', event => {
+        if (event.persisted) {
+          applyRole(null);
+          readRole().catch(() => applyRole(null));
+        }
+      });
+    } else applyRole(window.frameElement?.dataset.renewalRole);
+    const adminView = document.getElementById('cancel_renewal');
+    if (adminView) {
+      new MutationObserver(() => {
+        if (!adminView.classList.contains('active')) form.clear();
+      }).observe(adminView, { attributes: true, attributeFilter: ['class'] });
     }
   }
 
@@ -745,11 +857,13 @@
       return;
     }
     if (standalone) document.body.dataset.standalone = 'true';
+    setupRenewalAccess();
     syncWorkspaceViewport = setupWorkspaceViewport();
     setupAdminDrafts();
     if (document.body.dataset.rechargeView === 'admin') {
       placeTelegramSettings();
       setupRechargeCellText();
+      arrangeCdkTools();
       const subtitleSelector =
         'p:not([id]):not([role]), #orbitcard_usage_hint, .log-page-toolbar-hint';
       for (const title of document.querySelectorAll('h2.panel-title, .log-page-toolbar h2')) {
@@ -769,6 +883,7 @@
         for (const title of document.querySelectorAll('.page-header > h1'))
           window.IDTitleHelp.attach(title, title.nextElementSibling);
       } else styleAdminLayout();
+      arrangeSystemConfig();
       prepareMobileRecordTables();
       updateTableLayout = window.IDPagination?.watchTableLayout?.(
         document.querySelector('.main-content'),
@@ -776,6 +891,8 @@
       );
     } else {
       const tab = new URLSearchParams(location.search).get('tab');
+      const queryTitle = document.getElementById('recharge-query-title');
+      if (queryTitle) window.IDTitleHelp.attach(queryTitle, queryTitle.nextElementSibling);
       const workspaceTitle = document.querySelector('.workspace-recharge-standalone-title');
       if (workspaceTitle) {
         setupWorkspaceLog();

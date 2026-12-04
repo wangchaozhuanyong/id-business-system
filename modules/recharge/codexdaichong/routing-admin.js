@@ -531,7 +531,18 @@ loadRegionConfig = async function () {
 };
 const originalRoutingLoadProxies = loadProxyPool;
 loadProxyPool = async function () {
-    await originalRoutingLoadProxies();
+    try { await originalRoutingLoadProxies(); }
+    catch (error) {
+        if (hostedProxyPool) {
+            const placeholder = document.querySelector('#proxy_pool_body td[colspan]');
+            const feedback = placeholder || document.getElementById('proxy_pool_summary');
+            if (feedback) {
+                feedback.setAttribute('role', 'status');
+                feedback.textContent = placeholder ? '代理列表读取失败，请点击刷新重试。' : '代理列表刷新失败，已保留上次结果，请点击刷新重试。';
+            }
+        }
+        throw error;
+    }
     try { await loadRechargeRouting(true); }
     catch (error) {
         const select = document.getElementById('proxy_add_country');

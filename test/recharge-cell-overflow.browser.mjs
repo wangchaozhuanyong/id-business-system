@@ -180,12 +180,13 @@ test(
     assert.equal(await frame.locator('#session_body [data-copy-session]').count(), 1);
     assert.equal(await frame.locator('#session_body [data-export-session]').count(), 1);
     assert.equal(codeListRequests, 0, '浏览其它页面没有在后台读取完整充值码');
-    await select('cdks');
+    await page.goto(origin + '/#/online-recharge/cdks');
     await frame.locator('#cdk_body').getByText('FIXTURE-REDEEMABLE-CODE', { exact: true }).waitFor();
     assert.equal(verificationRequests, 0, '查看完整充值码无需再次输入密码');
     await page.locator('#theme-toggle').click();
     await page.setViewportSize({ width: 390, height: 844 });
     sessionReadError = '暂时无法读取代充资料';
+    await page.goto(origin + '/#/online-recharge/chatgpt');
     await select('sessions');
     await refreshSessions.click();
     await frame.getByText(sessionReadError, { exact: true }).waitFor();

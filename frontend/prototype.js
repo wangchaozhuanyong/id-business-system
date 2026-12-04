@@ -298,6 +298,8 @@ const navigation = [
     'card',
     [
       ['ChatGPT 充值', 'online-recharge/chatgpt'],
+      ['代理池', 'online-recharge/proxies'],
+      ['CDK 管理', 'online-recharge/cdks'],
       ['Claude 充值', 'online-recharge/claude', true]
     ]
   ],
@@ -1295,6 +1297,7 @@ function permittedRoute(route) {
   const auth = window.IDLocalData?.authRequired;
   const page = registeredPages.get(route);
   if (page) return Boolean(auth && page.roles.includes(role));
+  if (route === 'online-recharge/cdks') return !auth || role === 'super';
   if (route === 'workspace/finance-renewals') return Boolean(auth && ['finance', 'super'].includes(role));
   if (route === 'workspace/renewals/reminders') return Boolean(auth && ['super', 'admin'].includes(role));
   if (route === 'workspace/renewals' || route.startsWith('workspace/renewals/') || route.startsWith('workspace/renewal-submit/'))

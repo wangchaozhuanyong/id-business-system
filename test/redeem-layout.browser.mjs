@@ -5,7 +5,39 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { toggleDesignTheme, interceptDesign, origin, root, settle } from './helpers/offline-design.mjs';
 
-test('redemption workspace aligns navigation, steps, account summary and actions without submitting a recharge', { timeout: 120_000 }, async t => {
+function fixtureSession() {
+  const part = data => Buffer.from(JSON.stringify(data)).toString('base64url');
+  return JSON.stringify({
+    user: { id: 'layout-fixture', email: 'layout@example.test' },
+    account: { planType: 'plus' },
+    accessToken: [part({ typ: 'JWT', alg: 'RS256' }), part({
+      iss: 'https://auth.openai.com', aud: ['https://api.openai.com/v1'], scp: ['model.request'],
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      'https://api.openai.com/auth': { chatgpt_account_id: 'fixture', chatgpt_user_id: 'fixture' }
+    }), 'synthetic'].join('.')
+  });
+}
+
+async function checkMobileTicket(container) {
+  const { ticket, change, title, help, code, plan } = await container.locator('#step1').evaluate(step => {
+    const box = selector => step.querySelector(selector).getBoundingClientRect().toJSON();
+    const range = document.createRange();
+    range.selectNodeContents(step.querySelector('#workspace-code-title'));
+    return { ticket: step.getBoundingClientRect().toJSON(), change: box('#backToStep1'),
+      title: range.getBoundingClientRect().toJSON(), help: box('.title-help summary'),
+      code: box('#cdkInput'), plan: box('#workspaceVerifiedPlan') };
+  });
+  assert(change.width >= 44 && change.height >= 44 && change.x >= ticket.x && change.right <= ticket.right &&
+    change.y >= ticket.y && change.bottom <= ticket.bottom,
+    '更换按钮应留在票券内并保有触控空间');
+  for (const other of [title, help, code, plan]) {
+    assert(change.left >= other.right || change.right <= other.left || change.bottom <= other.top || change.top >= other.bottom,
+      `更换按钮不能遮挡票券标题、说明、兑换码或套餐（${JSON.stringify({ change, other })}）`);
+  }
+  assert(plan.y >= code.bottom && plan.bottom <= ticket.bottom, '已确认套餐完整显示在兑换码下方');
+}
+
+test('兑换开通允许先填账号或先验码，在独立页和嵌入页验证表单、剪贴板与详情抽屉', { timeout: 120_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
   const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL, headless: true });
   t.after(() => browser.close());
@@ -16,7 +48,8 @@ test('redemption workspace aligns navigation, steps, account summary and actions
   const results = [];
   const prefix = '/integrations/codexdaichong';
   for (const width of baseline ? [1440] : [1440, 1024, 768, 390, 320]) for (const theme of baseline ? ['light'] : ['light', 'dark']) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+    const height = { 320: 568, 390: 844 }[width] || 900;
+    const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
     if (!baseline) await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     const intercepted = await interceptDesign(context);
     const mutations = [];
@@ -60,22 +93,16 @@ test('redemption workspace aligns navigation, steps, account summary and actions
     if (!baseline) {
       assert(!initial.overflow, `${width} ${theme}: page overflow`);
       assert.equal(initial.theme, theme);
-      assert.equal(initial.step1.left, initial.step2.left);
-      assert.equal(initial.step1.right, initial.step2.right);
-      assert.equal(initial.code.left, initial.account.left, 'Form controls must share one left edge');
-      assert(initial.codeLabel.right < initial.code.left && initial.accountLabel.right < initial.account.left, 'Labels stay to the left');
-      assert.equal(initial.codeLabel.top, initial.code.top);
-      assert.equal(initial.accountLabel.top, initial.account.top);
-      if (width > 600) {
-        if (width > 1500 || width <= 900) assert.equal(initial.code.top, initial.verify.top);
-        else assert(initial.verify.top >= initial.code.bottom + 8, '中等宽度按钮换行后保留间距');
-        assert(Math.abs(initial.verify.right - initial.account.right) <= 1);
-        assert(Math.abs(initial.submit.right - initial.account.right) <= 1, 'Submit aligns with the account control');
-        assert(Math.abs(initial.submit.top + initial.submit.bottom - initial.summary.top - initial.summary.bottom) <= 2, 'Submit and summary stay vertically centered');
-      }
-      assert(initial.verify.height >= (width <= 900 ? 44 : 36));
-      assert(initial.submit.height >= (width <= 900 ? 44 : 36));
-      assert(await page.locator('#tokenInput').isDisabled());
+      assert(initial.step1.height > 0 && initial.step2.height > 0);
+      assert(initial.accountLabel.width > 0 && initial.accountLabel.y >= 0 && initial.accountLabel.bottom <= height,
+        '未验码时，首屏应看得到账号资料标签');
+      assert(initial.account.width >= 140 && initial.account.height >= 72 && initial.account.right <= width &&
+        initial.account.y + 44 <= height,
+      `独立页首屏应露出可直接粘贴 JSON 的输入框（${width}×${height}，实际 ${JSON.stringify(initial.account)}）`);
+      assert(initial.code.width >= 145 && initial.code.right <= width);
+      assert(initial.verify.right <= width && initial.verify.height >= (width <= 900 ? 44 : 36));
+      assert(await page.locator('#cdkInput').evaluate(input => input.labels.length > 0));
+      assert(await page.getByRole('textbox', { name: '账号资料（JSON）', exact: true }).isEditable());
       assert(await page.locator('#startBtn').isDisabled());
     }
     if (baseline || [1440, 390, 320].includes(width)) await page.screenshot({ path: path.join(output, `${baseline ? 'before' : 'after'}-${width}-${theme}.png`), fullPage: true });
@@ -90,17 +117,18 @@ test('redemption workspace aligns navigation, steps, account summary and actions
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.getByRole('button', { name: '自助充值', exact: true }).click();
     const codeInput = page.locator('#cdkInput');
-    const pasteCode = page.getByRole('button', { name: '粘贴兑换码' });
+    const pasteCode = page.getByRole('button', { name: '粘贴验证', exact: true });
     const clearCode = page.getByRole('button', { name: '清空兑换码' });
-    const pasteAccount = page.getByRole('button', { name: '粘贴账号资料' });
-    const clearAccount = page.getByRole('button', { name: '清空账号资料' });
+    const pasteAccount = page.locator('[data-workspace-clipboard="tokenInput"] [data-paste]');
+    const clearAccount = page.locator('[data-workspace-clipboard="tokenInput"] [data-clear]');
     const clipboard = value => page.evaluate(text => navigator.clipboard.writeText(text), value);
-    assert(await pasteAccount.isDisabled());
-    for (const button of [pasteCode, clearCode, pasteAccount, clearAccount]) {
+    const checkTouch = async button => {
       const box = await button.boundingBox();
-      assert(box.x + box.width <= width && box.height >= (width <= 900 ? 44 : 36));
-    }
-    await codeInput.fill('OLD-CODE');
+      assert(box && box.x >= 0 && box.x + box.width <= width && box.height >= (width <= 900 ? 44 : 36),
+        '可操作的按钮在屏内且有足够的点击高度');
+    };
+    assert(await pasteAccount.isVisible() && await pasteAccount.isEnabled(), '未验码即可粘贴账号资料');
+    await checkTouch(pasteCode);
     if (width === 1440 && theme === 'light') {
       await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'readText', {
         configurable: true,
@@ -108,8 +136,8 @@ test('redemption workspace aligns navigation, steps, account summary and actions
         value: () => Promise.reject(new DOMException('Clipboard unavailable', 'NotAllowedError'))
       }));
       await pasteCode.click();
-      await page.getByText('无法读取剪贴板，请在输入框内手动粘贴。', { exact: true }).waitFor();
-      assert.equal(await codeInput.inputValue(), 'OLD-CODE');
+      await page.locator('#cdkInputClipboardStatus').filter({ hasText: /粘贴/ }).waitFor();
+      assert.equal(await codeInput.inputValue(), '');
       await page.evaluate(() => {
         navigator.clipboard.readText = () => new Promise(resolve => { window.finishClipboardRead = resolve; });
       });
@@ -119,31 +147,80 @@ test('redemption workspace aligns navigation, steps, account summary and actions
       await page.evaluate(() => window.finishClipboardRead('LATE-CLIPBOARD-CODE'));
       await settle(page);
       assert.equal(await codeInput.inputValue(), 'NEW-TYPED-CODE');
+      await clearCode.click();
+      await page.evaluate(() => { delete window.finishClipboardRead; });
+      await pasteCode.click();
+      await page.waitForFunction(() => typeof window.finishClipboardRead === 'function');
+      await page.getByRole('button', { name: '使用说明', exact: true }).click();
+      await page.getByRole('button', { name: '自助充值', exact: true }).click();
+      await page.evaluate(() => window.finishClipboardRead('LATE-FROM-PREVIOUS-VIEW'));
+      await settle(page);
+      assert.equal(await codeInput.inputValue(), '', '离开页面后才返回的剪贴板内容不会触发新验证');
       await page.evaluate(() => { delete navigator.clipboard.readText; delete window.finishClipboardRead; });
     }
+    await codeInput.fill('EDITABLE-CODE');
+    await checkTouch(clearCode);
     await clearCode.click();
     assert.equal(await codeInput.inputValue(), '');
+    assert.equal(verifications, 0, '编辑或清除未粘贴的文本不会提前验证');
+    const json = fixtureSession();
+    const accountFirst = theme === 'dark';
+    if (accountFirst) {
+      await clipboard(json);
+      await pasteAccount.click();
+      await page.locator('#workspaceAccount').filter({ hasText: 'layout@example.test' }).waitFor();
+      await page.locator('#workspaceMembership').filter({ hasText: /plus/i }).waitFor();
+      assert.equal(await page.locator('#tokenInput').inputValue(), json);
+      assert(await page.locator('#startBtn').isDisabled(), '仅有有效账号资料时不能提交充值');
+      assert.equal(verifications, 0, '填入账号不会触发验码');
+    }
     await clipboard(' LAYOUT-ONLY ');
-    await pasteCode.click();
-    await page.waitForFunction(() => document.getElementById('cdkInput').value === 'LAYOUT-ONLY');
-    assert.equal(verifications, 0, '粘贴和清空只编辑输入');
-    await page.locator('#redeemBtn').click();
+    if (theme === 'dark') {
+      await codeInput.focus();
+      await page.keyboard.press('ControlOrMeta+v');
+    } else {
+      await pasteCode.click();
+    }
     await page.locator('#workspaceVerifiedPlan:not([hidden])').waitFor();
+    assert.equal(verifications, 1, '粘贴按钮和系统粘贴均只验证一次');
     assert(await pasteCode.isHidden());
     assert(await clearCode.isHidden());
+    await page.locator('#tokenInput').waitFor();
     assert(!(await page.locator('#tokenInput').isDisabled()));
+    await page.evaluate(() => scrollTo(0, 0));
+    await settle(page);
+    const unlocked = await measure();
+    results.at(-1).verified = unlocked;
+    assert(unlocked.account.height >= 72 && unlocked.account.width >= 140 && unlocked.account.right <= width);
+    assert(unlocked.submit.right <= width && unlocked.submit.height >= (width <= 900 ? 44 : 36));
+    assert(!unlocked.overflow);
+    if (width > 600) {
+      assert(unlocked.step1.height < initial.step1.height, '桌面验码后票券应收紧、突出账号资料');
+    } else {
+      await checkMobileTicket(page);
+      assert(unlocked.account.y + 44 <= height, `手机验码后首屏仍能直接填写原 JSON 输入框（${width}×${height}）`);
+    }
+    assert(await page.locator('#tokenInput').evaluate(input => input.labels.length > 0));
+    await checkTouch(pasteAccount);
+    assert.equal(await page.locator('#tokenInput').inputValue(), accountFirst ? json : '');
+    assert.equal(await page.locator('#startBtn').isEnabled(), accountFirst,
+      '有效兑换码须搭配有效账号资料，先填写的资料直接复用');
+
     await page.locator('#tokenInput').fill('invalid fixture');
     await page.locator('#workspaceAccountHint').filter({ hasText: /JSON|资料/ }).waitFor();
     assert(await page.locator('#startBtn').isDisabled());
-    const part = data => Buffer.from(JSON.stringify(data)).toString('base64url');
-    const json = JSON.stringify({ user: { id: 'layout-fixture', email: 'layout@example.test' }, accessToken: [part({ typ: 'JWT', alg: 'RS256' }), part({ iss: 'https://auth.openai.com', aud: ['https://api.openai.com/v1'], scp: ['model.request'], exp: Math.floor(Date.now() / 1000) + 3600, 'https://api.openai.com/auth': { chatgpt_account_id: 'fixture', chatgpt_user_id: 'fixture' } }), 'synthetic'].join('.') });
     await clipboard(json);
     await pasteAccount.click();
     await page.locator('#workspaceAccount').filter({ hasText: 'layout@example.test' }).waitFor();
+    await page.locator('#workspaceMembership').filter({ hasText: /plus/i }).waitFor();
+    await page.getByRole('button', { name: '复制目标账号邮箱' }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'layout@example.test');
+    await checkTouch(clearAccount);
     await clearAccount.click();
     assert.equal(await page.locator('#tokenInput').inputValue(), '');
     assert.equal(await page.locator('#workspaceAccount').textContent(), '填写后显示');
     assert(await page.locator('#startBtn').isDisabled());
+    await clipboard(json);
     await pasteAccount.click();
     await page.locator('#workspaceAccount').filter({ hasText: 'layout@example.test' }).waitFor();
     await page.locator('#startBtn:not([disabled])').waitFor();
@@ -152,7 +229,7 @@ test('redemption workspace aligns navigation, steps, account summary and actions
     assert.equal(await page.locator('#queryInput').inputValue(), 'LAYOUT-ONLY');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const query = await page.locator('#querySection').boundingBox();
-    assert(Math.abs(query.x - initial.step1.left) <= 1, 'Tabs use the same panel edge');
+    assert(query.x >= 0 && query.width >= Math.min(200, width * .8) && query.x + query.width <= width);
     await page.getByRole('button', { name: '自助充值', exact: true }).click();
     assert.equal(await page.locator('#tokenInput').inputValue(), json);
     assert.equal(verifications, 1);
@@ -162,10 +239,15 @@ test('redemption workspace aligns navigation, steps, account summary and actions
     assert.deepEqual(intercepted.external, []);
     await context.close();
   }
-  if (!baseline) for (const width of [1440, 390]) for (const theme of ['light', 'dark']) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+  if (!baseline) for (const [width, height] of [[1440, 900], [390, 844], [375, 667], [320, 568]]) for (const theme of ['light', 'dark']) {
+    const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block' });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     const intercepted = await interceptDesign(context, { localFixtures: {}, actor: { id: 'fixture', name: '离线验收', role: 'admin' } });
+    let verifications = 0;
+    await context.route(origin + prefix + '/api/verify-cdk', route => {
+      verifications++;
+      return route.fulfill({ json: { success: true, data: { plan_type: 'plus', plan_label: 'Plus（离线验收）' } } });
+    });
     const page = await context.newPage();
     page.setDefaultTimeout(6000);
     await page.goto(origin + '/#/workspace/recharge');
@@ -180,17 +262,55 @@ test('redemption workspace aligns navigation, steps, account summary and actions
     });
     assert.equal(geometry.theme, theme);
     assert(!geometry.overflow);
-    assert.equal(geometry.step1.left, geometry.step2.left);
-    assert.equal(geometry.code.left, geometry.account.left);
-    if (width === 390 && theme === 'light') {
+    assert(geometry.step1.width > 0 && geometry.account.height >= 72);
+    const input = frame.getByRole('textbox', { name: '账号资料（JSON）', exact: true });
+    const inputBox = await input.boundingBox();
+    assert(await input.isEditable() && inputBox.y >= 0 && inputBox.y + 44 <= height,
+      `嵌入站点后也能在首屏看到可粘贴的账号资料输入框（${width}×${height}，实际 ${JSON.stringify(inputBox)}）`);
+    await page.screenshot({ path: path.join(output, `entry-embedded-${width}-${theme}.png`) });
+    if (width <= 390) {
       await page.evaluate(() => navigator.clipboard.writeText('EMBEDDED-ONLY'));
-      await frame.getByRole('button', { name: '粘贴兑换码' }).click();
-      await page.waitForFunction(() => {
-        const iframe = document.querySelector('#main > [data-page-region]:not([hidden]) .recharge-integration__content iframe:not([hidden])');
-        return iframe?.contentDocument.getElementById('cdkInput').value === 'EMBEDDED-ONLY';
-      });
-      await frame.getByRole('button', { name: '清空兑换码' }).click();
-      assert.equal(await frame.locator('#cdkInput').inputValue(), '');
+      await frame.getByRole('button', { name: '粘贴验证', exact: true }).click();
+      await frame.locator('#workspaceVerifiedPlan:not([hidden])').waitFor();
+      assert.equal(verifications, 1);
+      await page.evaluate(() => scrollTo(0, 0));
+      await settle(page);
+      const verifiedInput = await input.boundingBox();
+      await checkMobileTicket(frame);
+      assert(await input.isEditable() && verifiedInput.y + 44 <= height,
+        `嵌入页验码成功后输入框仍在首屏（${width}×${height}，实际 ${JSON.stringify(verifiedInput)}）`);
+      await page.screenshot({ path: path.join(output, `verified-embedded-${width}-${theme}.png`) });
+    }
+    if (width === 390 && theme === 'light') {
+      const jobKey = 'isolated-viewport-test';
+      await context.route(origin + prefix + '/api/run-process', route =>
+        route.fulfill({ json: { success: true, jobKey, stage: 'preparing' } }));
+      const now = Date.now();
+      await context.route(url => url.pathname === prefix + '/api/task-status/' + jobKey, route =>
+        route.fulfill({ json: { success: true, data: {
+          jobKey, status: 'success', progress: 100, terminalAt: now,
+          receipt: { orderNo: 'OD-LOCAL-0123', accountEmail: 'layout@example.test', plan: 'Plus',
+            method: 'card', codeTail: 'ONLY', cardLast4: '0000', recordedAt: now, confirmedAt: now }
+        } } }));
+      await frame.locator('#tokenInput').fill(fixtureSession());
+      await frame.locator('#startBtn').click();
+      await frame.locator('#workspaceResultPanel').waitFor();
+      await frame.getByRole('button', { name: '查看充值详情' }).click();
+      const dialog = frame.getByRole('dialog', { name: '充值详情' });
+      await dialog.waitFor();
+      const [sheet, close, copy] = await Promise.all([
+        dialog.boundingBox(), dialog.getByRole('button', { name: '关闭' }).boundingBox(),
+        dialog.getByRole('button', { name: '复制订单信息' }).boundingBox()
+      ]);
+      assert(sheet.x >= 0 && sheet.x + sheet.width <= width && sheet.width >= width * .75);
+      const topbar = await page.locator('.topbar').boundingBox();
+      assert(close.y >= topbar.y + topbar.height && copy.y + copy.height <= height + 1,
+        '关闭和复制均位于宿主顶栏下方的可见区域');
+      await dialog.getByText('兑换码及支付卡尾号', { exact: true }).click();
+      assert(await dialog.getByText('0000', { exact: false }).isVisible());
+      await page.screenshot({ path: path.join(output, 'receipt-embedded-390.png') });
+      await page.keyboard.press('Escape');
+      assert(await dialog.isHidden());
     }
     await page.screenshot({ path: path.join(output, `after-embedded-${width}-${theme}.png`), fullPage: true });
     results.push({ width, theme, embedded: true, geometry });

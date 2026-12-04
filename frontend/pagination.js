@@ -48,7 +48,7 @@
       <button type="button" data-pagination-page="${page + 1}" data-pagination-nav="next" aria-label="下一页" ${disabled || page >= lastPage ? 'disabled' : ''}><span class="pagination-nav-label">下一页</span><span class="pagination-nav-icon" aria-hidden="true">›</span></button>` : '';
     return `<nav class="pagination id-pagination" aria-label="分页" aria-disabled="${disabled}" data-pagination="${escape(id)}" data-total="${total}" data-page="${page}" data-page-size="${pageSize}">
       <div class="pagination-inner">
-        <span class="pagination-count" role="status">共 ${numberFormat.format(total)} 条${total ? ` · 第 ${numberFormat.format(start)}–${numberFormat.format(end)} 条` : ''}</span>
+        <span class="pagination-count" role="status">共 ${numberFormat.format(total)} 条${total ? `<span class="pagination-range"> · 第 ${numberFormat.format(start)}–${numberFormat.format(end)} 条</span>` : ''}</span>
         <div class="pagination-controls" ${disabled ? 'inert' : ''}>${sizeControl}${nav}</div>
       </div>
     </nav>`;

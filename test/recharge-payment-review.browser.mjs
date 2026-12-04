@@ -331,11 +331,12 @@ test('整页刷新后沿用原兑换码的待核对状态，其他码仍可办�
     verificationUnavailable = true;
     await page.locator('#cdkInput').fill(code.toLowerCase());
     await page.locator('#redeemBtn').click();
-    await page.locator('#statusMessage').getByText('暂时无法验证兑换码 该兑换码有待核对的提交，请先查询。', { exact: true }).waitFor();
+    await page.locator(entry === '/workspace' ? '#workspaceCodeFeedback' : '#statusMessage')
+      .getByText('暂时无法验证兑换码 该兑换码有待核对的提交，请先查询。', { exact: true }).waitFor();
     await page.locator('.tab-btn[data-tab="query"]').click();
     assert.equal(await page.locator('#queryInput').inputValue(), code.toLowerCase());
     await page.locator('#queryBtn').click();
-    await page.locator('#statusMessage').getByText('未使用', { exact: true }).waitFor();
+    await page.locator('#queryStatusMessage').getByText('未使用', { exact: true }).waitFor();
     await page.getByText('上次提交仍待核对，请联系客服确认，勿重复提交。', { exact: true }).waitFor();
     await page.locator('.tab-btn[data-tab="redeem"]').click();
     verificationUnavailable = false;
@@ -444,7 +445,7 @@ test('切到兑换码查询后，迟到的验码结果不会盖掉查询内容',
     await page.locator('.tab-btn[data-tab="query"]').click();
     await page.locator('#queryInput').fill('KC-SYNTHETIC-QUERY');
     await page.locator('#queryBtn').click();
-    const result = page.locator('#statusMessage').getByText('查询到的套餐', { exact: true });
+    const result = page.locator('#queryStatusMessage').getByText('查询到的套餐', { exact: true });
     await result.waitFor();
     const received = page.waitForEvent('requestfinished', request => request.url().endsWith('/api/verify-cdk'));
     release.resolve();
@@ -493,5 +494,5 @@ test('会话存储不可用时在发送前提示，验码和查询仍可使用',
   assert.equal(submissions, 0);
   await page.locator('.tab-btn[data-tab="query"]').click();
   await page.locator('#queryBtn').click();
-  await page.locator('#statusMessage').getByText('未使用', { exact: true }).waitFor();
+  await page.locator('#queryStatusMessage').getByText('未使用', { exact: true }).waitFor();
 });

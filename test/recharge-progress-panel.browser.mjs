@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { interceptDesign, origin, toggleDesignTheme } from './helpers/offline-design.mjs';
 
+const output = process.env.ID_RECHARGE_QA_OUTPUT;
 const path = '/integrations/codexdaichong/api/';
 const jobKey = 'isolated-progress-task';
 const actor = { id: 'fixture', name: '离线验收管理员', role: 'admin' };
@@ -11,6 +13,7 @@ const { chromium } = await import(playwright ? pathToFileURL(playwright).href : 
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 const fixtureSession = () => JSON.stringify({
   user: { id: 'fixture-user', email: 'fixture@example.test' },
+  account: { planType: 'free' },
   accessToken: [
     encode({ typ: 'JWT', alg: 'RS256' }),
     encode({ iss: 'https://auth.openai.com', aud: ['https://api.openai.com/v1'], scp: ['model.request'],
@@ -21,6 +24,7 @@ const fixtureSession = () => JSON.stringify({
 });
 
 test('充值进度使用同一任务，桌面右栏和手机顺序正确，失联后保留上次进度', { timeout: 40_000 }, async (t) => {
+  if (output) await mkdir(output, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   t.after(() => browser.close());
   for (const [width, dark, uncertain] of [[1440, false, false], [390, true, false], [320, false, true]]) {
@@ -28,6 +32,11 @@ test('充值进度使用同一任务，桌面右栏和手机顺序正确，失�
       const context = await browser.newContext({ viewport: { width, height: 900 } });
       t.after(() => context.close());
       const traffic = await interceptDesign(context, { actor, localFixtures: {} });
+      const plans = ['plus', 'pro100', 'pro200', 'pro500'].map((plan, i) => ({
+        plan, availableCards: i, remainingUses: i === 3 ? null : i * 2
+      }));
+      await context.route(url => url.pathname === path + 'workspace/stock', route =>
+        route.fulfill({ json: { success: true, plans } }));
       let submissions = 0, reads = 0, next;
       let confirm;
       const confirmation = new Promise((resolve) => { confirm = resolve; });
@@ -58,20 +67,23 @@ test('充值进度使用同一任务，桌面右栏和手机顺序正确，失�
         const bounds = aside.getBoundingClientRect();
         const stepOne = document.querySelector('#step1').getBoundingClientRect();
         const stepTwo = document.querySelector('#step2').getBoundingClientRect();
-        return { top: bounds.top, left: bounds.left, right: bounds.right, stepTop: stepOne.top,
-          stepRight: stepOne.right, formBottom: stepTwo.bottom,
+        return { top: bounds.top, left: bounds.left, right: bounds.right, panelWidth: bounds.width,
+          stepWidth: stepOne.width, stepRight: stepOne.right, formBottom: stepTwo.bottom,
           width: innerWidth, overflow: document.documentElement.scrollWidth > innerWidth };
       });
       assert(!bounds.overflow && bounds.right <= bounds.width);
-      if (width > 900) {
+      if (width === 1440) {
         assert(bounds.left >= bounds.stepRight + 12);
-        assert(Math.abs(bounds.top - bounds.stepTop) <= 1);
-      } else assert(bounds.top >= bounds.formBottom + 12);
+        assert(bounds.stepWidth >= bounds.panelWidth * 1.1, '桌面主操作区应宽于进度侧栏');
+      } else assert(bounds.top >= bounds.formBottom + 8);
 
       next = dark ? { status: 'running', stage: 'unrecognized', progress: 67 }
         : { status: 'running', stage: 'payment_details', progress: 37 };
       await frame.locator('#cdkInput').fill('KC-FIXTURE');
       await frame.locator('#redeemBtn').click();
+      await frame.locator('#tokenInput').waitFor();
+      if (output && width === 1440)
+        await page.screenshot({ path: `${output}/verified-1440-light.png`, fullPage: true });
       await frame.locator('#tokenInput').fill(fixtureSession());
       await frame.locator('#startBtn').click();
       await panel.getByText('正在确认提交结果…', { exact: true }).waitFor();
@@ -90,6 +102,25 @@ test('充值进度使用同一任务，桌面右栏和手机顺序正确，失�
       await panel.getByText(dark ? '处理中' : '正在填写支付资料', { exact: true }).waitFor();
       await panel.getByText(dark ? '67%' : '37%', { exact: true }).waitFor();
       assert.equal(await frame.getByRole('button', { name: '兑换码查询' }).isEnabled(), false);
+      assert(await frame.locator('#tokenInput').isHidden());
+      assert(await frame.locator('#tokenInput').evaluate(input => input.readOnly));
+      await frame.locator('#workspaceAccount').filter({ hasText: 'fixture@example.test' }).waitFor();
+      await frame.locator('#workspaceMembership').filter({ hasText: '免费用户' }).waitFor();
+      const operating = await panel.evaluate(aside => {
+        const form = document.querySelector('.workspace-recharge-form').getBoundingClientRect();
+        const progress = aside.getBoundingClientRect();
+        return { formWidth: form.width, formBottom: form.bottom, progressWidth: progress.width, progressTop: progress.top };
+      });
+      if (width === 1440)
+        assert(operating.progressWidth >= operating.formWidth * 1.15 && operating.progressWidth > bounds.panelWidth,
+          '提交后进度占据桌面主栏，资料收起后保留账号摘要');
+      else assert(operating.progressTop >= operating.formBottom + 8, '手机运行时进度位于只读摘要之后');
+      if (output) {
+        t.diagnostic(`进度区 ${Math.round(bounds.panelWidth)} → ${Math.round(operating.progressWidth)}px，运行时资料区 ${Math.round(operating.formWidth)}px`);
+        if (width <= 390) await panel.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${output}/running-${width}-${dark ? 'dark' : 'light'}.png`, fullPage: width > 900 });
+      }
+
 
       if (!dark) {
         next = undefined;
@@ -106,15 +137,16 @@ test('充值进度使用同一任务，桌面右栏和手机顺序正确，失�
       next = dark ? { status: 'failed', progress: 67, manualReview: true }
         : { status: 'success', progress: 100, renewalUnconfirmed: true };
       await page.clock.fastForward(5100);
-      const title = dark ? '开通结果待核对' : '开通成功';
-      await panel.getByText(title, { exact: true }).waitFor();
+      const terminalPanel = dark ? panel : frame.locator('#workspaceResultPanel');
+      const title = dark ? '开通结果待核对' : '充值成功';
+      await terminalPanel.getByText(title, { exact: true }).waitFor();
       if (dark) await panel.getByText('结果待核实，请勿重复充值，请联系客服处理。', { exact: true }).waitFor();
-      else await panel.getByText('自动续订取消状态未确认，请到目标账号账单页核对。', { exact: true }).waitFor();
+      else await terminalPanel.getByText('自动续订取消状态未确认，请到目标账号账单页核对。', { exact: true }).waitFor();
       assert.equal(await panel.getByRole('button', { name: '打开验证页面' }).isVisible(), false);
       await frame.getByRole('button', { name: '兑换码查询' }).click();
       assert.equal(await panel.isVisible(), false);
       await frame.getByRole('button', { name: '自助充值' }).click();
-      await panel.getByText(title, { exact: true }).waitFor();
+      await terminalPanel.getByText(title, { exact: true }).waitFor();
       const finalReads = reads;
       await page.clock.fastForward(6000);
       assert.equal(reads, finalReads);

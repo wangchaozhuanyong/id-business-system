@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>ChatGPT 自助充值 · AI订阅</title>
+  <link rel="icon" href="../brand/favicon-32.png">
+  <link rel="stylesheet" href="../title-help.css">
+  <link rel="stylesheet" href="customer.css">
+  <script defer src="../title-help.js"></script>
+  <script type="module" src="customer.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="page-width topbar-inner">
+      <div class="wordmark"><img src="../brand/ai-subscription-mark.png" alt="" width="32" height="32"><span>AI订阅</span></div>
+      <span class="preview" id="mode-label"><i aria-hidden="true"></i>设计预览 · 使用示例资料</span>
+    </div>
+  </header>
+  <main class="page-width">
+    <div class="intro">
+      <h1><span lang="en">ChatGPT</span> 自助充值</h1>
+      <div class="view-tabs" role="tablist" aria-label="充值服务">
+        <button type="button" role="tab" id="tab-redeem" aria-selected="true" aria-controls="redeem-view">兑换充值</button>
+        <button type="button" role="tab" id="tab-query" aria-selected="false" aria-controls="query-view">查询进度</button>
+      </div>
+    </div>
+    <p id="service-notice" class="service-notice" hidden>现可核对兑换码和查询状态，充值受理暂未开放。账号资料仅在本页识别。</p>
+    <div id="redeem-view" role="tabpanel" aria-labelledby="tab-redeem">
+      <div class="workspace">
+        <div class="form-panel">
+          <section class="form-step" aria-labelledby="code-title">
+            <div class="section-head">
+              <div class="step-title"><span class="step-number" aria-hidden="true">1</span><h2 id="code-title">验证兑换码</h2></div>
+              <button id="sample" class="text-action" type="button">填入示例 <span aria-hidden="true">↗</span></button>
+            </div>
+            <label class="field-label" for="code">兑换码</label>
+            <div class="input-row">
+              <input id="code" type="text" placeholder="输入或粘贴兑换码" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="code-feedback">
+              <button id="verify" class="button outline" type="button">粘贴验证</button>
+            </div>
+            <p id="code-feedback" class="feedback" role="status" aria-live="polite"></p>
+          </section>
+          <section class="form-step account-step" aria-labelledby="account-title">
+            <div class="section-head">
+              <div class="step-title"><span class="step-number" aria-hidden="true">2</span><h2 id="account-title">确认充值账号</h2></div>
+            </div>
+            <div class="field-heading">
+              <div class="title-with-help">
+                <label class="field-label" for="session-json">账号资料 <span lang="en">JSON</span></label>
+                <details class="field-help">
+                  <summary aria-label="查看账号资料说明" aria-controls="json-help">ⓘ</summary>
+                  <div class="title-description" id="json-help" role="note">粘贴后请核对下方识别出的邮箱和当前会员。资料仅在本页识别。</div>
+                </details>
+              </div>
+              <div class="field-tools">
+                <button id="paste-json" type="button" class="text-action">粘贴资料</button>
+                <button id="clear-json" type="button" class="text-action quiet">清空</button>
+              </div>
+            </div>
+            <textarea id="session-json" autocomplete="off" spellcheck="false" rows="3" maxlength="131072" placeholder="在这里粘贴账号的 JSON 资料" aria-describedby="json-feedback"></textarea>
+            <p id="json-feedback" class="feedback" role="status" aria-live="polite"></p>
+            <dl class="account-summary">
+              <div><dt>目标账号</dt><dd class="account-value"><span id="account-email">待识别</span><button id="copy-email" class="text-action" type="button" aria-label="复制目标账号邮箱" hidden>复制</button></dd></div>
+              <div><dt>当前会员</dt><dd id="current-plan">待识别</dd></div>
+              <div><dt>充值套餐</dt><dd id="redeem-plan">待验码</dd></div>
+            </dl>
+            <p id="email-feedback" class="feedback" role="status" aria-live="polite"></p>
+            <button id="submit" class="button primary submit" type="button" disabled>确认充值</button>
+            <p id="submit-feedback" class="feedback" role="status" aria-live="polite"></p>
+          </section>
+        </div>
+        <aside class="order-panel" aria-label="本次充值">
+          <div class="ticket">
+            <div class="engraving" aria-hidden="true"></div>
+            <div class="ticket-main">
+              <span class="ticket-label">本码套餐</span>
+              <strong id="side-plan">待验证</strong>
+            </div>
+            <div class="ticket-foot"><span>充值状态</span><strong id="side-state">尚未开始</strong></div>
+          </div>
+          <div class="progress">
+            <div class="progress-heading"><span class="success-mark completion-icon" aria-hidden="true">✓</span><h2 id="side-title">充值进度</h2></div>
+            <div id="initial-progress" class="idle">
+              <ul class="checklist">
+                <li>验证兑换码，确认对应套餐</li>
+                <li>核对目标邮箱后提交充值</li>
+              </ul>
+            </div>
+            <div id="running-progress" hidden>
+              <ol id="progress-list" class="timeline" aria-label="充值步骤" aria-live="polite"></ol>
+            </div>
+            <section id="result" class="result" hidden aria-label="充值结果">
+              <dl class="details-list">
+                <div><dt>订单编号</dt><dd id="result-order"></dd></div>
+                <div><dt>充值账号</dt><dd id="result-email"></dd></div>
+                <div><dt>充值套餐</dt><dd id="result-plan"></dd></div>
+                <div><dt>结果确认时间</dt><dd id="result-time"></dd></div>
+              </dl>
+              <div class="receipt-actions">
+                <button id="details-open" class="button primary" type="button">查看充值详情</button>
+                <button id="copy-receipt" class="button outline" type="button">复制订单信息</button>
+              </div>
+              <p id="copy-feedback" class="feedback" role="status" aria-live="polite"></p>
+              <button id="start-over" class="text-action" type="button">兑换另一张码 <span aria-hidden="true">→</span></button>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <section id="query-view" role="tabpanel" aria-labelledby="tab-query" hidden>
+      <div class="query-panel">
+        <h2>查询充值记录</h2>
+        <label class="field-label" for="query-code">兑换码</label>
+        <div class="input-row">
+          <input type="text" id="query-code" placeholder="填写本次充值使用的兑换码" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="query-feedback">
+          <button id="query-submit" class="button primary" type="button">查询</button>
+        </div>
+        <p id="query-feedback" class="feedback" role="status" aria-live="polite"></p>
+        <div id="query-result" class="query-result" hidden aria-live="polite">
+          <div class="query-result-head"><h3>查询结果</h3><strong id="query-status" class="state-tag"></strong></div>
+          <dl class="details-list">
+            <div><dt>充值套餐</dt><dd id="query-plan"></dd></div>
+            <div id="query-order-row"><dt>订单编号</dt><dd id="query-order"></dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="details" aria-labelledby="detail-title">
+    <div class="drawer-layout">
+      <header class="drawer-heading">
+        <h2 id="detail-title">充值详情</h2>
+        <button id="details-close" class="close-button" type="button" aria-label="关闭充值详情">×</button>
+      </header>
+      <div class="drawer-main">
+        <div class="drawer-state"><span class="success-mark" aria-hidden="true">✓</span><strong id="detail-status">充值成功</strong></div>
+        <dl class="details-list">
+          <div><dt>订单编号</dt><dd id="detail-order"></dd></div>
+          <div><dt>目标账号</dt><dd id="detail-account"></dd></div>
+          <div><dt>充值套餐</dt><dd id="detail-plan"></dd></div>
+          <div><dt>确认时间</dt><dd id="detail-time"></dd></div>
+          <div><dt>页面参考号<br><small>非订单号</small></dt><dd id="detail-ref"></dd></div>
+        </dl>
+      </div>
+      <div class="drawer-actions">
+        <button id="detail-copy" class="button primary" type="button">复制订单信息</button>
+        <p id="detail-feedback" class="feedback" role="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
