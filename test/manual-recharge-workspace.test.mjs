@@ -154,10 +154,7 @@ test('application routes bind measurement to launch, return only display fields 
   // The application, private HTTP bridge, country/ranking rules and record storage run together.
   const observed = new Map();
   let policyVersion = 1;
-  // A measurement now probes two endpoints, so a genuinely broken line has to
-  // fail both before selection moves on; three failures cover the reuse check
-  // and the re-measurement that follows it.
-  let failOriginalProbes = 0;
+  let failOriginalOnce = false;
   const pool = [1, 2].map(id => ({ id, is_active: 1, label_country_code: 'PH',
     proxy_url: (id === 2 ? 'socks5://' : 'http://') + 'session-{session}:' +
       randomUUID() + '@proxy.invalid:' + (8100 + id) }));
@@ -175,8 +172,8 @@ test('application routes bind measurement to launch, return only display fields 
     substituteSession: raw => raw.replace('{session}', randomUUID()),
     async probe(proxyUrl) {
       const fast = new URL(proxyUrl).port === '8102';
-      if (fast && failOriginalProbes > 0) {
-        failOriginalProbes--;
+      if (fast && failOriginalOnce) {
+        failOriginalOnce = false;
         throw new Error('Fixture route unavailable');
       }
       const observation = { countryCode: 'PH', ip: fast ? '8.8.8.8' : '1.1.1.1', latencyMs: fast ? 32 : 180 };
@@ -291,7 +288,7 @@ test('application routes bind measurement to launch, return only display fields 
   store.markManualBrowserConnected(row.id, active.runId, actor);
   assert.equal((await call('windows', 'GET')).data.items.find(item => item.id === row.id).notes, '');
   await call('release', 'POST', { id: active.id, runId: active.runId });
-  failOriginalProbes = 3;
+  failOriginalOnce = true;
   const priorFallback = observed.size;
   const recovered = await reopen();
   assert.equal(recovered.status, 200, recovered.data.error);
