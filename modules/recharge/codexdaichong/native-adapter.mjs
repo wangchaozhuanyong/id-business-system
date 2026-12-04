@@ -1,4 +1,3 @@
-// release: routing group 2026-12-03 (same-country exit IP drift)
 import { createServer, request as httpRequest } from 'node:http';
 import { verifyRechargeAssertion } from '../assertion.mjs';
 import { handleManualRouting } from './manual-routing-service.mjs';
@@ -22,6 +21,47 @@ const responseHeaders = ['content-type', 'content-disposition', 'content-length'
   'x-id-recharge-card-plan-version'];
 const pick = (headers, names) => Object.fromEntries(names.filter((name) => headers[name] !== undefined).map((name) => [name, headers[name]]));
 const cardStopPath = '/api/admin/cards/stop-use';
+const redeemStockPath = '/api/workspace/stock';
+const stockPlans = ['plus', 'pro100', 'pro200', 'pro500'];
+
+// Read the policy and eligible pool in one consistent snapshot. Group before
+// leaving MySQL so card identifiers and payment credentials are never selected.
+export async function readRedeemStock(pool) {
+  const [rows] = await pool.execute({ timeout: 3000, sql: `
+    SELECT 'policy' AS kind, config_value AS setting, 0 AS uses, 0 AS cards
+    FROM app_config WHERE config_key = ?
+    UNION ALL
+    SELECT 'pool', CASE WHEN assignment.config_key IS NULL THEN NULL ELSE COALESCE(assignment.config_value, '') END AS setting,
+           card.usage_count, COUNT(*)
+    FROM card_assets AS card
+    LEFT JOIN app_config AS assignment ON assignment.config_key = CONCAT(?, card.id)
+    WHERE card.is_active = 1 AND card.in_use = 0 AND card.status = '正常'
+      AND (card.cooldown_until IS NULL OR card.cooldown_until < NOW())
+    GROUP BY setting, card.usage_count` },
+  ['id_recharge_card_plan_policy', 'id_recharge_card_plans:']);
+  const policy = JSON.parse(rows.find(row => row.kind === 'policy')?.setting ?? 'null');
+  if (!Number.isSafeInteger(policy?.version) || policy.version < 0 || typeof policy.strict !== 'boolean')
+    throw new Error('银行卡套餐规则尚未确认');
+  const limits = policy.reuseLimits;
+  if (limits != null && (Array.isArray(limits) || Object.keys(limits).length !== stockPlans.length ||
+      !stockPlans.every(plan => Number.isSafeInteger(limits[plan]) && limits[plan] >= 1 && limits[plan] <= 20)))
+    throw new Error('银行卡套餐复用上限尚未确认');
+
+  const plans = stockPlans.map(plan => ({ plan, availableCards: 0, remainingUses: 0 }));
+  for (const row of rows.filter(row => row.kind === 'pool')) {
+    const uses = Number(row.uses), count = Number(row.cards);
+    if (row.uses == null || !Number.isSafeInteger(uses) || uses < 0 || !Number.isSafeInteger(count) || count <= 0)
+      throw new Error('银行卡使用次数尚未确认');
+    const allowed = row.setting === null ? (policy.strict ? [] : stockPlans) : row.setting.split(',');
+    for (const item of plans) {
+      const limit = limits?.[item.plan];
+      if (!allowed.includes(item.plan) || (limit != null && uses >= limit)) continue;
+      item.availableCards += count;
+      item.remainingUses = limit == null ? null : item.remainingUses + (limit - uses) * count;
+    }
+  }
+  return plans;
+}
 
 function reply(res, status, message) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -109,7 +149,7 @@ export function createNativeAdminTokenIssuer({ issueSignedToken, readPasswordVer
 }
 
 /** Separate transport only. Never patches, imports or wraps the native payment implementation. */
-export function createNativeRechargeAdapter({ nativeUrl, secret, getNativeAdminToken, stopCardUse, manualRoutes, paymentApprovals }) {
+export function createNativeRechargeAdapter({ nativeUrl, secret, getNativeAdminToken, stopCardUse, manualRoutes, paymentApprovals, redeemStock }) {
   const native = new URL(validateRuntimeOrigin(nativeUrl));
   if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32 || typeof getNativeAdminToken !== 'function')
     throw new TypeError('原版外围接入需要服务签名和原生鉴权');
@@ -126,13 +166,22 @@ export function createNativeRechargeAdapter({ nativeUrl, secret, getNativeAdminT
       return handleApproval(req, res, actor, paymentApprovals);
     if (path.startsWith(manualRoutingPrefix)) return handleManualRouting(req, res, actor, manualRoutes);
     if (/^\/api\/admin\/gpt-api(?:\/|$)/.test(path)) return reply(res, 404, '接口不存在');
-    const admin = path.startsWith('/api/admin/');
+    const admin = path.startsWith('/api/admin/') || path === redeemStockPath;
     const external = path === '/api/external/cards/push';
     if (!admin && !external && !publicPaths.some((pattern) => pattern.test(path)))
       return reply(res, 404, '接口不存在');
     if (path.startsWith('/api/admin/cdks/returns') && actor.id !== 'order-reconciliation')
       return reply(res, 403, '归还接口仅供受管业务服务调用');
     if ((admin || external) && !actor.admin) return reply(res, 403, '没有充值管理权限');
+    if (path === redeemStockPath) {
+      if (req.method !== 'GET' || req.url !== redeemStockPath) return reply(res, 405, '仅支持读取套餐库存');
+      if (!redeemStock) return reply(res, 503, '套餐库存暂时无法读取');
+      try {
+        const plans = await redeemStock();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ success: true, plans }));
+      } catch { return reply(res, 503, '套餐库存暂时无法读取'); }
+    }
     if (req.method === 'DELETE') {
       let decoded;
       try { decoded = decodeURIComponent(path); }

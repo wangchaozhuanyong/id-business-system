@@ -3529,7 +3529,8 @@ export function createLocalBusinessStore(databasePath) {
       });
     },
     rememberRechargeSubmitter(jobKey, employeeId) {
-      if (typeof jobKey !== 'string' || !jobKey || typeof employeeId !== 'string' || !employeeId.trim()) return null;
+      if (typeof jobKey !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(jobKey) ||
+          typeof employeeId !== 'string' || !employeeId.trim()) return null;
       return writeTransaction(() => {
         const current = readDocument('order-sync');
         const base = current.data || { since: Date.now(), rows: [] };

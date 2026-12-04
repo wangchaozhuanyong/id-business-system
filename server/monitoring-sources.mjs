@@ -1,7 +1,7 @@
 import { statfs } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, resolve } from 'node:path';
-import { beijingDay, monitorPath, normalizeRechargeRuntimeProbe } from './monitoring-policy.mjs';
+import { beijingDay, monitorPath, normalizeRechargeRuntimeProbe, orderReaderReviewReasons } from './monitoring-policy.mjs';
 import { projectRechargeMonitoring } from './monitoring-recharge.mjs';
 import { readBackupMonitorReceipt, readSheetsSyncStatus, readWorkerReceipt } from './monitoring-worker-receipts.mjs';
 import { managedMailboxQueryRoute, storefrontMailboxQueryRoute } from './tools/mailbox-pool.mjs';
@@ -101,15 +101,17 @@ export function createMonitoringSources({ monitor, databasePath, externalProbe =
       lastSuccessAt: success ? at : orderSync.lastSuccessAt };
   }
 
-  function recordOrderSyncReader(state) {
-    if (state === 'connected' || orderReader.state !== state) orderReader = { state, at: clock() };
+  function recordOrderSyncReader(state, detail) {
+    const reason = state === 'review' && Object.hasOwn(orderReaderReviewReasons, detail) ? detail : undefined;
+    if (state === 'connected' || orderReader.state !== state || orderReader.reason !== reason)
+      orderReader = { state, reason, at: clock() };
   }
 
   function orderSyncSample(now, orderPending, ledgerUnavailable) {
     const sample = (status, reason, count = orderSync.failures) => ({ code: 'order_sync', status, count, reason });
     if (!syncEnabled) return sample('disabled', 'sync_disabled');
     if (syncViaEvents) {
-      if (orderReader.state === 'review') return sample('bad', 'sync_reader_review');
+      if (orderReader.state === 'review') return sample('bad', orderReader.reason || 'sync_reader_review');
       if (now - orderReader.at > orderSyncTimeout) return sample('bad', 'sync_reader_stale');
     }
     if (orderSync.failures >= 3) return sample('bad', 'sync_failed');

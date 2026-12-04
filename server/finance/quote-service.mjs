@@ -87,18 +87,33 @@ async function requestQuote(url, readQuote, { fetchQuote, signal }) {
     await response.body?.cancel();
     throw Object.assign(new Error(response.status === 429 ? '来源请求受限，等待冷却后重试' : '汇率来源暂时不可用'), { status: response.status });
   }
-  const quote = await readQuote(response);
+  let quote;
+  try { quote = await readQuote(response); }
+  catch (error) {
+    requestSignal.throwIfAborted();
+    // Parsing errors can contain quotes from the response body. Keep only a fixed reason.
+    if (error instanceof TypeError) throw error; // A response stream can fail after the HTTP headers arrived.
+    const expired = error?.message === '供应商报价尚未生效或已过期';
+    throw Object.assign(new Error(expired ? '报价尚未生效或已过期' : '报价校验失败'), { invalidQuote: true, expired });
+  }
   requestSignal.throwIfAborted();
   return quote;
 }
 
+function sourceFailure(error) {
+  if (Number.isInteger(error?.status) && error.status >= 100 && error.status <= 599) return 'HTTP ' + error.status;
+  if (error?.name === 'TimeoutError' || error?.name === 'AbortError') return '请求超时或中断';
+  if (error?.invalidQuote) return error.expired ? '报价尚未生效或已过期' : '报价校验失败';
+  return '网络请求失败';
+}
+
 export async function fetchFinanceQuote({ fetchQuote = globalThis.fetch, clock = Date.now,
   codes = currencies, partial = false, signal } = {}) {
-  let partialQuote, primaryError;
+  let primary, primaryError;
   try {
-    const quote = await requestQuote(primaryEndpoint, response => readFinanceQuote(response, clock, codes, partial), { fetchQuote, signal });
-    if (!Object.keys(quote.errors ?? {}).length) return quote;
-    partialQuote = quote;
+    primary = await requestQuote(primaryEndpoint, response => readFinanceQuote(response, clock, codes, partial), { fetchQuote, signal });
+    const today = new Date(clock()).toISOString().slice(0, 10);
+    if (!Object.keys(primary.errors ?? {}).length && primary.at.slice(0, 10) === today) return primary;
   } catch (error) {
     primaryError = error;
   }
@@ -107,13 +122,16 @@ export async function fetchFinanceQuote({ fetchQuote = globalThis.fetch, clock =
   url.search = new URLSearchParams({ base: 'CNY', quotes: codes.filter(code => code !== 'CNY').join(',') });
   try {
     const quote = await requestQuote(url.href, response => readFallbackQuote(response, clock, codes), { fetchQuote, signal });
+    if (primary && !Object.keys(primary.errors ?? {}).length && primary.at >= quote.at && clock() < Date.parse(primary.expiresAt))
+      return primary;
     return { ...quote, ...(partial && { errors: {} }), ...(primaryError?.status === 429 && { rateLimited: true }) };
   } catch (error) {
     signal?.throwIfAborted();
-    // Preserve a valid partial primary batch without mixing its rates with backup data.
-    if (partialQuote && clock() < Date.parse(partialQuote.expiresAt))
-      return error.status === 429 ? { ...partialQuote, rateLimited: true } : partialQuote;
-    throw primaryError?.status === 429 ? primaryError : error;
+    if (primary && clock() < Date.parse(primary.expiresAt))
+      return error?.status === 429 ? { ...primary, rateLimited: true } : primary;
+    const status = primaryError?.status === 429 ? 429 : error?.status;
+    const sourceSummary = '主源' + (primary ? '报价已过期' : sourceFailure(primaryError)) + '，备用源' + sourceFailure(error);
+    throw Object.assign(new Error(sourceSummary), { status, sourceSummary });
   }
 }
 

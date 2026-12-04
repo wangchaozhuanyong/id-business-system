@@ -101,7 +101,18 @@ export function normalizeRechargeRuntimeProbe(input, observedAt) {
   };
 }
 
+export const orderReaderReviewReasons = Object.freeze({
+  sync_reader_checkpoint_invalid: '订单同步读取器已停止，原断点格式或文件权限不正确。',
+  sync_reader_source_changed: '订单同步读取器已停止，当前数据库实例或库名与保存的断点不一致。',
+  sync_reader_position_missing: '订单同步读取器已停止，无法从原日志文件或位置继续读取。',
+  sync_reader_statement: '订单同步读取器已停止，原断点之后存在需要核对的结构变更或事务事件。',
+  sync_reader_row_metadata: '订单同步读取器已停止，事件行缺少可核对的任务标识。',
+  sync_reader_capabilities: '订单同步读取器已停止，源库复制设置或受监听表不满足读取条件。',
+  sync_reader_permission: '订单同步读取器已停止，源库拒绝了读取器的连接或读取权限。'
+});
+
 export const monitorReasons = {
+  ...orderReaderReviewReasons,
   ...rechargeRuntimeProbeReasons,
   insufficient_requests: '近 10 分钟请求样本不足 50 个，暂不能判断错误率。',
   mailbox_samples: '近 10 分钟尚未满足正常或异常的判定条件。',

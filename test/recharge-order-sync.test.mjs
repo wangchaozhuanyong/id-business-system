@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLocalBusinessStore } from '../server/local-business.mjs';
 import { createOrderRechargeClient } from '../server/order-recharge-client.mjs';
-import { buildRechargeOrder, createRechargeOrderSync, rechargeOrderEvidence } from '../server/recharge-order-sync.mjs';
+import { buildRechargeOrder, createRechargeOrderSync, readWorkspaceOrderReceipt, rechargeOrderEvidence } from '../server/recharge-order-sync.mjs';
 import { rechargeSessions, usedRechargeCode } from './recharge-order-fixtures.mjs';
 import { checkAppleOrder, deriveCardIssueFee, nextOrderNo, redactClaudeProOrderMaterials } from '../server/order-policy.mjs';
 import { rechargeAdmissionConflict, rechargeAdmissionPending } from '../server/recharge-order-admission.mjs';
@@ -13,6 +13,28 @@ const completedAt = '2026-10-31T15:45:00.000Z';
 const now = Date.parse('2026-10-31T16:00:00.000Z');
 const session = { jobKey: 'task-a', status: 'success', progress: 100, cdk: 'example-code', createdAt, cardLast4: '2345' };
 const ownerData = { requests: [{ id: 'batch-a', status: 'issued', applicantId: 'employee-a', codes: ['EXAMPLE-CODE'] }] };
+
+test('兑换结果仅关联同任务且已完成入单核对的唯一真实订单', () => {
+  const link = { jobKey: 'task-a', orderNo: 'OD-LOCAL-0012' };
+  const order = { taskId: link.jobKey, orderNo: link.orderNo, product: 'GPT', source: '线上代充', plan: 'Pro 100',
+    email: 'account@example.test', rechargeCompletedAt: completedAt, payment: '银行卡', paymentId: '0012',
+    cardId: 'recharge:1', rechargeCode: 'EXAMPLE-TZ8F', proCardNumber: 'synthetic-private' };
+  const links = [], orders = [order];
+  const store = { featureDocument: () => ({ data: { rows: links } }), load: () => ({ data: { orders } }) };
+  const read = () => readWorkspaceOrderReceipt(store, link.jobKey);
+  assert.equal(read(), null);
+  links.push(link);
+  assert.deepEqual(read(), { orderNo: link.orderNo, accountEmail: order.email, plan: order.plan,
+    confirmedAt: Date.parse(completedAt), cardLast4: '0012', codeTail: 'TZ8F', method: 'card' });
+  orders.push(order);
+  assert.equal(read(), null);
+  orders.pop();
+  link.needs = [rechargeAdmissionConflict];
+  assert.equal(read(), null);
+  link.needs = [];
+  order.orderNo = 'OD-LOCAL-0024';
+  assert.equal(read(), null);
+});
 
 test('browser reconciliation uses the terminal timestamp but does not promote an estimated billing amount', () => {
   const context = {

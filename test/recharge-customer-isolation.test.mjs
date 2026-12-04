@@ -66,14 +66,15 @@ test('only an authorized workspace status read gets matching, dated and redacted
   const path = '/api/task-status/' + jobKey;
   const adminPath = '/api/admin/task-logs/' + jobKey;
   const at = Date.parse('2026-11-10T15:13:28Z');
-  let returnedJob = jobKey, detailReads = 0, detailUnavailable = false;
+  let returnedJob = jobKey, detailReads = 0, detailUnavailable = false, succeeded = false, savedOrder;
+  let nativeCode = 'SYNTHETIC-TZ8F';
   const transport = t.mock.method(http, 'request', (target, callback) => {
     assert.equal(target.method, 'GET');
     assert.ok([path, path + '?view=steps'].includes(target.path));
     const stream = new PassThrough();
     stream.setTimeout = () => {};
     stream.once('finish', () => {
-      const body = { success: true, data: { jobKey: returnedJob, status: 'failed', progress: 90,
+      const body = { success: true, data: { jobKey: returnedJob, status: succeeded ? 'success' : 'failed', progress: succeeded ? 100 : 90,
         isTerminal: true, message: '支付结果未确认，请人工处理', cdkCode: 'private-code' } };
       const reply = Readable.from([Buffer.from(JSON.stringify(body))]);
       reply.statusCode = 200;
@@ -92,7 +93,8 @@ test('only an authorized workspace status read gets matching, dated and redacted
     let id = 0;
     const step = (offset, source, text, key = jobKey) => ({ id: ++id, ts: at + offset, jobKey: key, source, text });
     return Response.json({
-      success: true, task: { jobKey, rawOutput: 'private-raw-output' }, runtimeEntries: [
+      success: true, task: { jobKey, status: succeeded ? 'success' : 'failed', cardLast4: '0123', cdk: nativeCode,
+        tokenPreview: 'account@example.test', createdAt: new Date(at - 1).toISOString(), rawOutput: 'private-raw-output' }, runtimeEntries: [
         step(0, 'task', '任务已创建，CDK=private-code mode=local'),
         step(100, 'task', '开始第 1/3 次尝试'),
         step(200, 'task', '尝试 1 启动自动化 proxy=yes'),
@@ -116,12 +118,13 @@ test('only an authorized workspace status read gets matching, dated and redacted
         step(2700, 'spawn/a2/stdout', '[Stripe] Step 6: 填写账单地址与姓名...', 'unrelated-task'),
         step(2800, 'captcha', '[Stripe] Step 6: 填写账单地址与姓名...'),
         step(2900, 'spawn/a2/stderr', '[Stripe] ✅ 已点击提交按钮 (private-error)'),
-        step(3000, 'task', '任务结束 status=failed progress=90 message=private-terminal')
+        step(3000, 'task', succeeded ? '任务结束 status=success progress=100 message=private-terminal' : '任务结束 status=failed progress=90 message=private-terminal')
       ]
     });
   });
   const gateway = createCodexdaichongGateway({ upstreamUrl: 'http://127.0.0.1:31993', publicOrigin: origin, secret,
-    getUnifiedPrincipal: req => ({ id: 'actor', email: 'actor@example.test', admin: req.isAdmin }) });
+    getUnifiedPrincipal: req => ({ id: 'actor', email: 'actor@example.test', admin: req.isAdmin }),
+    readWorkspaceOrderReceipt(key) { assert.equal(key, jobKey); return savedOrder; } });
   async function read({ isAdmin = true, details = true, site = 'same-origin' } = {}) {
     const req = Object.assign(Readable.from([]), { method: 'GET', isAdmin,
       url: '/integrations/codexdaichong' + path + (details ? '?view=steps' : ''),
@@ -172,6 +175,22 @@ test('only an authorized workspace status read gets matching, dated and redacted
   assert.equal(fallback.data.steps, undefined);
   assert.equal(fallback.data.stepsAvailable, false);
   assert.equal(detailReads, 2);
+  assert.equal(fallback.data.receipt, undefined);
+  succeeded = true;
+  detailUnavailable = false;
+  const complete = (await read()).data.receipt;
+  assert.deepEqual(complete, { accountEmail: 'account@example.test', cardLast4: '0123', codeTail: 'TZ8F',
+    recordedAt: at - 1, confirmedAt: at + 3000, method: 'card' });
+  savedOrder = { orderNo: 'OD-LOCAL-0012', plan: 'Plus', proCardNumber: 'private-pan' };
+  assert.deepEqual((await read()).data.receipt, { ...complete, orderNo: 'OD-LOCAL-0012', plan: 'Plus' });
+  for (const options of [{ isAdmin: false }, { details: false }, { site: 'cross-site' }]) {
+    assert.equal((await read(options)).data.receipt, undefined);
+  }
+  nativeCode = '[checkout-debug]';
+  assert.equal((await read()).data.receipt, undefined);
+  nativeCode = 'SYNTHETIC-TZ8F';
+  detailUnavailable = true;
+  assert.deepEqual((await read()).data.receipt, { orderNo: 'OD-LOCAL-0012', plan: 'Plus' });
 });
 
 test('第三方执行路径只显示收到的查询与验证事件', () => {

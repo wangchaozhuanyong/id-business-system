@@ -5,7 +5,7 @@ import { createCodexdaichongGateway } from './gateway.mjs';
  * live actor resolver so every request rechecks the current account.
  */
 export function createLocalCodexdaichongGateway({ upstreamUrl, publicOrigin, secret, getActor, assets,
-  legacyNotificationLocked, onRechargeOutcome, beforeCardDelete, beforeCardWrite, readSessionCardNumbers, onCardPlanChange }) {
+  legacyNotificationLocked, onRechargeOutcome, onWorkspaceActivation, beforeCardDelete, beforeCardWrite, readSessionCardNumbers, readWorkspaceOrderReceipt, onCardPlanChange }) {
   if (typeof getActor !== 'function') {
     throw new TypeError('本机线上代充需要统一员工会话');
   }
@@ -16,9 +16,11 @@ export function createLocalCodexdaichongGateway({ upstreamUrl, publicOrigin, sec
     assets,
     legacyNotificationLocked,
     onRechargeOutcome,
+    onWorkspaceActivation,
     beforeCardDelete,
     beforeCardWrite,
     readSessionCardNumbers,
+    readWorkspaceOrderReceipt,
     onCardPlanChange,
     async getUnifiedPrincipal(request) {
       const actor = await getActor(request);

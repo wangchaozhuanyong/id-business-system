@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { orderReaderReviewReasons } from './monitoring-policy.mjs';
 import { consumeCommittedJobs } from '../modules/external-events/committed-jobs.mjs';
 import { financeReconciliation } from '../modules/website/pages.mjs';
 
@@ -59,6 +60,7 @@ export function createRechargeEvents({ config, store, orderSync, activity, onRea
     observed = next;
     if (localQueued) return;
     localQueued = true;
+    const reader = child;
     void queue(async () => {
       localQueued = false;
       const jobs = orderSync.pendingJobs();
@@ -66,6 +68,7 @@ export function createRechargeEvents({ config, store, orderSync, activity, onRea
         await orderSync.runCommitted({ apply: true, jobKeys: jobs.slice(index, index + 6) });
       await activity?.collect({ jobKeys: [], reconcile: true, strict: true });
     }).catch(() => {
+      if (!reader || child !== reader) return;
       onReaderStatus?.('reconnecting'); activity?.unavailable();
       // Force source reconnection and a catch-up pass after a failed local
       // reconciliation. The outstanding jobs remain in the durable store.
@@ -80,7 +83,7 @@ export function createRechargeEvents({ config, store, orderSync, activity, onRea
       stdio: ['pipe', 'pipe', 'pipe', 'pipe']
     });
     child = process;
-    let fatal = false, ready = false, finished = false, stderr = '';
+    let fatal = false, ready = false, finished = false, stderr = '', reviewReason;
     function finish(code) {
       if (finished) return;
       finished = true;
@@ -88,7 +91,7 @@ export function createRechargeEvents({ config, store, orderSync, activity, onRea
       if (child === process) child = undefined;
       if (stopped) return;
       const review = code === 2 || fatal;
-      onReaderStatus?.(review ? 'review' : 'reconnecting');
+      onReaderStatus?.(review ? 'review' : 'reconnecting', review ? reviewReason : undefined);
       activity?.unavailable();
       if (review) return;
       reconnect = schedule(launch, [1000, 3000, 10_000, 30_000, 60_000][Math.min(retry++, 4)]);
@@ -104,6 +107,9 @@ export function createRechargeEvents({ config, store, orderSync, activity, onRea
       let end;
       while ((end = stderr.indexOf('\n')) >= 0) {
         const line = stderr.slice(0, end); stderr = stderr.slice(end + 1);
+        const prefix = 'recharge_event_subscriber_reason=';
+        if (line.startsWith(prefix) && Object.hasOwn(orderReaderReviewReasons, line.slice(prefix.length)))
+          reviewReason = line.slice(prefix.length);
         if (line === 'recharge_event_subscriber_review_required') fatal = true;
         if (line === 'recharge_event_subscriber_ready' && !ready && !fatal) {
           ready = true;

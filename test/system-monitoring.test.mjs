@@ -650,6 +650,10 @@ test('reader heartbeats keep quiet order sync healthy without clearing failed im
   const stopped = await read();
   assert.equal(stopped.status, 'bad');
   assert.match(stopped.detail, /读取器已停止/);
+  sources.recordOrderSyncReader('review', 'sync_reader_position_missing');
+  assert.match((await read()).detail, /原日志文件或位置/);
+  sources.recordOrderSyncReader('review', 'private-database-error');
+  assert.match((await read()).detail, /核对来源、断点和日志事件/);
   assert.equal(orderSource().reviewPending, 1);
 });
 
