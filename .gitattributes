@@ -1,0 +1,9 @@
+# Review patches are content-addressed: prepare.mjs compares each one against a
+# manifest SHA-256, so any line-ending conversion breaks the approved chain.
+*.patch -text
+*.diff -text
+
+# These modules are hashed byte-for-byte by prepare.mjs against a review
+# manifest, so a line-ending conversion breaks the same approved chain.
+*.mjs -text
+*.cjs -text
