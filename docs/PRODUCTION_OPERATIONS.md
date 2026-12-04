@@ -29,6 +29,12 @@ SQLite 恢复按每份文档的领域和版本核验认证加密并解析文档�
 - 充值 MySQL 先读取原回执指定的密文及清单版本，核对摘要和解包。使用既有 restore-isolated 模式把通过认证的转储导入专用空白隔离目标，核对恢复后的结构与代表性业务记录。由演练执行者记录成功读回的数量与实际时长。仅取得转储或验签报告无法填报演练成功。
 - 在正式宿主的现有只读回执挂载内，运维按数据库分别原子登记 restore-business.json 或 restore-recharge.json。文件由 root 持有，群组与当前网站相同，权限 0640。格式为 version=1、database=business/recharge、result=passed、isolated=true、capturedAt、finishedAt、durationMs、checkedRecords，时间和用时用毫秒。仅写已通过的对应环境演练，不将合成测试回执登记到正式站。网页在回执缺失时显示尚无通过记录。
 
+### 订单同步读取器停机核对
+
+在已获授权的正式宿主运维会话中运行 `python3 -B deploy/website/inspect_event_checkpoint.py`。脚本从应用的只读事件账号和既有断点取得一次摘要，核对源 UUID 与数据库是否匹配、日志是否保留、断点是否落在有效范围，并列出断点之后最多 16 个事件的位置和类型。输出不含原始 SQL 或行数据。运行期间位点发生变化会标记为需重读。`position_available` 仅表示位置可读取，观察到的第一条事件不一定是停机原因。
+
+若提示来源不匹配、原日志已经清理、快照未确认或存在未识别的结构变更，保留原断点和待核对单据；从原始回执核实后再决定恢复步骤。核对本身不重启服务、不确认事件、不补单。
+
 ### 订单、库存和 Apple 余额只读对账
 
 使用项目内已恢复并核验的 SQLite 副本。数据目录沿用 `0700`，`local-business.sqlite` 及原 `local-business.sqlite.key` 沿用 `0600`。从项目根目录执行：

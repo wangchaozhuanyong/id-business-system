@@ -8,11 +8,12 @@ import tempfile
 import unittest
 import urllib.error
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import build_event_runtime
 import event_gateway
 import event_prerequisites
+import inspect_event_checkpoint
 import remote
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,6 +57,52 @@ class EventReleaseTests(unittest.TestCase):
         self.assertEqual(event_gateway.transform(after), after)
         with self.assertRaisesRegex(RuntimeError, 'baseline_changed'):
             event_gateway.transform(before.replace('bind 127.0.0.1', 'bind 0.0.0.0'))
+
+    def test_checkpoint_inspection_checks_identity_and_retention_before_reading_event_types(self):
+        saved = {'source': 'fixture', 'database': 'db', 'snapshotDone': True,
+                 'position': {'file': 'binlog.000001', 'position': 120}}
+        db = MagicMock()
+        cursor = db.cursor.return_value.__enter__.return_value
+        for bad in (None, {}, {**saved, 'position': {'file': 'binlog.000001', 'position': True}}):
+            self.assertEqual(inspect_event_checkpoint.compare(db, bad)['status'], 'checkpoint_invalid_or_missing')
+        db.cursor.assert_not_called()
+        cursor.fetchone.return_value = ('different', 'db', 'ROW', 'FULL', 'FULL')
+        self.assertEqual(inspect_event_checkpoint.compare(db, saved)['status'], 'source_mismatch')
+        self.assertEqual(cursor.execute.call_count, 1)
+        cursor.fetchone.return_value = ('fixture', 'db', 'ROW', 'FULL', 'FULL')
+        for logs in ([], [('binlog.000001', 100)]):
+            cursor.fetchall.return_value = logs
+            self.assertEqual(inspect_event_checkpoint.compare(db, saved)['status'], 'position_unavailable')
+        cursor.fetchall.return_value = [('binlog.000001', 120), ('binlog.000002', 200)]
+        eof = inspect_event_checkpoint.compare(db, saved)
+        self.assertTrue(eof['newerFileExists'])
+        self.assertEqual(eof['status'], 'at_file_end')
+        events = [('binlog.000001', 120, 'Query', 1, 140, 'private-sql-fixture'),
+                  ('binlog.000001', 140, 'Unexpected-private-label', 1, 200, 'fixture-row')]
+        for wrong in ([], [events[1]], [('other.000001', *events[0][1:])]):
+            cursor.fetchall.side_effect = [[('binlog.000001', 240)], wrong]
+            self.assertEqual(inspect_event_checkpoint.compare(db, saved)['status'], 'event_boundary_unconfirmed')
+        cursor.fetchall.side_effect = [[('binlog.000001', 240)], events]
+        report = inspect_event_checkpoint.compare(db, saved)
+        self.assertEqual(report['nextEvents'], [{'position': 120, 'type': 'Query'}, {'position': 140, 'type': 'Other'}])
+        self.assertNotIn('private', json.dumps(report))
+        cursor.execute.assert_called_with('SHOW BINLOG EVENTS IN %s FROM %s LIMIT 16', ('binlog.000001', 120))
+
+    def test_diagnostic_never_creates_or_changes_a_checkpoint(self):
+        runtime = ROOT / '.runtime'
+        runtime.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=runtime) as directory:
+            target = Path(directory) / 'fixture.json'
+            with patch.object(inspect_event_checkpoint, 'CHECKPOINT', target):
+                self.assertIsNone(inspect_event_checkpoint.load_checkpoint())
+                self.assertFalse(target.exists())
+                target.write_text('{"source":"fixture"}')
+                target.chmod(0o600)
+                before = target.read_bytes()
+                self.assertEqual(inspect_event_checkpoint.load_checkpoint(), {'source': 'fixture'})
+                self.assertEqual(target.read_bytes(), before)
+                target.chmod(0o644)
+                self.assertIsNone(inspect_event_checkpoint.load_checkpoint())
 
     def test_reader_grants_have_only_six_table_reads_and_replication_metadata(self):
         grants = event_prerequisites.grant_statements()

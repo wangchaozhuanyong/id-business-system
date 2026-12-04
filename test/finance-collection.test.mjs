@@ -349,6 +349,85 @@ test('普通失败最多三次后台重试，耗尽后等待下一轮计划，�
 });
 
 
+test('四次失败后在报价到期前按小时恢复；重启兼容已落库的隔日计划', async () => {
+  const at = time => Date.parse('2026-12-' + time + '+08:00');
+  let failing = false, recovering = false;
+  const f = fixture({ fetcher: (now, url) => {
+    if (failing) return new Response(null, { status: 503 });
+    if (!recovering || new URL(url).host === 'cdn.jsdelivr.net')
+      return providerResponse(at('01T09:00:00'));
+    return Response.json(['MYR', 'USD', 'PHP', 'CLP', 'IDR'].map(quote =>
+      ({ date: '2026-12-02', base: 'CNY', quote, rate: 2 })));
+  } });
+  f.advance(at('01T09:00:00') - initial);
+  f.collection.saveSettings(1, { ...input(defaults(automaticProvider.id)), currencies: ['MYR', 'USD', 'PHP', 'CLP', 'IDR'] }, actor);
+  await f.collection.collect();
+  failing = true;
+  f.advance(day);
+  await f.collection.collect('automatic');
+  for (const minutes of [1, 5, 15]) {
+    f.advance(minutes * 60_000);
+    await f.collection.collect('automatic');
+  }
+  const incident = f.collection.read().data;
+  assert.equal(incident.state.failures, 4);
+  assert.equal(incident.runs[0].error, '主源HTTP 503，备用源HTTP 503');
+  assert.equal(incident.state.retryAt, null);
+  assert.equal(Date.parse(incident.state.nextRunAt), at('02T10:21:00'));
+  assert.equal(Date.parse(incident.quotes[0].expiresAt), at('02T20:00:00'));
+  assert.equal(f.calls(), 9);
+
+  incident.state.nextRunAt = new Date(at('03T09:21:00')).toISOString();
+  f.replace(incident);
+  f.collection.close();
+  const restarted = createFinanceCollection(f.options);
+  assert.equal(Date.parse(restarted.view().scheduledAt), at('02T10:21:00'));
+  assert.deepEqual(f.store.featureDocument(collectionDomain).data, incident, '查看下次采集无需更改历史文档');
+  assert.deepEqual(await restarted.collect('automatic'), { skipped: true });
+  f.advance(at('02T15:09:00') - at('02T09:21:00'));
+  failing = false; recovering = true;
+  restarted.start();
+  assert.equal(f.timers.at(-1).delay, 10);
+  f.timers.at(-1).fn(); await new Promise(resolve => setImmediate(resolve));
+  const recovered = restarted.view();
+  assert.equal(f.calls(), 11);
+  assert.equal(recovered.state.failures, 0);
+  assert.equal(recovered.validCount, 5);
+  assert(recovered.rows.every(row => row.source === fallbackQuoteProvider.source && Date.parse(row.expiresAt) === at('03T20:00:00')));
+  assert.deepEqual(restarted.read().data.quotes[1], incident.quotes[0]);
+  assert.equal(f.timers.at(-1).delay, at('03T08:00:00') - at('02T15:09:00'));
+  restarted.close();
+});
+
+test('按选中币种最早到期的报价提前恢复，尊重冷却、暂停和自定义间隔', async () => {
+  const f = fixture();
+  await f.collection.collect();
+  const data = f.collection.read().data;
+  const expiry = Date.parse(data.quotes[0].expiresAt);
+  const failedAt = expiry - 35 * 60_000;
+  f.advance(failedAt - initial);
+  data.quotes.unshift({ ...data.quotes[0], expiresAt: new Date(expiry + day).toISOString(), rates: { CNY: '1', MYR: '1.6' } });
+  data.state.failures = 4; data.state.retryAt = null;
+  data.state.nextRunAt = new Date(failedAt + day).toISOString();
+  data.state.lastRequestAt = new Date(failedAt).toISOString();
+  data.runs.unshift({ status: 'failed', finishedAt: data.state.lastRequestAt });
+  f.replace(data);
+  assert.equal(Date.parse(f.collection.view().scheduledAt), expiry - 15 * 60_000);
+  const limitedUntil = expiry + 5 * 60_000;
+  data.state.cooldownUntil = new Date(limitedUntil).toISOString();
+  f.replace(data);
+  assert.equal(Date.parse(f.collection.view().scheduledAt), limitedUntil);
+  assert.deepEqual(await f.collection.collect('automatic'), { skipped: true });
+  await assert.rejects(f.collection.collect('manual'), /冷却/);
+  assert.equal(f.calls(), 1);
+  data.settings.schedule = 'interval';
+  f.replace(data);
+  assert.equal(Date.parse(f.collection.view().scheduledAt), failedAt + day);
+  data.settings.schedule = 'source'; data.settings.enabled = false;
+  f.replace(data);
+  assert.equal(f.collection.view().scheduledAt, null);
+});
+
 test('既有来源设置只兼容投影，保留暂停、历史来源与报价编号，普通读取不写库', async () => {
   const f = fixture();
   await f.collection.collect('manual', actor);

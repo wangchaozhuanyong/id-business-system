@@ -9,6 +9,7 @@ const turn = () => new Promise(resolve => setImmediate(resolve));
 const event = { version: 1, receipt: 'a'.repeat(64), jobs: ['synthetic-job'], scopes: ['task_logs'], reconcile: false };
 function runtime(t) {
   const children = [], calls = [], scheduled = [], readerStates = [], listeners = new Set();
+  const readerReasons = [];
   const revisions = { settings: 1, inventory: 1 };
   let reject = false;
   const runtime = createRechargeEvents({
@@ -18,7 +19,7 @@ function runtime(t) {
       calls.push(command); if (reject) throw new Error('synthetic readback failure');
     } },
     activity: { collect: async () => {}, unavailable() {} },
-    onReaderStatus: state => readerStates.push(state),
+    onReaderStatus(state, reason) { readerStates.push(state); readerReasons.push(reason); },
     schedule(fn, delay) { const timer = { fn, delay }; scheduled.push(timer); return timer; }, cancel() {},
     spawnProcess(executable, args, options) {
       assert.equal(executable, 'python3'); assert(args.includes('--config-fd'));
@@ -31,7 +32,7 @@ function runtime(t) {
     }
   });
   t.after(() => runtime.close()); runtime.start();
-  return { runtime, children, calls, scheduled, readerStates, listeners, reject() { reject = true; },
+  return { runtime, children, calls, scheduled, readerStates, readerReasons, listeners, reject() { reject = true; },
     notify() { revisions.settings++; for (const listener of listeners) listener(); } };
 }
 
@@ -58,6 +59,21 @@ test('failed readback never ACKs; fatal schema errors stop without a restart loo
   const next = f.children[1]; next.stderr.write('recharge_event_subscriber_review_required\n'); next.emit('close', 2);
   assert.equal(f.scheduled.length, 1);
   assert.deepEqual(f.readerStates, ['reconnecting', 'review']);
+});
+
+test('a stopped reader retains its classified reason after a failed local wakeup', async t => {
+  for (const [fromChild, expected] of [['sync_reader_source_changed', 'sync_reader_source_changed'],
+    ['private-database-error', undefined], ['__proto__', undefined]]) {
+    const f = runtime(t), child = f.children[0];
+    child.stderr.write('recharge_event_subscriber_reas');
+    child.stderr.write('on=' + fromChild + '\nrecharge_event_subscriber_review_required\n');
+    child.emit('close', 2);
+    f.reject(); f.notify(); await turn();
+    assert.deepEqual(f.readerStates, ['review']);
+    assert.deepEqual(f.readerReasons, [expected]);
+    assert.deepEqual(f.scheduled, []);
+    assert.equal(child.stdin.read(), null);
+  }
 });
 
 test('committed billing changes publish a revision only for recharge reconciliation', async t => {

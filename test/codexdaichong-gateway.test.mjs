@@ -642,3 +642,41 @@ test('upstream pages retain the signed-in operations without their own login or 
   assert.doesNotMatch(script, /plus_admin_token|localStorage\./);
   assert.doesNotThrow(() => new Script(script));
 });
+
+test('gateway reports workspace activation owner on accepted /api/run-process without affecting recharge reply', async t => {
+  const secret = randomBytes(48).toString('base64url');
+  const seen = [];
+  let failHook = false;
+  const upstream = await listen(t, (req, res) => {
+    if (req.method === 'POST' && req.url === '/api/run-process') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ success: true, jobKey: 'job-accepted-1', message: '任务已启动，正在为您开通中...' }));
+    }
+    res.writeHead(404).end();
+  });
+  const gateway = await listen(t, createCodexdaichongGateway({
+    upstreamUrl: upstream, publicOrigin: 'https://example.test', secret,
+    getUnifiedPrincipal: () => ({ id: 'admin-submitter', email: 'admin@example.test', admin: true }),
+    onWorkspaceActivation(event) {
+      seen.push(event);
+      if (failHook) throw new Error('auxiliary submitter record unavailable');
+    }
+  }).handle);
+
+  const first = await fetch(gateway + '/integrations/codexdaichong/api/run-process', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://example.test' },
+    body: JSON.stringify({ cdk: 'CODE-1', session: 'tok' })
+  });
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { success: true, jobKey: 'job-accepted-1', stage: 'preparing' });
+  failHook = true;
+  const second = await fetch(gateway + '/integrations/codexdaichong/api/run-process', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://example.test' },
+    body: JSON.stringify({ cdk: 'CODE-2', session: 'tok' })
+  });
+  assert.equal(second.status, 200);
+  assert.equal((await second.json()).jobKey, 'job-accepted-1');
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].jobKey, 'job-accepted-1');
+  assert.equal(seen[0].actor.id, 'admin-submitter');
+});

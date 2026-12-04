@@ -14,6 +14,29 @@ const orderTime = (order) => {
   return Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(at) ? at : at.replace(' ', 'T') + '+08:00');
 };
 
+// A stored daily plan from an earlier version can outlive the quotes it should renew.
+function sourceRecoveryAt({ settings, state, runs, quotes }) {
+  const planned = state.nextRunAt;
+  if (!planned || !settings.enabled || settings.schedule !== 'source' || !state.failures || state.active || state.retryAt)
+    return planned;
+  const finished = Date.parse(runs[0]?.finishedAt || state.lastRequestAt);
+  if (!Number.isFinite(finished)) return planned;
+
+  let earliestExpiry = Infinity;
+  for (const code of settings.currencies) {
+    let latestExpiry = 0;
+    for (const quote of quotes) {
+      if (quote.rates[code]) latestExpiry = Math.max(latestExpiry, Date.parse(quote.expiresAt));
+    }
+    if (latestExpiry > 0) earliestExpiry = Math.min(earliestExpiry, latestExpiry);
+  }
+  if (!Number.isFinite(earliestExpiry)) return planned;
+  const beforeExpiry = earliestExpiry - 15 * 60_000;
+  const boundary = beforeExpiry > finished ? beforeExpiry : earliestExpiry > finished ? earliestExpiry : Infinity;
+  const recovery = Math.max(Date.parse(state.cooldownUntil || '') || 0, Math.min(finished + hour, boundary));
+  return iso(Math.min(Date.parse(planned), recovery));
+}
+
 export function createFinanceCollection({ store, provider = 'disabled', fetchQuote = globalThis.fetch,
   clock = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   provider = normalizeAutomaticProvider(provider);
@@ -24,6 +47,7 @@ export function createFinanceCollection({ store, provider = 'disabled', fetchQuo
     const current = store.featureDocument(collectionDomain);
     const data = current.data && { ...current.data, settings: { ...current.data.settings,
       provider: normalizeAutomaticProvider(current.data.settings.provider) } };
+    if (data) data.state = { ...data.state, nextRunAt: sourceRecoveryAt(data) };
     return { version: current.version, data: data || { settings: defaults(provider), quotes: [], runs: [], settingChanges: [],
       state: { nextRunAt: null, retryAt: null, cooldownUntil: null, failures: 0, active: null, lastSuccessAt: null, lastRequestAt: null } } };
   }
@@ -118,7 +142,7 @@ export function createFinanceCollection({ store, provider = 'disabled', fetchQuo
       let limited = failure?.status === 429;
       if (failure) {
         run.status = 'failed';
-        run.error = failure.status === 429 ? '来源请求受限，等待冷却后重试' : '汇率来源请求或报价校验失败';
+        run.error = failure.sourceSummary || '汇率来源请求或报价校验失败';
       } else {
         const { errors, rateLimited, ...values } = quote;
         limited = rateLimited === true;
@@ -144,8 +168,8 @@ export function createFinanceCollection({ store, provider = 'disabled', fetchQuo
       if (data.settings.version === settings.version) {
         const attempts = data.state.failures;
         data.state.retryAt = !okay && attempts <= settings.retryAttempts ? iso(finished + delay) : null;
-        data.state.nextRunAt = nextRegular(settings, quote, finished);
-        if (!okay && !data.state.retryAt) data.state.nextRunAt = iso(finished + (settings.schedule === 'source' ? day : settings.intervalMinutes * 60_000));
+        data.state.nextRunAt = nextRegular(settings, okay ? quote : null, finished);
+        if (!okay) data.state.nextRunAt = sourceRecoveryAt(data);
       }
     }, { action: '记录汇率采集结果', actor, targetId: id });
     return { run: saved.data.runs.find(run => run.id === id) };

@@ -8,7 +8,7 @@ import { normalizeRechargeProxyInput } from './proxy-input.mjs';
 import { isProxyType } from '../bitbrowser/proxy-types.mjs';
 import {
   isPlanCardRejection, originalRechargeNeedsReview, originalRechargeStage, readsRechargePresentation,
-  rechargeBrowserPresentation, rechargeTaskStepHistory, RECHARGE_STAGE_LABELS
+  rechargeBrowserPresentation, rechargeTaskStepHistory, workspaceSuccessReceipt, RECHARGE_STAGE_LABELS
 } from './progress-presentation.mjs';
 
 export const CODEXDAICHONG_PREFIX = '/integrations/codexdaichong';
@@ -169,7 +169,7 @@ function browserAdminProjection(method, path) {
     route.startsWith('/api/admin/task-logs/') ? route : false;
 }
 
-async function writeRechargePresentation(reply, res, path, report, readSteps) {
+async function writeRechargePresentation(reply, res, path, report, readWorkspaceTask, onActivation) {
   let body;
   try {
     body = await readPresentationJson(reply, 128 * 1024);
@@ -180,11 +180,13 @@ async function writeRechargePresentation(reply, res, path, report, readSteps) {
   if (path === '/api/run-process') recordRechargeResponse(reply.statusCode, body, report);
   if (res.destroyed) return;
   const projected = rechargeBrowserPresentation(path, reply.statusCode, body);
-  if (readSteps && projected.success && projected.data) {
+  if (path === '/api/run-process' && projected?.success && projected.jobKey && onActivation) {
+    try { onActivation(projected.jobKey); } catch {}
+  }
+  if (readWorkspaceTask && projected.success && projected.data) {
     projected.data.stepsAvailable = false;
     try {
-      const history = await readSteps(projected.data);
-      if (history) Object.assign(projected.data, history, { stepsAvailable: true });
+      Object.assign(projected.data, await readWorkspaceTask(projected.data));
     } catch {
       // The operator can still see the original status when the event history cannot be read.
     }
@@ -203,7 +205,7 @@ function classify(path) {
   if (!path.startsWith('/api/')) return 'asset';
   if (/^\/api\/admin\/gpt-api(?:\/|$)/i.test(path)) return 'blocked';
   if (separateIdentity.test(path.replace(/\/+$/, ''))) return 'blocked';
-  if (path.startsWith('/api/admin/')) return 'admin';
+  if (path.startsWith('/api/admin/') || path === '/api/workspace/stock') return 'admin';
   if (path === externalCardPush) return 'external-card-push';
   if (publicRoutes.some((pattern) => pattern.test(path))) return 'public';
   return 'blocked';
@@ -274,9 +276,11 @@ export function createCodexdaichongGateway({
   publicOrigin,
   legacyNotificationLocked,
   onRechargeOutcome,
+  onWorkspaceActivation,
   beforeCardDelete,
   beforeCardWrite,
   readSessionCardNumbers,
+  readWorkspaceOrderReceipt,
   onCardPlanChange,
   assets = loadCodexdaichongAssets
 }) {
@@ -316,20 +320,30 @@ export function createCodexdaichongGateway({
     };
   };
 
-  async function readTaskSteps(task, actor) {
+  async function readWorkspaceTask(task, actor) {
     const path = '/api/admin/task-logs/' + encodeURIComponent(task.jobKey);
-    const reply = await fetch(new URL(path, upstream), {
-      redirect: 'error', signal: AbortSignal.timeout(2500),
-      headers: {
-        accept: 'application/json',
-        'x-id-recharge-assertion': signRechargeAssertion(secret, 'GET', path, actor)
-      }
-    });
-    if (!reply.ok || !reply.body) {
-      await reply.body?.cancel();
-      return null;
+    let body;
+    try {
+      const reply = await fetch(new URL(path, upstream), {
+        redirect: 'error', signal: AbortSignal.timeout(2500),
+        headers: {
+          accept: 'application/json',
+          'x-id-recharge-assertion': signRechargeAssertion(secret, 'GET', path, actor)
+        }
+      });
+      if (reply.ok && reply.body) body = await readPresentationJson(reply.body, 4 * 1024 * 1024);
+      else await reply.body?.cancel();
+    } catch { /* Order evidence can still be available if original runtime logs have expired. */ }
+    const history = rechargeTaskStepHistory(body, task);
+    const view = history ? { ...history, stepsAvailable: true } : { stepsAvailable: false };
+    if (task.status === 'success') {
+      let savedOrder;
+      try { savedOrder = readWorkspaceOrderReceipt?.(task.jobKey); }
+      catch { /* The original terminal task remains authoritative if order sync is unavailable. */ }
+      const receipt = workspaceSuccessReceipt(task, body, history, savedOrder);
+      if (Object.keys(receipt).length) view.receipt = receipt;
     }
-    return rechargeTaskStepHistory(await readPresentationJson(reply.body, 4 * 1024 * 1024), task);
+    return view;
   }
 
   function canMutate(req) {
@@ -562,9 +576,11 @@ export function createCodexdaichongGateway({
           return;
         }
         if (readsRechargePresentation(req.method, path.pathname, reply.statusCode, reply.headers['content-type'])) {
-          const readSteps = req.method === 'GET' && actor.admin && req.headers['sec-fetch-site'] !== 'cross-site' &&
-            path.raw === path.pathname + '?view=steps' ? task => readTaskSteps(task, actor) : undefined;
-          void writeRechargePresentation(reply, res, path.pathname, onRechargeOutcome, readSteps).catch(() => {
+          const readTask = req.method === 'GET' && actor.admin && req.headers['sec-fetch-site'] !== 'cross-site' &&
+            path.raw === path.pathname + '?view=steps' ? task => readWorkspaceTask(task, actor) : undefined;
+          const onActivation = req.method === 'POST' && path.pathname === '/api/run-process' && actor.id && onWorkspaceActivation
+            ? jobKey => onWorkspaceActivation({ jobKey, actor }) : undefined;
+          void writeRechargePresentation(reply, res, path.pathname, onRechargeOutcome, readTask, onActivation).catch(() => {
             if (res.destroyed) return;
             if (res.headersSent) res.destroy();
             else respond(res, 502, '暂时无法确认充值回执，请用原兑换码查询。');

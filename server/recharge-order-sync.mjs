@@ -1,4 +1,5 @@
 import { currencies } from '../modules/finance/accounting.mjs';
+import { automaticGptOrder } from '../modules/orders/order-opening.mjs';
 import { lookupRechargeCodeOwner } from './recharge-code-requests.mjs';
 import { rechargePlanLabels, validMoney } from './order-policy.mjs';
 import { readRechargeAdmission, rechargeAdmissionConflict, rechargeAdmissionPending,
@@ -149,6 +150,30 @@ export function buildRechargeOrder(evidence, settings, at) {
 }
 
 const publicSummary = ({ jobKey, needs, orderNo }) => ({ jobKey, needs, orderNo: orderNo || '' });
+
+export function readWorkspaceOrderReceipt(store, jobKey) {
+  if (!store || !jobPattern.test(jobKey)) return null;
+  const matches = (store.featureDocument(domain).data?.rows || []).filter(row => row.jobKey === jobKey);
+  const [link] = matches;
+  if (matches.length !== 1 || link.excluded || !/^OD-LOCAL-\d{1,12}$/.test(link.orderNo || '') ||
+      link.needs?.some(reason => [rechargeAdmissionConflict, rechargeEvidenceConflict, rechargeAdmissionPending].includes(reason))) return null;
+  const orders = (store.load('commerce').data?.orders || []).filter(order => order.taskId === jobKey && automaticGptOrder(order));
+  const [order] = orders;
+  if (orders.length !== 1 || order.orderNo !== link.orderNo) return null;
+  const code = rechargeCodeKey(order.rechargeCode || order.cdk);
+  if (!code) return null;
+  const cardLast4 = typeof order.paymentId === 'string' && /^\d{4}$/.test(order.paymentId) ? order.paymentId : '';
+  const confirmedAt = utcInstant(order.rechargeCompletedAt);
+  return {
+    orderNo: order.orderNo,
+    ...(Object.values(rechargePlanLabels).includes(order.plan) && { plan: order.plan }),
+    ...(emailValid(order.email) && { accountEmail: order.email.trim() }),
+    ...(code.length > 4 && /^[A-Z0-9]{4}$/.test(code.slice(-4)) && { codeTail: code.slice(-4) }),
+    ...(cardLast4 && { cardLast4 }),
+    ...(cardLast4 && order.payment === '银行卡' && /^recharge:[1-9]\d*$/.test(order.cardId) && { method: 'card' }),
+    ...(Number.isFinite(confirmedAt) && { confirmedAt })
+  };
+}
 
 export function createRechargeOrderSync({ store, client, publicOrigin, quoteService, background = false, onStatus, clock = Date.now }) {
   const startAt = clock();

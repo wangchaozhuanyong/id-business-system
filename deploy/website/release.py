@@ -73,7 +73,8 @@ CORE_PATHS = ("deploy/recharge-core", "deploy/caddy", "modules/recharge/codexdai
               CARD_REUSE_LIMITS_MANIFEST_PATH, MOBILE_LAYOUT_MANIFEST_PATH, PAYMENT_MODE_MANIFEST_PATH)
 ADAPTER_SCOPE = {
     "modules/recharge/codexdaichong/gateway.mjs", "modules/recharge/codexdaichong/local-gateway.mjs",
-    "modules/recharge/codexdaichong/native-adapter.mjs", "modules/recharge/codexdaichong/runtime.mjs",
+    "modules/recharge/codexdaichong/native-adapter.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
+    "modules/recharge/codexdaichong/runtime.mjs",
     "deploy/recharge-core/canary.py", "deploy/recharge-core/health.mjs", "deploy/recharge-core/run-recharge.py",
 }
 ADAPTER_RUNTIME_FILES = (
@@ -1011,7 +1012,7 @@ def main(sample_backup_resources=False):
              "server/monitoring-sources.mjs", "server/monitoring-worker-receipts.mjs", "server/system-monitoring.mjs",
              "deploy/website/backup_monitoring.py", "deploy/website/id-business-independent-backup-monitoring.service",
              "deploy/website/id-business-independent-backup-monitoring.timer")
-    files += (BACKUP_OPERATION, "deploy/website/recovery_capsule.py",
+    files += (BACKUP_OPERATION, "deploy/website/recovery_capsule.py", "deploy/website/inspect_event_checkpoint.py",
               "server/backup/recovery-archive.mjs", "server/backup/recovery-archive-cli.mjs")
     files += tuple(path for path in ("frontend/order-opening.mjs", "server/recharge-order-sync.mjs",
                                      "frontend/manual-recharge-workspace.js", "server/manual-browser-records.mjs",
@@ -1061,6 +1062,7 @@ def main(sample_backup_resources=False):
         files += ("server/card-management.mjs",
                   "server/order-auxiliary.mjs", "server/order-recharge-client.mjs",
                   "modules/recharge/codexdaichong/gateway.mjs", "modules/recharge/codexdaichong/local-gateway.mjs",
+                  "modules/recharge/codexdaichong/progress-presentation.mjs",
                   *ADAPTER_FILES)
     if include_core or interrupted:
         files = tuple(dict.fromkeys((*files, *NATIVE_RELEASE_FILES)))

@@ -6,9 +6,11 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { signRechargeAssertion } from '../modules/recharge/assertion.mjs';
 import {
-  createNativeCardStop, createNativeRechargeAdapter, createNativeAdminTokenIssuer, startNativeRechargeAdapter
+  createNativeCardStop, createNativeRechargeAdapter, createNativeAdminTokenIssuer, readRedeemStock, startNativeRechargeAdapter
 } from '../modules/recharge/codexdaichong/native-adapter.mjs';
 import { createOrderRechargeClient } from '../server/order-recharge-client.mjs';
+import { createLocalCodexdaichongGateway } from '../modules/recharge/codexdaichong/local-gateway.mjs';
+import { nativeManagerAccess } from '../server/access-roles.mjs';
 import { verifyNativeNetworkIsolation } from '../modules/recharge/codexdaichong/native-network.mjs';
 
 const nativeAuth = createRequire(import.meta.url)('../.upstream/codexdaichong/admin-auth.js');
@@ -24,6 +26,88 @@ async function listen(t, handler) {
   t.after(() => { for (const socket of sockets) socket.destroy(); return new Promise((resolve) => server.close(resolve)); });
   return { server, url: 'http://127.0.0.1:' + server.address().port };
 }
+
+test('兑换库存按套餐共享使用计数、准入和复用上限计算，读取异常不回报零库存', async () => {
+  const policy = { version: 3, strict: true, reuseLimits: { plus: 3, pro100: 2, pro200: 1, pro500: 1 } };
+  let includePolicy = true;
+  const pool = { async execute({ sql }, params) {
+    assert.deepEqual(params, ['id_recharge_card_plan_policy', 'id_recharge_card_plans:']);
+    assert.match(sql, /card\.is_active = 1 AND card\.in_use = 0 AND card\.status = '正常'/);
+    assert.match(sql, /card\.cooldown_until IS NULL OR card\.cooldown_until < NOW\(\)/);
+    assert.doesNotMatch(sql, /FOR (?:UPDATE|SHARE)|card_number|card_cvc|card_holder/i);
+    return [[
+      ...(includePolicy ? [{ kind: 'policy', setting: JSON.stringify(policy) }] : []),
+      { kind: 'pool', setting: 'plus,pro100', uses: 1, cards: 2 },
+      { kind: 'pool', setting: 'plus', uses: 3, cards: 1 },
+      { kind: 'pool', setting: null, uses: 0, cards: 1 },
+      { kind: 'pool', setting: '', uses: 0, cards: 1 }
+    ]];
+  } };
+  assert.deepEqual(await readRedeemStock(pool), [
+    { plan: 'plus', availableCards: 2, remainingUses: 4 },
+    { plan: 'pro100', availableCards: 2, remainingUses: 2 },
+    { plan: 'pro200', availableCards: 0, remainingUses: 0 },
+    { plan: 'pro500', availableCards: 0, remainingUses: 0 }
+  ]);
+  policy.strict = false;
+  assert.deepEqual((await readRedeemStock(pool)).map(row => [row.availableCards, row.remainingUses]),
+    [[3, 7], [3, 4], [1, 1], [1, 1]]);
+  policy.reuseLimits = null;
+  policy.strict = true;
+  assert.deepEqual((await readRedeemStock(pool)).map(row => [row.availableCards, row.remainingUses]),
+    [[3, null], [2, null], [0, 0], [0, 0]]);
+  policy.reuseLimits = { plus: -1 };
+  await assert.rejects(() => readRedeemStock(pool), /上限/);
+  includePolicy = false;
+  await assert.rejects(() => readRedeemStock(pool), /规则/);
+});
+
+test('兑换页管理员只能取得只读套餐库存摘要，读取不触发原执行器', async t => {
+  const secret = randomBytes(48).toString('base64url');
+  const path = '/api/workspace/stock';
+  let reads = 0, unavailable = false;
+  const plans = [{ plan: 'plus', availableCards: 2, remainingUses: 4 }];
+  const adapter = createNativeRechargeAdapter({ nativeUrl: 'http://127.0.0.1:1', secret,
+    getNativeAdminToken: () => assert.fail('库存查询不需要原服务凭据'),
+    redeemStock: async () => {
+      reads++;
+      if (unavailable) throw new Error('fixture-private-database-details');
+      return plans;
+    } });
+  const { url } = await listen(t, adapter.handle);
+  const call = (actor, method = 'GET', target = path) => fetch(url + target, { method,
+    headers: { 'x-id-recharge-assertion': signRechargeAssertion(secret, method, target, actor) } });
+  assert.equal((await fetch(url + path)).status, 401);
+  assert.equal((await call(customer)).status, 403);
+  assert.equal((await call(admin, 'POST')).status, 405);
+  assert.equal((await call(admin, 'GET', path + '?card=1')).status, 405);
+  assert.equal(reads, 0);
+  for (const actor of [admin, superUser]) {
+    const result = await call(actor);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await result.json(), { success: true, plans });
+  }
+  let actor;
+  const gateway = createLocalCodexdaichongGateway({ upstreamUrl: url, secret,
+    publicOrigin: 'https://fixture.example.test', getActor: () => actor });
+  const host = await listen(t, gateway.handle);
+  const throughPage = () => fetch(host.url + '/integrations/codexdaichong' + path);
+  assert.equal(nativeManagerAccess(null, path, 'GET'), false);
+  assert.equal((await throughPage()).status, 401);
+  actor = { ...customer, active: true, role: 'employee' };
+  assert.equal(nativeManagerAccess(actor, path, 'GET'), false);
+  assert.equal((await throughPage()).status, 401);
+  for (const role of ['admin', 'super']) {
+    actor = { ...customer, active: true, role };
+    assert.equal(nativeManagerAccess(actor, path, 'GET'), true);
+    assert.deepEqual(await (await throughPage()).json(), { success: true, plans });
+  }
+  unavailable = true;
+  const failed = await call(admin);
+  assert.equal(failed.status, 503);
+  assert.deepEqual(await failed.json(), { success: false, message: '套餐库存暂时无法读取' });
+});
 
 test('direct signed requests cannot delete billing history at the native adapter', async t => {
   const secret = randomBytes(48).toString('base64url'), forwarded = [];

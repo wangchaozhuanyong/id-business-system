@@ -168,6 +168,38 @@ export function rechargeTaskStepHistory(body, { jobKey, status }) {
   return { steps: steps.slice(-160), ...(terminalAt === undefined ? {} : { terminalAt }) };
 }
 
+/** Whitelisted fields for the authenticated workspace's terminal order receipt. */
+export function workspaceSuccessReceipt(task, body, history, order) {
+  if (task.status !== 'success' || !task.isTerminal) return {};
+  const native = body?.success === true && body.task?.jobKey === task.jobKey && body.task.status === 'success'
+    ? body.task : undefined;
+  const nativeCode = typeof native?.cdk === 'string' ? native.cdk.trim() : '';
+  if (/^(?:\[checkout-debug\]$|ADMIN_PRODUCT_GEN:)/i.test(nativeCode)) return {};
+  const receipt = {};
+  if (order?.orderNo) receipt.orderNo = order.orderNo;
+  if (order?.plan) receipt.plan = order.plan;
+
+  const emails = [native?.tokenPreview, order?.accountEmail].filter(value => typeof value === 'string')
+    .map(value => value.trim()).filter(value => value.length <= 254 && /^[^\s@<>\x00-\x1f]+@[a-z0-9.-]+\.[a-z0-9-]+$/i.test(value));
+  if (new Set(emails.map(value => value.toLowerCase())).size === 1) receipt.accountEmail = emails[0];
+  const tails = [native?.cardLast4, order?.cardLast4].filter(value => typeof value === 'string' && /^\d{4}$/.test(value));
+  if (new Set(tails).size === 1) receipt.cardLast4 = tails[0];
+  if (/^[a-z0-9_-]{5,32}$/i.test(nativeCode)) receipt.codeTail = nativeCode.slice(-4);
+  else if (order?.codeTail) receipt.codeTail = order.codeTail;
+
+  const created = typeof native?.createdAt === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(native.createdAt)
+    ? Date.parse(native.createdAt) : NaN;
+  const creationStep = history?.steps.find(step => ['created_browser', 'created_provider'].includes(step.stage));
+  if (Number.isFinite(created)) receipt.recordedAt = created;
+  else if (creationStep) receipt.recordedAt = creationStep.at;
+  const confirmed = history?.terminalAt ?? order?.confirmedAt;
+  if (Number.isSafeInteger(confirmed) && confirmed > 0 && (!receipt.recordedAt || confirmed >= receipt.recordedAt))
+    receipt.confirmedAt = confirmed;
+  if (order?.method === 'card' || (native && !native.gptApiOrderId && history?.steps.some(step =>
+    step.stage === 'payment_method_selected' || (step.stage === 'created_browser' && receipt.cardLast4)))) receipt.method = 'card';
+  return receipt;
+}
+
 export function readsRechargePresentation(method, path, status, contentType) {
   if (method === 'GET') return taskStatusPath.test(path);
   return (

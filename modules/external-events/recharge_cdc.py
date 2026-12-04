@@ -51,6 +51,37 @@ def private_json(path):
     return json.loads(path.read_text())
 
 
+def load_or_start_checkpoint(path, source, database, logs, initial):
+    # Only a genuinely absent checkpoint starts a new snapshot. Existing
+    # metadata must be validated in place, even if its JSON value is falsey.
+    try:
+        Path(path).lstat()
+    except FileNotFoundError:
+        saved = {"source": source, "database": database, "position": initial, "snapshotDone": False}
+        save_checkpoint(path, saved)
+        return saved
+    try:
+        saved = private_json(path)
+    except (ValueError, Unavailable) as error:
+        raise Unavailable("checkpoint_invalid") from error
+    return validate_checkpoint(saved, source, database, logs)
+
+
+def validate_checkpoint(saved, source, database, logs):
+    if not isinstance(saved, dict) or not isinstance(saved.get("source"), str) or \
+            not isinstance(saved.get("database"), str) or not isinstance(saved.get("snapshotDone"), bool):
+        raise Unavailable("checkpoint_invalid")
+    if saved["source"] != source or saved["database"] != database:
+        raise Unavailable("checkpoint_source_mismatch")
+    position = saved.get("position")
+    if not isinstance(position, dict) or not isinstance(position.get("file"), str) or \
+            not FILE.fullmatch(position["file"]) or type(position.get("position")) is not int or position["position"] < 4:
+        raise Unavailable("checkpoint_invalid")
+    if position["file"] not in logs or position["position"] > logs[position["file"]]:
+        raise Unavailable("checkpoint_no_longer_available")
+    return saved
+
+
 def save_checkpoint(path, value):
     path = Path(path)
     # The configured project-owned runtime directory must already exist.
@@ -179,15 +210,8 @@ def stream(config, checkpoint_path, send=deliver):
         source, logs, start = preflight(connection, database)
         if config["serverId"] == scalar(connection, "SELECT @@server_id"):
             raise Unavailable("replica_identity_conflict")
-        saved = private_json(checkpoint_path) if Path(checkpoint_path).exists() else None
-        if saved:
-            start = saved["position"]
-            if saved["source"] != source or saved["database"] != database or \
-                    start["file"] not in logs or not 4 <= start["position"] <= logs[start["file"]]:
-                raise Unavailable("checkpoint_no_longer_available")
-        else:
-            saved = {"source": source, "database": database, "position": start, "snapshotDone": False}
-            save_checkpoint(checkpoint_path, saved)
+        saved = load_or_start_checkpoint(checkpoint_path, source, database, logs, start)
+        start = saved["position"]
         if not saved["snapshotDone"]:
             # Capture the log position before reading the snapshot. Commits
             # during the snapshot are replayed afterward, so none are lost.
@@ -260,6 +284,37 @@ def stream(config, checkpoint_path, send=deliver):
         connection.close()
 
 
+# A fixed code is the only additional diagnostic the parent may receive.
+# The generic last marker remains compatible with previously deployed parents.
+REVIEW_REASONS = {
+    "checkpoint_invalid": "sync_reader_checkpoint_invalid",
+    "checkpoint_source_mismatch": "sync_reader_source_changed",
+    "checkpoint_no_longer_available": "sync_reader_position_missing",
+    "schema_or_statement_event_requires_review": "sync_reader_statement",
+    "unexpected_statement_commit": "sync_reader_statement",
+    "rotation_inside_transaction": "sync_reader_statement",
+    "rotation_position_invalid": "sync_reader_position_missing",
+    "task_identity_unavailable": "sync_reader_row_metadata",
+    "mysql_replication_capability_mismatch": "sync_reader_capabilities",
+    "transactional_tables_required": "sync_reader_capabilities",
+}
+
+
+def report_failure(error):
+    if isinstance(error, Unavailable):
+        fatal = str(error) != "event_not_acknowledged"
+        reason = REVIEW_REASONS.get(str(error))
+    elif isinstance(error, (ValueError, TypeError, KeyError, ImportError)):
+        fatal, reason = True, None
+    else:
+        fatal = bool(error.args and error.args[0] in (1044, 1045, 1142, 1227))
+        reason = "sync_reader_permission" if fatal else None
+    if reason:
+        print("recharge_event_subscriber_reason=" + reason, file=sys.stderr)
+    print("recharge_event_subscriber_review_required" if fatal else "recharge_event_subscriber_unavailable", file=sys.stderr)
+    return 2 if fatal else 1
+
+
 if __name__ == "__main__":
     logging.disable(logging.CRITICAL)
     try:
@@ -272,14 +327,5 @@ if __name__ == "__main__":
         else:
             config = private_json(sys.argv[1])
         stream(config, sys.argv[2])
-    except (Unavailable, ValueError, TypeError, KeyError, ImportError) as error:
-        fatal = not isinstance(error, Unavailable) or str(error) != 'event_not_acknowledged'
-        sys.stderr.write('recharge_event_subscriber_review_required\n' if fatal else
-                         'recharge_event_subscriber_unavailable\n')
-        sys.exit(2 if fatal else 1)
     except BaseException as error:
-        # Includes connection/library failures: never emit their raw messages.
-        fatal = bool(error.args and error.args[0] in (1044, 1045, 1142, 1227))
-        sys.stderr.write('recharge_event_subscriber_review_required\n' if fatal else
-                         'recharge_event_subscriber_unavailable\n')
-        sys.exit(2 if fatal else 1)
+        sys.exit(report_failure(error))

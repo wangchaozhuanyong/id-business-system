@@ -1,4 +1,3 @@
-// release: routing group 2026-12-03 (same-country exit IP drift)
 import { readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
@@ -7,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { adapterPaymentApprovals } from './payment-approval-api.mjs';
 import { CODEXDAICHONG_REVISION, verifyCodexdaichongSource } from './prepare.mjs';
 import { probeCodexdaichongRuntime } from './runtime-health.mjs';
-import { createNativeAdminTokenIssuer, createNativeCardStop, startNativeRechargeAdapter } from './native-adapter.mjs';
+import { createNativeAdminTokenIssuer, createNativeCardStop, readRedeemStock, startNativeRechargeAdapter } from './native-adapter.mjs';
 import { verifyNativeNetworkIsolation } from './native-network.mjs';
 import { createNativeRechargeRouting } from './native-routing.mjs';
 import { createManualRouteTickets } from './manual-routing-service.mjs';
@@ -233,7 +232,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
             } }
           }));
           const adapter = await startNativeRechargeAdapter({ nativeUrl, secret: env.ID_RECHARGE_BRIDGE_SECRET,
-            getNativeAdminToken, manualRoutes, paymentApprovals: adapterPaymentApprovals(pool), stopCardUse: createNativeCardStop(pool) }, Number(env.PORT));
+            getNativeAdminToken, manualRoutes, paymentApprovals: adapterPaymentApprovals(pool), stopCardUse: createNativeCardStop(pool),
+            redeemStock: () => readRedeemStock(pool) }, Number(env.PORT));
           let closing;
           const stop = () => {
             closing ??= adapter.close().finally(() => pool.end()).catch(() => { process.exitCode = 1; });

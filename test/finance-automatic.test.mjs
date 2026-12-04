@@ -205,6 +205,38 @@ test('主源故障、限流、超时或报价无效时，可取独立备用源�
   }
 });
 
+test('昨日主源仍有效时选择更新的完整备用批次，备用未更新或失败则保留原有效期', async () => {
+  const previous = initial - 24 * hour;
+  for (const [backup, source, limited] of [
+    [() => Response.json(fallbackRows()), fallbackQuoteProvider.source, false],
+    [() => Response.json(fallbackRows(previous)), automaticProvider.source, false],
+    [() => Response.json(fallbackRows().slice(1)), automaticProvider.source, false],
+    [() => new Response(null, { status: 429 }), automaticProvider.source, true]
+  ]) {
+    const urls = [];
+    const quote = await fetchFinanceQuote({ partial: true, clock: () => initial, fetchQuote: async url => {
+      urls.push(new URL(url).host);
+      return urls.length === 1 ? providerResponse(previous) : backup();
+    } });
+    assert.deepEqual(urls, ['cdn.jsdelivr.net', 'api.frankfurter.dev']);
+    assert.equal(quote.source, source);
+    assert.equal(quote.rateLimited === true, limited);
+    const date = source === automaticProvider.source ? '2026-11-05' : '2026-11-06';
+    assert.equal(quote.expiresAt, date + 'T12:00:00.000Z');
+  }
+});
+
+test('两源同时失败时分别记录脱敏的超时、HTTP 和校验原因', async () => {
+  for (const [primary, backup, reason] of [
+    [() => { throw new DOMException('private fixture', 'TimeoutError'); }, () => new Response(null, { status: 503 }), '主源请求超时或中断，备用源HTTP 503'],
+    [() => providerResponse(initial - 48 * hour), () => new Response('private upstream detail'), '主源报价尚未生效或已过期，备用源报价校验失败']
+  ]) {
+    await assert.rejects(fetchFinanceQuote({ partial: true, clock: () => initial, fetchQuote: async url =>
+      new URL(url).host === 'cdn.jsdelivr.net' ? primary() : backup()
+    }), error => error.message === reason && error.sourceSummary === reason);
+  }
+});
+
 test('备用报价缺失、重复、基准错误、日期混合或过期时拒绝整个批次', async () => {
   const rows = fallbackRows();
   for (const invalid of [

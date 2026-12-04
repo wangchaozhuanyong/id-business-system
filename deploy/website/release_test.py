@@ -731,14 +731,22 @@ class WebsiteReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "recharge_core_or_runtime_changed"):
             release.require_website_scope(BASE, TARGET)
         release.require_website_scope(BASE, TARGET, True)
+        git.return_value = "\n".join((
+            "modules/recharge/codexdaichong/native-adapter.mjs",
+            "modules/recharge/codexdaichong/progress-presentation.mjs",
+            "modules/recharge/codexdaichong/gateway.mjs",
+        ))
+        release.require_website_scope(BASE, TARGET, True)
         for path in ("deploy/recharge-core/Dockerfile", "deploy/recharge-core/entry.mjs",
                      "modules/recharge/codexdaichong/prepare.mjs", "deploy/caddy/vendure.caddy"):
             git.return_value = "modules/recharge/codexdaichong/native-adapter.mjs\n" + path
             with self.assertRaisesRegex(RuntimeError, "recharge_adapter_release_scope_mismatch"):
                 release.require_website_scope(BASE, TARGET, True)
-        git.return_value = "modules/recharge/codexdaichong/gateway.mjs"
-        with self.assertRaisesRegex(RuntimeError, "recharge_adapter_release_scope_mismatch"):
-            release.require_website_scope(BASE, TARGET, True)
+        for non_runtime in ("modules/recharge/codexdaichong/gateway.mjs",
+                            "modules/recharge/codexdaichong/progress-presentation.mjs"):
+            git.return_value = non_runtime
+            with self.assertRaisesRegex(RuntimeError, "recharge_adapter_release_scope_mismatch"):
+                release.require_website_scope(BASE, TARGET, True)
         ancestor.assert_called_with(BASE, TARGET)
 
     @patch("release.require_ancestor")
