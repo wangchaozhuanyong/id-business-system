@@ -2,6 +2,15 @@ name: Production Disk Report and Cleanup
 
 on:
   workflow_dispatch:
+    inputs:
+      report_only:
+        description: 仅生成只读磁盘与受保护引用报告，不执行悬空镜像与旧日志清理
+        default: false
+        type: boolean
+
+concurrency:
+  group: independent-production-website-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -10,7 +19,7 @@ jobs:
   cleanup:
     if: github.repository == 'wangchaozhuanyong/id-business-system' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
@@ -32,5 +41,7 @@ jobs:
               {"Effect":"Allow","Action":"ssm:SendCommand","Resource":["arn:aws:ssm:ap-northeast-1::document/AWS-RunShellScript","arn:aws:ec2:ap-northeast-1:098208446664:instance/i-0838cebf64f0e2a89"]},
               {"Effect":"Allow","Action":["ssm:GetCommandInvocation","ssm:ListCommands"],"Resource":"*"}
             ]}
-      - name: Report and reclaim disk space
+      - name: Report and safely reclaim disk space
+        env:
+          DISK_REPORT_ONLY: ${{ inputs.report_only }}
         run: python3 -B deploy/website/disk_cleanup.py
