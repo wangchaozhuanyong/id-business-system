@@ -1,3 +1,4 @@
+import { clickMailboxCommand, selectMailboxFilter } from './helpers/mailbox-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -201,8 +202,8 @@ try {
     assert.equal(await pool.locator('.mailbox-account strong').textContent(), fixture[1999].email);
     await measure('search');
     await pool.getByLabel('搜索邮箱池', { exact: true }).fill('');
-    await pool.getByLabel('邮箱类型', { exact: true }).selectOption('apple');
-    await pool.getByLabel('邮箱状态', { exact: true }).selectOption('expired'); await waitCodes();
+    await selectMailboxFilter(page, 'provider', 'apple');
+    await selectMailboxFilter(page, 'status', 'expired'); await waitCodes();
     assert.equal(await pool.locator('.mailbox-account').count(), 1);
     await pool.getByLabel('搜索邮箱池', { exact: true }).fill('不存在');
     await pool.getByText('没有匹配的邮箱', { exact: true }).waitFor(); await measure('no-match');
@@ -216,7 +217,7 @@ try {
     }
     if ([1440,390].includes(width)) await page.screenshot({ path: path.join(output, `help-${width}-${theme}.png`) });
     await pool.getByLabel('查看邮箱池说明', { exact: true }).press('Escape');
-    await pool.locator('[data-action="ops-mailbox-pool-add"]').click();
+    await clickMailboxCommand(page, '绑定邮箱');
     const editor = operation.locator('#ops-managed-pool-form');
     await editor.locator('#ops-managed-email').fill('draft@example.test');
     const fieldTop = (await editor.locator('#ops-managed-email').boundingBox()).y;
@@ -231,19 +232,19 @@ try {
       await trigger.press('Escape');
     }
     await operation.getByRole('button', { name: '取消', exact: true }).click();
-    await pool.getByRole('button', { name: '批量导入', exact: true }).click();
+    await clickMailboxCommand(page, '批量导入');
     await editor.getByLabel('查看收信服务商说明', { exact: true }).click();
     for (const provider of providers) {
       await editor.locator('#ops-managed-batch-provider').selectOption(provider);
       assert(await editor.locator('[data-mailbox-batch-help] a').first().isVisible());
     }
     await operation.getByRole('button', { name: '取消', exact: true }).click();
-    await pool.locator('[data-action="ops-mailbox-pool-add"]').click();
+    await clickMailboxCommand(page, '绑定邮箱');
     assert.equal(await editor.locator('#ops-managed-email').inputValue(), 'draft@example.test');
     await operation.getByRole('button', { name: '取消', exact: true }).click();
     await pool.getByLabel('搜索邮箱池', { exact: true }).fill(''); await waitCodes();
     fail = true;
-    await pool.getByRole('button', { name: '刷新', exact: true }).click();
+    await clickMailboxCommand(page, '刷新');
     await pool.getByText('合成读取失败，请重试', { exact: false }).waitFor();
     assert.equal(await pool.locator('.mailbox-account').count(), 1, '刷新失败保留已有结果');
     if (width === 1440 && theme === 'light') {
@@ -257,7 +258,8 @@ try {
       assert.deepEqual(singleReads, [fixture[0].id, fixture[1].id]);
     }
     fail = false; rows = [];
-    await pool.getByRole('button', { name: failCodes ? '刷新' : '重试', exact: true }).click();
+    if (failCodes) await clickMailboxCommand(page, '刷新');
+    else await pool.getByRole('button', { name: '重试', exact: true }).click();
     await pool.getByText('邮箱池暂无记录', { exact: true }).waitFor(); await measure('empty');
     assert.deepEqual(errors, []); assert.deepEqual(mutations, []);
     assert.deepEqual(requests.external, []); assert.deepEqual(requests.unavailable, []);

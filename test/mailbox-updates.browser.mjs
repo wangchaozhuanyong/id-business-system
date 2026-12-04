@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { interceptDesign, origin } from './helpers/offline-design.mjs';
+import { clickMailboxCommand } from './helpers/mailbox-toolbar.mjs';
 
 async function prepare(browser, width, relay = false) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
@@ -48,7 +49,7 @@ async function prepare(browser, width, relay = false) {
   const page = await context.newPage(), errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/#/plugins/mailboxes');
-  await page.getByRole('button', { name: '邮箱查询', exact: true }).click();
+  await clickMailboxCommand(page, '邮箱查询');
   const form = page.locator('#drawer #ops-managed-mail-query');
   await form.locator('#ops-managed-query-code').fill(relay ? 'BUY-AAAA-BBBB' : 'MBX-' + 'F'.repeat(32));
   await form.getByRole('button', { name: '查询邮件', exact: true }).click();

@@ -9,7 +9,8 @@ test('版本通知更新相关列表，保留筛选、分页和草稿；心跳�
   const browser = await chromium.launch({ channel: process.env.ID_RECHARGE_QA_BROWSER_CHANNEL });
   t.after(() => browser.close());
   const fixture = JSON.parse(await readFile(new URL('../docs/audits/2026-11-06-design-review/visual-fixtures.json', import.meta.url)));
-  fixture.commerce.data.customers.forEach((row, index) => { row.name = `stream 客户 ${index}`; });
+  const matchingCustomers = fixture.commerce.data.customers.slice(0, -1);
+  matchingCustomers.forEach((row, index) => { row.name = `stream 客户 ${index}`; });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await interceptDesign(context, { localFixtures: fixture, changeEvents: true,
     actor: { id: 'synthetic-admin', name: '合成管理员', role: 'admin' } });
@@ -111,8 +112,12 @@ test('版本通知更新相关列表，保留筛选、分页和草稿；心跳�
   assert.equal(reads.commerce, stableReads.commerce + 1);
 
   await go('customers/list');
+  const customerPager = page.locator('#main [data-page-region]:not([hidden]) [data-pagination="main-list"]');
   await page.locator('#commerce-search').fill('stream');
-  await page.locator('#main .pagination button[data-page="2"]:not([aria-label])').click();
+  // Only paginate once the debounced search has rendered its own results.
+  await customerPager.and(page.locator(`[data-total="${matchingCustomers.length}"]`)).waitFor();
+  await customerPager.locator('button[data-page="2"]:not([aria-label])').click();
+  assert.equal(await customerPager.locator('[aria-current="page"]').textContent(), '2');
   const customer = fixture.commerce.data.customers[0];
   fixture.commerce.data.customers.push({ ...customer, id: 'stream-new-customer', name: 'stream 新客户' });
   fixture.commerce.version++;
@@ -120,7 +125,8 @@ test('版本通知更新相关列表，保留筛选、分页和草稿；心跳�
   await page.waitForFunction(() => window.IDDesignAPI.modules.commerce.getCustomers().some(row => row.id === 'stream-new-customer'));
   await idle();
   assert.equal(await page.locator('#commerce-search').inputValue(), 'stream');
-  assert.equal(await page.evaluate(() => window.IDDesignAPI.state.page), 2);
+  assert.equal(await customerPager.getAttribute('data-total'), String(matchingCustomers.length + 1));
+  assert.equal(await customerPager.locator('[aria-current="page"]').textContent(), '2');
 
   await go('workspace/order/gpt');
   await page.locator('#commerce-email').fill('unsaved-stream-draft@example.test');

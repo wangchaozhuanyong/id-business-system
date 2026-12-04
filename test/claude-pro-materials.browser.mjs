@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { chooseOrderCustomer } from './helpers/order-customer.mjs';
 import { interceptDesign, origin, settle } from './helpers/offline-design.mjs';
 
 const entry = '/#/workspace/order/claude';
@@ -52,7 +53,8 @@ test('统一 Claude 列表、三档套餐、租户银行卡录入与账号运营
     if (route.request().method() === 'GET') {
       const id = new URL(route.request().url()).searchParams.get('tenantId');
       return route.fulfill({ json: { version: 1, tenantName: tenantName(id),
-        items: tenantCards.filter(row => row.tenantId === id), kyc: { status: 'available', accounts: [] } } });
+        items: tenantCards.filter(row => row.tenantId === id).map(row => ({ ...row, number: cardNumbers.get(row.id) })),
+        kyc: { status: 'available', accounts: [] } } });
     }
     const command = route.request().postDataJSON();
     if (command.action === 'reveal') {
@@ -159,7 +161,7 @@ test('统一 Claude 列表、三档套餐、租户银行卡录入与账号运营
   assert.equal(await field('claudeVerifierId-picker').isVisible(), false);
   await field('plan').selectOption('Pro');
   await field('businessType').selectOption('首次开通');
-  await choose(form, 'customerId', customer.id);
+  await chooseOrderCustomer(form, customer);
   await choose(form, 'claudeVerifierId', verifier.id);
   await field('kyc').selectOption('KYC 认证');
   assert.equal(await field('verifierPhone').inputValue(), verifier.phone);
@@ -191,7 +193,7 @@ test('统一 Claude 列表、三档套餐、租户银行卡录入与账号运营
 
   await field('plan').selectOption('Max 20x');
   await field('businessType').selectOption('首次开通');
-  await choose(form, 'customerId', customer.id);
+  await chooseOrderCustomer(form, customer);
   await field('email').fill('qa-max-first@example.test');
   await field('proMaterialMode').selectOption('tenant_card');
   assert.equal(await field('proMaterialMode').locator('option:checked').textContent(), '租户银行卡');
@@ -223,7 +225,7 @@ test('统一 Claude 列表、三档套餐、租户银行卡录入与账号运营
   await field('email').fill('qa-max-independent@example.test');
   await field('proMaterialMode').selectOption('none');
   assert.equal(await field('proCardSerial').inputValue(), '', '独立订单没有沿用上单序列号');
-  await choose(form, 'customerId', customer.id);
+  await chooseOrderCustomer(form, customer);
   await field('proMaterialMode').selectOption('manual_card');
   await field('proCardNumber').fill(sampleCard);
   await field('paidAmount').fill('100');
@@ -237,7 +239,7 @@ test('统一 Claude 列表、三档套餐、租户银行卡录入与账号运营
   assert.equal(Boolean(standalone.claudeRenewalId || standalone.verifier || standalone.claudeVerifierId), false);
 
   await field('plan').selectOption('Pro');
-  await choose(form, 'customerId', customer.id);
+  await chooseOrderCustomer(form, customer);
   await field('email').fill('qa-direct-card@example.test');
   await field('proMaterialMode').selectOption('tenant_card');
   await field('paidAmount').fill('20');
@@ -305,7 +307,12 @@ test('统一 Claude 列表、三档套餐、租户银行卡录入与账号运营
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await search.fill('');
-    await filter.selectOption('Max 20x');
+    if (await filter.isVisible()) await filter.selectOption('Max 20x');
+    else {
+      await page.locator('.order-list-more').click();
+      await page.getByRole('menuitem', { name: /^套餐 · / }).click();
+      await page.getByRole('menuitem', { name: /Max 20x$/ }).click();
+    }
     await settle(page);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
     await search.fill('qa-no-such-order');
@@ -326,7 +333,7 @@ test('统一 Claude 列表、三档套餐、租户银行卡录入与账号运营
   assert.equal(cardAdds.at(-1).tenantId, cardOwner.id);
   const usedCard = registry.locator(`[data-row-id="${tenantCard.id}"][aria-current="true"]`);
   await usedCard.getByText('已使用', { exact: true }).waitFor();
-  await usedCard.getByText(tenantCard.last4, { exact: true }).waitFor();
+  await usedCard.getByText(tenantNumber, { exact: true }).waitFor();
   assert.equal(await usedCard.evaluate(node => document.activeElement === node), true);
 
   await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();

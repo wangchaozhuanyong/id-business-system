@@ -6640,9 +6640,68 @@
     }
     return header + orderEditor('', product, source);
   }
-  function gptOrderListHeading() {
-    return '<div class="gpt-order-origin-bar"><div class="gpt-order-origin-legend" aria-label="订单来源颜色">' +
-      '<span data-order-source="recharge">线上代充</span><span data-order-source="manual">手工录单</span></div></div>';
+  function orderSourceLegend() {
+    return `<details class="title-help order-source-help"><summary aria-label="订单来源颜色说明" aria-controls="order-source-note">
+      <i data-order-source="recharge" aria-hidden="true"></i><i data-order-source="manual" aria-hidden="true"></i></summary>
+      <div class="title-description" id="order-source-note" role="note"><span><i data-order-source="recharge"></i>线上代充</span><span><i data-order-source="manual"></i>手工录单</span></div></details>`;
+  }
+
+  const orderToolbarStages = [
+    { selector: '.order-list-secondary', flag: 'data-fold-actions',
+      restoreWhen: bar => bar.hasAttribute('data-fold-filters') && !bar.hasAttribute('data-fold-submit') },
+    { selector: '.list-filter-fields', flag: 'data-fold-filters' },
+    { selector: '.tabs', flag: 'data-fold-tabs' },
+    { selector: '.order-list-submit', flag: 'data-fold-submit' },
+    { selector: '.order-tab-select', flag: 'data-menu-tabs' }
+  ];
+  function fitOrderToolbar(bar) {
+    const more = bar.querySelector('.order-list-more');
+    A.fitListToolbar(bar, { more, stages: orderToolbarStages, focusTarget(focused) {
+      if (focused.closest('.tabs')) return bar.querySelector('.order-tab-select');
+      if (focused === more || focused.matches('.order-tab-select')) return bar.querySelector('.tab[aria-selected="true"]');
+    } });
+    bar.querySelector('input[data-auto-search]').placeholder = bar.hasAttribute('data-fold-submit') ? '搜索' : '搜索订单';
+  }
+  const orderToolbarObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(entries => {
+    for (const { target } of entries) if (target.isConnected) fitOrderToolbar(target);
+  }) : null;
+  function mountOrderToolbar() {
+    orderToolbarObserver?.disconnect();
+    const bar = $('#main .order-list-controls');
+    if (!bar) return;
+    fitOrderToolbar(bar);
+    orderToolbarObserver?.observe(bar);
+    const help = bar.querySelector('.order-source-help');
+    if (!help) return;
+    help.onpointerenter = event => { if (event.pointerType === 'mouse') help.open = true; };
+    help.onpointerleave = event => { if (event.pointerType === 'mouse' && !help.matches(':has(:focus-visible)')) help.open = false; };
+    const trigger = help.querySelector('summary');
+    trigger.onfocus = () => { if (trigger.matches(':focus-visible')) help.open = true; };
+    trigger.onblur = () => { help.open = false; };
+  }
+
+  function orderToolbarMenu(anchor) {
+    const bar = anchor.closest('.order-list-controls');
+    const fields = bar.hasAttribute('data-fold-filters') ? [...bar.querySelectorAll('.list-filter-fields select')] : [];
+    const commands = [...bar.querySelectorAll('.order-list-secondary > button, .order-list-submit')]
+      .filter(button => !button.getClientRects().length);
+    const filters = fields.map(select => A.toolbarFilterButton(select, 'commerce-order-filter-menu'));
+    const categories = bar.hasAttribute('data-menu-tabs') ? [...bar.querySelectorAll('.tabs .tab')].map(tab =>
+      A.button((tab.getAttribute('aria-selected') === 'true' ? '✓ ' : '') + tab.getAttribute('aria-label') + ' ' + tab.querySelector('.tab-count').textContent,
+        'commerce-order-tab', '', '', `data-tab="${E(tab.dataset.tab)}"`)) : [];
+    const menuButtons = commands.map(button => {
+      const item = button.cloneNode(true);
+      item.removeAttribute('data-toolbar-folded');
+      item.hidden = false;
+      return item.outerHTML;
+    });
+    A.openActionMenu(anchor, [...categories, ...filters, ...menuButtons].join(''), { label: '更多订单操作' });
+  }
+
+  function orderFilterMenu(anchor) {
+    const select = document.getElementById(anchor.dataset.control);
+    if (!select?.closest('.order-list-controls')) return;
+    A.openToolbarFilterMenu(anchor, select);
   }
 
   function gptOrderNumber(order) {
@@ -6847,7 +6906,7 @@
     ] : [];
     const filterControls = filterChoices.map(([key, label, choices]) => {
       const control = select('order-filter-' + key, [['', '全部' + label], ...choices], filters[key],
-        claude ? `aria-label="${E(label)}"` : '');
+        `aria-label="${E(label)}"`);
       return claude ? control : `<div class="list-filter-field"><label for="commerce-order-filter-${key}">${label}</label>${control}</div>`;
     }).join('');
     const paged = pagedOrders();
@@ -6868,31 +6927,28 @@
       result ? emptyState : { title: error ? '订单暂时无法读取' : '正在读取订单', description: '',
         actions: error ? A.button('重试', 'commerce-sync-orders-refresh') + '<span data-order-list-diagnostic></span>' : '' }) + (result
       ? A.pagination(result.total, paged ? { page: result.page, pageSize: result.pageSize, disabled: stale } : undefined) : '');
+    const tabChoices = [
+      ['all', '当前订单', counts.all ?? ''], ['pending', '待补全', counts.pending ?? ''],
+      ['refunded', '有退款记录', counts.refunded ?? ''], ['cancelled', '已撤单', counts.cancelled ?? '']
+    ];
+    const appliedFilters = filterChoices.filter(([key]) => filters[key]).length;
+    const submit = canManageOrders() ? A.button(claude ? '提交订单' : product + ' 提交订单', 'commerce-new-product-order',
+      'primary order-list-submit', 'plus', `data-product="${product}"`) : '';
+    const searchDescription = claude ? '搜索订单编号、邮箱、客户、卡号或序列号' : personal ? '搜索订单编号、账号、客户或账单' : '搜索订单编号、邮箱或客户';
     return (
       A.header(
         `${product} 订单`,
-        '查看订单、费用、到期及退款记录，待补全资料在原单上继续处理。',
-        canManageOrders() ? A.button(
-          claude ? '提交订单' : product + ' 提交订单',
-          'commerce-new-product-order',
-          'primary',
-          'plus',
-          `data-product="${product}"`
-        ) : ''
+        '查看订单、费用、到期及退款记录，待补全资料在原单上继续处理。'
       ) +
-      `<section class="panel">${product === 'GPT' ? gptOrderListHeading() : ''}${tabs(
-        [
-          ['all', '当前订单', counts.all ?? ''],
-          ['pending', '待补全', counts.pending ?? ''],
-          ['refunded', '有退款记录', counts.refunded ?? ''],
-          ['cancelled', '已撤单', counts.cancelled ?? '']
-        ],
-        orderTab,
-        'commerce-order-tab'
-      )}${toolbar(personal ? '订单号、账号或客户' : '订单号、邮箱或客户', {
-        description: claude ? '搜索订单编号、邮箱、客户、卡号或序列号' : personal ? '搜索订单编号、账号、客户或账单' : '搜索订单编号、邮箱或客户',
-        filters: filterControls, actions: columnSettingsButton(tableId) + (claude ? historicalSale + viewSubscriptions :
-          routeButton('订单统计', 'orders/statistics')) })}${product === 'GPT' ? syncedOrderReadNotice() : ''}${paged ? '<div data-business-list-progress="orders" role="status" hidden></div>' : ''}${list}</section>`
+      `<section class="panel"><div class="list-controls list-filter-toolbar order-list-controls">
+        ${tabs(tabChoices, orderTab, 'commerce-order-tab', 'aria-label="订单分类"')}
+        ${select('order-list-tab', tabChoices.map(([key, label, count]) =>
+          [key, count === '' ? label : label + ' ' + count]), orderTab, 'class="order-tab-select" aria-label="订单分类"')}
+        ${searchField('搜索订单', searchDescription)}${product === 'GPT' ? orderSourceLegend() : ''}
+        ${filterControls ? `<div class="list-filter-fields">${filterControls}</div>` : ''}
+        <div class="order-list-secondary">${columnSettingsButton(tableId)}${claude ? historicalSale + viewSubscriptions : routeButton('订单统计', 'orders/statistics')}</div>
+        ${submit}<button type="button" class="button order-list-more" data-action="commerce-order-toolbar-more" aria-haspopup="menu" aria-expanded="false" hidden>更多${appliedFilters ? `<span class="tab-count" aria-label="已用 ${appliedFilters} 项筛选">${appliedFilters}</span>` : ''}</button>
+      </div>${product === 'GPT' ? syncedOrderReadNotice() : ''}${paged ? '<div data-business-list-progress="orders" role="status" hidden></div>' : ''}${list}</section>`
     );
   }
 
@@ -10312,6 +10368,8 @@
   }
   function onClick(action, node) {
     const id = node.dataset.id;
+    if (action === 'commerce-order-toolbar-more') { orderToolbarMenu(node); return true; }
+    if (action === 'commerce-order-filter-menu') { orderFilterMenu(node); return true; }
     if (action === 'commerce-stat-apple-retry') {
       void A.withActionFeedback(node, refreshStatisticsAppleBalance, { pending: '正在读取 Apple 回款…' });
       return true;
@@ -11531,12 +11589,20 @@
       updateOrderValueReadout(node);
     const orderFilter = node.id?.match(/^commerce-order-filter-(plan|payment|expiry|operation)$/)?.[1];
     const listProduct = orderListProducts[S.route];
+    if (listProduct && node.matches('.order-tab-select')) {
+      setOrderListTab(listProduct, node.value);
+      S.page = 1;
+      A.render();
+      $('#main .order-tab-select')?.focus({ preventScroll: true });
+      return true;
+    }
     if (orderFilter && listProduct) {
       const product = listProduct;
       S.drafts.set('commerce-order-filters:' + product, { ...orderListFilters(product), [orderFilter]: node.value });
       S.page = 1;
       A.render();
-      document.getElementById(node.id)?.focus({ preventScroll: true });
+      const field = document.getElementById(node.id);
+      (field?.getClientRects().length ? field : $('#main .order-list-more'))?.focus({ preventScroll: true });
       return true;
     }
     if (S.route === customerLossRoute) {
@@ -11916,7 +11982,6 @@
     const lossPage = S.route === customerLossRoute;
     const tenantPage = S.route === tenantRoute;
     if (localData && localPhase !== 'ready') {
-      const gptOrdersPage = S.route === 'orders/gpt';
       const orderEntryPage = isOrderEntry(S.route);
       const contactEntryPage = ['customers/new', 'customers/new/tenant'].includes(S.route);
       if (orderEntryPage || contactEntryPage) {
@@ -11937,7 +12002,7 @@
       return (
         A.header(orderListProducts[S.route] ? orderListProducts[S.route] + ' 订单' :
           lossPage ? '客户流失' : tenantPage ? '租户数据' : '本机业务资料', '') +
-        `<section class="panel">${gptOrdersPage ? gptOrderListHeading() : ''}${notice}</section>`
+        `<section class="panel">${notice}</section>`
       );
     }
     if (S.route === 'customers/new' || S.route === 'customers/new/tenant') {
@@ -12449,6 +12514,7 @@
     id: 'commerce',
     matches,
     deactivate(region) {
+      orderToolbarObserver?.disconnect();
       if (!pagedOrders()) orderPage?.clear();
       if (customerPrefillRead?.route !== S.route) customerPrefillRead = undefined;
       if (region?.dataset.pageRegion === renewalRoute && S.route !== renewalRoute)
@@ -12496,6 +12562,7 @@
     preserveDraft: saveDrafts,
     refreshCustomerTagOptions,
     afterRender({ routeChanged } = {}) {
+      if (orderListProducts[S.route]) mountOrderToolbar();
       if (pagedOrders()) {
         void orderPage.read();
         window.IDSiteTiming?.show(document.querySelector('[data-order-list-diagnostic]'), orderPage.view().error?.diagnostic);

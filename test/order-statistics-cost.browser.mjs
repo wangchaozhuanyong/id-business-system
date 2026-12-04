@@ -133,7 +133,12 @@ test('表头文字与每行数值对齐，手机卡片的字段和值各自对�
         const list = main.locator('table[data-table="commerce-orders-GPT"]');
         await list.locator('tbody tr[data-row-id="b"]').waitFor();
         await check(main);
-        await main.getByRole('button', { name: '列设置', exact: true }).click();
+        const columnSettings = main.getByRole('button', { name: '列设置', exact: true });
+        if (await columnSettings.isVisible()) await columnSettings.click();
+        else {
+          await main.locator('.order-list-more').click();
+          await page.getByRole('menuitem', { name: '列设置', exact: true }).click();
+        }
         const dialog = page.getByRole('dialog', { name: '列设置' });
         await dialog.getByRole('checkbox', { name: '代付金额', exact: true }).uncheck();
         await dialog.getByRole('button', { name: '完成', exact: true }).click();

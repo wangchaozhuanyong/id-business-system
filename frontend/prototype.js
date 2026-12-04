@@ -79,7 +79,7 @@ function closeActionMenu(restoreFocus = false) {
   current.anchor.removeAttribute('aria-controls');
   if (restoreFocus && current.anchor.isConnected) current.anchor.focus({ preventScroll: true });
 }
-function openActionMenu(anchor, actions, { label = '更多操作', onSelect } = {}) {
+function openActionMenu(anchor, actions, { label = '更多操作', onSelect, commands = [] } = {}) {
   anchor = actionMenuInvokers.get(anchor) || anchor;
   const toggle = activeActionMenu?.anchor === anchor;
   closeActionMenu();
@@ -93,6 +93,15 @@ function openActionMenu(anchor, actions, { label = '更多操作', onSelect } = 
   menu.innerHTML = actions;
   // 复用原操作按钮及禁用条件，去掉中转面板的分组和说明。
   menu.replaceChildren(...$$('button[data-action]', menu));
+  const originals = new Map();
+  for (const original of commands) {
+    if (!original.isConnected || original.hidden) continue;
+    const item = original.cloneNode(true);
+    item.removeAttribute('id');
+    item.removeAttribute('data-toolbar-folded');
+    originals.set(item, original);
+    menu.append(item);
+  }
   for (const button of $$('button', menu)) {
     actionMenuInvokers.set(button, anchor);
     button.setAttribute('role', 'menuitem');
@@ -130,6 +139,15 @@ function openActionMenu(anchor, actions, { label = '更多操作', onSelect } = 
     const choice = event.target.closest('button:not(:disabled)');
     if (!choice) return;
     closeActionMenu();
+    const original = originals.get(choice);
+    if (original) {
+      event.stopPropagation();
+      if (!original.isConnected || original.disabled || original.hidden) return;
+      // Keep delegated commands inside their original page and anchor nested menus at “更多”.
+      actionMenuInvokers.set(original, anchor);
+      try { original.click(); } finally { actionMenuInvokers.delete(original); }
+      return;
+    }
     if (onSelect) {
       event.stopPropagation();
       onSelect(choice);
@@ -1004,6 +1022,78 @@ function websiteMonitorTabs(active) {
   return `<div class="tabs monitor-navigation" role="tablist" aria-label="网站监控功能">${views.map(([key, label]) =>
     `<button type="button" id="tab-${key}" class="tab${active === key ? ' active' : ''}" role="tab" aria-selected="${active === key}" tabindex="${active === key ? 0 : -1}"${active === key ? ` aria-controls="${key.startsWith('ops-') ? key : 'system-monitor-view-content'}"` : ''} data-action="system-monitor-view" data-view="${key}">${label}</button>`).join('')}</div>`;
 }
+// Stages run from the least important controls to the primary action. Leave business
+// visibility (hidden/disabled) intact so a resize cannot expose an unavailable action.
+function fitListToolbar(bar, { more, stages, alwaysMore = false, focusTarget }) {
+  if (!bar.clientWidth) return;
+  let focused = document.activeElement;
+  const groups = stages.map(stage => ({ ...stage, controls: $$(stage.selector, bar) }));
+  const previouslyFolded = $$('[data-toolbar-folded]', bar);
+  function fold(group, folded) {
+    for (const control of group.controls) control.toggleAttribute('data-toolbar-folded', folded && !control.hidden);
+    if (group.flag) bar.toggleAttribute(group.flag, folded);
+  }
+  function lastItem(parent) {
+    for (let child = parent.lastElementChild; child; child = child.previousElementSibling) {
+      if (child.getClientRects().length) return child;
+      if (getComputedStyle(child).display === 'contents') {
+        const item = lastItem(child);
+        if (item) return item;
+      }
+    }
+  }
+  function fits() {
+    if (bar.scrollWidth > bar.clientWidth + 1) return false;
+    const end = bar.getBoundingClientRect().left + bar.clientLeft + bar.clientWidth - parseFloat(getComputedStyle(bar).paddingRight);
+    const last = more.hidden ? lastItem(bar) : more;
+    return !last || last.getBoundingClientRect().right <= end + 1;
+  }
+  for (const group of groups) fold(group, false);
+  more.hidden = !alwaysMore;
+  for (const group of groups) {
+    if (fits()) break;
+    if (!group.controls.some(control => getComputedStyle(control).display !== 'none')) continue;
+    fold(group, true);
+    more.hidden = false;
+  }
+  for (const group of groups) {
+    if (!group.restoreWhen?.(bar) || !group.controls.some(control => control.hasAttribute('data-toolbar-folded'))) continue;
+    fold(group, false);
+    if (!fits()) fold(group, true);
+  }
+  if (activeActionMenu?.anchor === more) {
+    const current = $$('[data-toolbar-folded]', bar);
+    if (more.hidden || current.length !== previouslyFolded.length || current.some((node, index) => node !== previouslyFolded[index])) {
+      if (activeActionMenu.menu.contains(focused)) focused = more;
+      closeActionMenu();
+    }
+  }
+  if (bar.contains(focused)) {
+    const replacement = focused.getClientRects().length ? focused : focusTarget?.(focused);
+    const fallback = more.hidden ? $('input[type="search"],input[data-auto-search]', bar) : more;
+    const target = replacement?.getClientRects().length ? replacement : fallback;
+    if (target && target !== document.activeElement) target.focus({ preventScroll: true });
+  }
+}
+function toolbarFilterButton(select, action) {
+  return button(select.getAttribute('aria-label') + ' · ' + (select.selectedOptions[0]?.text || ''), action, '', '',
+    `data-control="${escapeHtml(select.id)}" aria-haspopup="menu"${select.disabled ? ' disabled' : ''}`);
+}
+function openToolbarFilterMenu(anchor, select, { onChoose } = {}) {
+  if (!select?.isConnected || select.disabled) return;
+  const choices = [...select.options].filter(option => !option.hidden && !option.closest('optgroup[hidden]')).map(option =>
+    button((option.selected ? '✓ ' : '') + option.text, 'toolbar-filter-choice', '', '',
+      `data-value="${escapeHtml(option.value)}"${option.matches(':disabled') ? ' disabled' : ''}${option.selected ? ' aria-current="true"' : ''}`));
+  openActionMenu(anchor, choices.join(''), { label: select.getAttribute('aria-label'), onSelect(choice) {
+    if (!select.isConnected || select.disabled) return;
+    const option = [...select.options].find(option => option.value === choice.dataset.value);
+    if (!option || option.matches(':disabled,[hidden]') || option.closest('optgroup[hidden]')) return;
+    select.value = option.value;
+    select.dispatchEvent(new Event('input', { bubbles: true }));
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    onChoose?.(select);
+  } });
+}
 function compactListToolbars(region) {
   const simple = /^(workspace\/(customer-loss|renewals|extractions)|customers\/(list|tenants)|orders\/(gpt|claude|statistics)|settings\/(accounts|login-logs|exchange-rates))$/.test(state.route);
   const relay = state.route === 'mailboxes/relay' && ['parents', 'imports'].includes($('.panel > .tabs .tab.active', region)?.dataset.tab);
@@ -1027,14 +1117,6 @@ function compactListToolbars(region) {
     }
     row.append(tabs, controls);
     if (header !== tabs) header.remove();
-  }
-  const pool = $('#ops-mailbox-pool', region), heading = pool && $('.panel-heading', pool);
-  const filters = pool && $('#ops-mailbox-pool-search-form', pool);
-  if (heading && filters && !heading.closest('.list-controls')) {
-    const row = document.createElement('div'); row.className = 'list-controls list-controls--filters';
-    heading.before(row);
-    row.append($('.section-title-row', heading), filters, $('.mailbox-pool-actions', heading));
-    heading.remove();
   }
 }
 function mountPageContext(region = $('#main')) {
@@ -1451,10 +1533,18 @@ document.addEventListener('input', event => {
 function hasSidebarSubmenu(group, children) {
   return children.length > 1 || group === '插件管理' || group === '监控中心';
 }
+function syncSidebarVisibility() {
+  const mobile = window.innerWidth <= 900;
+  const open = mobile && document.body.classList.contains('nav-open');
+  // The closing drawer still crosses the menu button during its slide.
+  $('#sidebar').inert = mobile && !open;
+  $('#sidebar-shade').hidden = !open;
+  $('#nav-toggle').setAttribute('aria-expanded', String(mobile ? open : !state.collapsed));
+}
 function setDesktopSidebarCollapsed(collapsed) {
   state.collapsed = collapsed;
   document.body.classList.toggle('is-collapsed', collapsed);
-  $('#nav-toggle').setAttribute('aria-expanded', String(!collapsed));
+  syncSidebarVisibility();
 }
 function renderSidebar(openCurrent = false) {
   const previousScroll = $('.sidebar-navigation')?.scrollTop || 0;
@@ -2064,12 +2154,7 @@ function render() {
     if (renderVersion !== layoutRenderVersion) return;
     restorePageScroll(scrollTarget);
   });
-  $('#nav-toggle').setAttribute(
-    'aria-expanded',
-    String(
-      window.innerWidth <= 900 ? document.body.classList.contains('nav-open') : !state.collapsed
-    )
-  );
+  syncSidebarVisibility();
 }
 function navigate(event) {
   let next = location.hash.replace(/^#\/?/, '') || startingRoute();
@@ -2171,7 +2256,7 @@ function navigate(event) {
     next === 'orders/statistics' && permittedRoute(next) ? statisticsQuery : '');
   mobileSidebarScroll = null;
   document.body.classList.remove('nav-open');
-  $('#sidebar-shade').hidden = true;
+  syncSidebarVisibility();
   window.IDDateFilter?.dismiss();
   if ($('#drawer').open) closeDrawer();
   render();
@@ -3647,8 +3732,7 @@ $('#theme-toggle').addEventListener('click', () => {
 $('#nav-toggle').addEventListener('click', () => {
   if (window.innerWidth <= 900) {
     const open = document.body.classList.toggle('nav-open');
-    $('#sidebar-shade').hidden = !open;
-    $('#nav-toggle').setAttribute('aria-expanded', String(open));
+    syncSidebarVisibility();
     if (open) mobileSidebarScroll = window.scrollY;
     else if (mobileSidebarScroll !== null) {
       restorePageScroll(mobileSidebarScroll);
@@ -3660,8 +3744,7 @@ $('#nav-toggle').addEventListener('click', () => {
 });
 $('#sidebar-shade').addEventListener('click', () => {
   document.body.classList.remove('nav-open');
-  $('#sidebar-shade').hidden = true;
-  $('#nav-toggle').setAttribute('aria-expanded', 'false');
+  syncSidebarVisibility();
   $('#nav-toggle').focus({ preventScroll: true });
   if (mobileSidebarScroll !== null) {
     restorePageScroll(mobileSidebarScroll);
@@ -3696,13 +3779,11 @@ $('#profile-button').addEventListener('click', (event) => {
 window.addEventListener('hashchange', navigate);
 window.addEventListener('popstate', navigate);
 window.addEventListener('resize', () => {
-  const mobile = window.innerWidth <= 900;
-  if (!mobile) {
+  if (window.innerWidth > 900) {
     mobileSidebarScroll = null;
     document.body.classList.remove('nav-open');
-    $('#sidebar-shade').hidden = true;
   }
-  $('#nav-toggle').setAttribute('aria-expanded', String(mobile ? document.body.classList.contains('nav-open') : !state.collapsed));
+  syncSidebarVisibility();
 });
 let designIdCounter = 0;
 function designGo(route, entryState = null) {
@@ -3809,6 +3890,9 @@ window.IDDesignAPI = {
   tag,
   textAction,
   openActionMenu,
+  fitListToolbar,
+  toolbarFilterButton,
+  openToolbarFilterMenu,
   options,
   field,
   tableDate,

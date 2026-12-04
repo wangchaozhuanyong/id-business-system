@@ -2735,6 +2735,90 @@
     read.finish();
     form.querySelector('[type="submit"]').disabled = false;
   }
+  function mailboxPoolToolbar(pageMode) {
+    const delivery = api.modules.mailboxDelivery;
+    const provider = select('ops-mailbox-filter-provider', [['', '全部类型'], ['google', '谷歌邮箱'], ['apple', '苹果云邮箱'], ['microsoft', '微软邮箱']]);
+    const status = select('ops-mailbox-filter-status', [['', '全部状态'], ...Object.entries(mailboxStatuses)]);
+    const more = `<button type="button" class="button" data-action="ops-mailbox-related" aria-label="邮箱池更多操作" aria-haspopup="menu" aria-expanded="false">${icon('more')}更多<span class="tab-count" data-mailbox-filter-count aria-hidden="true" hidden></span></button>`;
+    return `<div class="mailbox-pool-toolbar"><div class="section-title-row"><h3>邮箱池</h3>${titleInfo('邮箱池', '按实际收信服务商绑定邮箱。谷歌与苹果使用应用专用密码，Microsoft 通过 OAuth 连接。复制查询将生成新码，旧码立即失效；停用后停止买家查询。', 'mailbox-pool-help')}</div>
+      <form class="online-tool-mail-filters" id="ops-mailbox-pool-search-form" onsubmit="return false">
+        <input type="search" data-auto-search id="ops-mailbox-pool-search" name="ops-mailbox-pool-search" aria-label="搜索邮箱池" title="搜索邮箱或备注" placeholder="搜索邮箱或备注">
+        ${provider.replace('<select ', '<select aria-label="邮箱类型" ')}${status.replace('<select ', '<select aria-label="邮箱状态" ')}
+      </form><div class="mailbox-pool-actions">
+        ${button('绑定邮箱', 'ops-mailbox-pool-add', 'primary', 'plus', 'aria-haspopup="dialog"')}
+        ${pageMode ? button('邮箱查询', 'ops-mailbox-query-open', '', 'search', 'aria-haspopup="dialog" aria-controls="drawer"') : ''}
+        ${button('刷新', 'ops-mailbox-pool-reload', '', 'return')}
+        ${button('批量导入', 'ops-mailbox-pool-batch', '', '', 'aria-haspopup="dialog"')}
+        ${delivery?.enabled() ? button('复制设置', 'mailbox-delivery-settings', '', 'settings') + button('批量重置', 'ops-mailbox-pool-reset-batch', '', 'refresh', 'aria-haspopup="menu"') : ''}
+        ${delivery?.pendingResetButton?.('pool') || ''}${more}
+      </div></div>`;
+  }
+
+  function mountMailboxPoolToolbar(panel) {
+    const bar = panel.querySelector('.mailbox-pool-toolbar');
+    const filters = bar.querySelector('form');
+    const search = filters.querySelector('input');
+    const more = bar.querySelector('[data-action="ops-mailbox-related"]');
+    const badge = more.querySelector('[data-mailbox-filter-count]');
+    const stages = [
+      { selector: '[data-action="mailbox-delivery-settings"], [data-action="ops-mailbox-pool-reset-batch"]' },
+      { selector: '[data-action="ops-mailbox-pool-batch"]' },
+      { selector: '[data-action="ops-mailbox-pool-reload"]' },
+      { selector: '#ops-mailbox-filter-provider' },
+      { selector: '#ops-mailbox-filter-status' },
+      { selector: '[data-action="ops-mailbox-query-open"]' },
+      { selector: '[data-mailbox-delivery-pending]' },
+      { selector: '[data-action="ops-mailbox-pool-add"]' }
+    ];
+    const fit = () => {
+      if (!bar.clientWidth) return;
+      const fields = [...filters.querySelectorAll('select')];
+      for (const field of fields) field.toggleAttribute('data-filter-active', Boolean(field.value));
+      badge.hidden = !fields.some(field => field.value);
+      if (!badge.hidden) badge.textContent = '1';
+      api.fitListToolbar(bar, { more, stages, alwaysMore: true });
+      const count = fields.filter(field => field.value && field.hasAttribute('data-toolbar-folded')).length;
+      badge.textContent = count || '';
+      if (count) more.setAttribute('aria-description', `已用 ${count} 项筛选`);
+      else more.removeAttribute('aria-description');
+      const style = getComputedStyle(search);
+      const room = search.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const characters = room / parseFloat(style.fontSize);
+      search.placeholder = characters >= 7 ? '搜索邮箱或备注' : characters >= 4 ? '搜索邮箱' : '搜索';
+    };
+    fit();
+    const sizes = new ResizeObserver(fit);
+    sizes.observe(bar);
+    const receipt = bar.querySelector('[data-mailbox-delivery-pending]');
+    const receiptVisibility = new MutationObserver(fit);
+    if (receipt) receiptVisibility.observe(receipt, { attributes: true, attributeFilter: ['hidden'] });
+    filters.addEventListener('change', fit);
+    return () => {
+      sizes.disconnect();
+      receiptVisibility.disconnect();
+      filters.removeEventListener('change', fit);
+    };
+  }
+
+  function openMailboxPoolMenu(anchor) {
+    const bar = anchor.closest('.mailbox-pool-toolbar');
+    if (!bar) return;
+    const filters = [...bar.querySelectorAll('select[data-toolbar-folded]')]
+      .map(field => api.toolbarFilterButton(field, 'ops-mailbox-pool-filter-menu'));
+    const actions = [...bar.querySelectorAll('button[data-toolbar-folded]:not([hidden])')].map(original => {
+      const item = original.cloneNode(true);
+      item.removeAttribute('data-toolbar-folded');
+      return item.outerHTML;
+    });
+    api.openActionMenu(anchor, [...filters, ...actions,
+      button('查询码设置', 'ops-mailbox-pool-settings'),
+      button('查看谷歌邮箱库存', 'ops-go', '', 'mail', 'data-route="mailboxes/google"'),
+      button('提取邮箱', 'ops-go', '', 'database', 'data-route="workspace/mail-extract"'),
+      button('后台查询隐藏邮箱', 'ops-relay-query', '', 'search'),
+      button('打开买家查询页', 'ops-mailbox-buyer-page')
+    ].join(''), { label: '邮箱池更多操作' });
+  }
+
   function openMailboxTools() {
     const pageMode = pluginPages[state.route]?.tool === '邮箱查询与邮箱池';
     const manage = isAdmin() && localData.authRequired;
@@ -2746,10 +2830,7 @@
       )}<div class="toolbar mailbox-query-controls"><div class="toolbar-left">${field('返回封数', 'ops-managed-query-limit', input('ops-managed-query-limit', '5', 'type="number" min="1" max="20"'), true)}</div><div class="toolbar-right"><div class="mailbox-query-refresh" data-mail-refresh hidden>
         <label><input type="checkbox" data-mail-auto-refresh> 新邮件自动更新</label>
         ${button('立即刷新', 'ops-mail-refresh')}
-      </div>${button('清空', 'ops-tool-clear', '', '', 'data-field="ops-managed-query-code"')}<button type="submit" class="button primary">查询邮件</button></div></div><div class="design-async-region"><div id="ops-managed-query-progress" role="status" hidden></div><div id="ops-managed-query-results"></div></div></form></section>${manage ? `<section class="form-section" data-tool-panel id="ops-mailbox-pool"${pageMode ? '' : ' hidden'}><div class="form-section"><div class="mailbox-pool-toolbar"><div class="section-title-row"><h3>邮箱池</h3>${titleInfo('邮箱池', '按实际收信服务商绑定邮箱。谷歌与苹果使用应用专用密码，Microsoft 通过 OAuth 连接。复制查询将生成新码，旧码立即失效；停用后停止买家查询。', 'mailbox-pool-help')}</div><div class="mailbox-pool-actions">${button('绑定邮箱', 'ops-mailbox-pool-add', 'primary', 'plus', 'aria-haspopup="dialog"')}${pageMode ? button('邮箱查询', 'ops-mailbox-query-open', '', 'search', 'aria-haspopup="dialog" aria-controls="drawer"') : ''}${button('批量导入', 'ops-mailbox-pool-batch', '', '', 'aria-haspopup="dialog"')}${api.modules.mailboxDelivery?.enabled() ? button('复制设置', 'mailbox-delivery-settings', '', 'settings') + button('批量重置', 'ops-mailbox-pool-reset-batch', '', 'refresh', 'aria-haspopup="menu"') : ''}${api.modules.mailboxDelivery?.pendingResetButton?.('pool') || ''}${button('更多', 'ops-mailbox-related', '', 'more', 'aria-label="邮箱池更多操作" aria-haspopup="menu"')}</div></div><form class="online-tool-mail-filters" id="ops-mailbox-pool-search-form" onsubmit="return false"><input type="search" data-auto-search id="ops-mailbox-pool-search" name="ops-mailbox-pool-search" aria-label="搜索邮箱池" placeholder="搜索邮箱或备注">
-        ${select('ops-mailbox-filter-provider', [['', '全部类型'], ['google', '谷歌邮箱'], ['apple', '苹果云邮箱'], ['microsoft', '微软邮箱']]).replace('<select ', '<select aria-label="邮箱类型" ')}
-        ${select('ops-mailbox-filter-status', [['', '全部状态'], ['pending', '未绑定'], ['active', '可查询'], ['disabled', '已停用'], ['auth_failed', '授权失效'], ['expired', '查询码已过期'], ['review', '待核对']]).replace('<select ', '<select aria-label="邮箱状态" ')}
-        ${button('刷新', 'ops-mailbox-pool-reload', '', 'return')}</form><div data-mailbox-pool-editor></div><div data-mailbox-pool-issued role="status"></div><div class="design-async-region"><div data-mailbox-pool-status role="status" hidden></div><div data-mailbox-pool-list></div></div></div></section>` : ''}`,
+      </div>${button('清空', 'ops-tool-clear', '', '', 'data-field="ops-managed-query-code"')}<button type="submit" class="button primary">查询邮件</button></div></div><div class="design-async-region"><div id="ops-managed-query-progress" role="status" hidden></div><div id="ops-managed-query-results"></div></div></form></section>${manage ? `<section class="form-section" data-tool-panel id="ops-mailbox-pool"${pageMode ? '' : ' hidden'}><div class="form-section">${mailboxPoolToolbar(pageMode)}<div data-mailbox-pool-editor></div><div data-mailbox-pool-issued role="status"></div><div class="design-async-region"><div data-mailbox-pool-status role="status" hidden></div><div data-mailbox-pool-list></div></div></div></section>` : ''}`,
       '',
       pageMode ? [] : [['ops-mailbox-query-panel', '邮件查询'], ...(manage ? [['ops-mailbox-pool', '邮箱池管理']] : [])],
       pageMode && manage ? '' : `<div class="tool-query-actions">${pageMode ? button('邮箱查询', 'ops-mailbox-query-open', 'primary', 'search', 'aria-haspopup="dialog" aria-controls="drawer"') : ''}<a class="button" href="/mailbox-query" target="_blank" rel="noopener noreferrer">打开买家查询页</a></div>`
@@ -2762,6 +2843,7 @@
         `<section><strong>${esc(mailboxProviders[provider])}</strong>${mailboxCredentialHelp(provider)}</section>`).join('')}</div>`);
     bindToolDraft($('#ops-mailbox-pool-search-form'), 'mailbox-pool-search');
     const filters = $('#ops-mailbox-pool-search-form');
+    const releaseToolbar = pool && mountMailboxPoolToolbar(pool);
     filters?.addEventListener('input', () => {
       const snapshot = mailboxPoolSnapshots.get(pool);
       if (snapshot) paintManagedPool(pool, snapshot, 1);
@@ -2829,6 +2911,7 @@
       drawer.removeEventListener('close', clear);
       stop();
       visibility.disconnect();
+      releaseToolbar?.();
       document.removeEventListener('visibilitychange', update);
       mailUpdateControls.delete(form);
       finishManagedMailRead(form);
@@ -4082,6 +4165,13 @@
       const reset = (mode, ids, count, trigger, copyQuery = false) => delivery.reset('pool', mode, ids, count, trigger, {
         snapshot, copyQuery, done(result) { if (toolActive(panel)) paintManagedPool(panel, result); }
       });
+      if (action === 'ops-mailbox-pool-filter-menu') {
+        const field = document.getElementById(node.dataset.control);
+        if (field && panel.contains(field)) api.openToolbarFilterMenu(node, field, {
+          onChoose: () => panel.querySelector('[data-action="ops-mailbox-related"]').focus({ preventScroll: true })
+        });
+        return true;
+      }
       if (action === 'ops-mailbox-pool-reset-batch' && snapshot && delivery?.enabled())
         delivery.batchMenu(node, 'pool', snapshot.items.length, reset);
       if (action === 'ops-mailbox-pool-copy-query' && snapshot && delivery?.enabled()) reset('single', [id], 1, node, true);
@@ -4251,7 +4341,7 @@
       return true;
     }
     if (action === 'ops-mailbox-related') {
-      api.openActionMenu(node, `${button('查询码设置', 'ops-mailbox-pool-settings')}${button('查看谷歌邮箱库存', 'ops-go', '', 'mail', 'data-route="mailboxes/google"')}${button('提取邮箱', 'ops-go', '', 'database', 'data-route="workspace/mail-extract"')}${button('后台查询隐藏邮箱', 'ops-relay-query', '', 'search')}${button('打开买家查询页', 'ops-mailbox-buyer-page')}`, { label: '邮箱池更多操作' });
+      openMailboxPoolMenu(node);
       return true;
     }
     if (action === 'ops-relay-query') {

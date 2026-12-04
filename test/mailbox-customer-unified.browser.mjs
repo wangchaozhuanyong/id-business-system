@@ -1,3 +1,5 @@
+import { clickInventoryCommand } from './helpers/inventory-toolbar.mjs';
+import { clickMailboxCommand } from './helpers/mailbox-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -241,7 +243,7 @@ test('隐藏邮箱响应式工具栏、复制失败重试和邮箱池跨页批�
   await page.waitForFunction(() => window.fixtureCopiedText?.endsWith('\n账密后缀'));
   assert.equal(ordinary.length, 0, '复制账密没有重置查询码');
   await page.locator('input[type="checkbox"][data-select="inventory-module-assets"]').first().check();
-  await page.getByRole('button', { name: '复制所选邮箱及密码', exact: true }).click();
+  await clickInventoryCommand(page, 'inventory-copy-selected');
   await page.waitForFunction(() => {
     const copied = window.fixtureCopiedText || '';
     return copied.split('\t').length === 2 && !copied.includes('\n');
@@ -259,7 +261,7 @@ test('隐藏邮箱响应式工具栏、复制失败重试和邮箱池跨页批�
   await close(page);
   await poolPanel.getByRole('searchbox', { name: '搜索邮箱池' }).fill('copy-google');
   await microsoft.waitFor({ state: 'detached' });
-  await action(page, 'ops-mailbox-pool-reset-batch').click();
+  await clickMailboxCommand(page, '批量重置');
   await page.getByRole('menuitem', { name: '重置全部（2）', exact: true }).click();
   await confirm(page);
   await page.locator('#drawer[open]').getByText(/已重置 1 条.*已跳过 1 条/).waitFor();
@@ -267,7 +269,7 @@ test('隐藏邮箱响应式工具栏、复制失败重试和邮箱池跨页批�
   assert.equal(ordinary.at(-1).ids, undefined);
   await close(page);
   await poolPanel.getByRole('checkbox', { name: `选择 ${google.email}`, exact: true }).check();
-  await action(page, 'ops-mailbox-pool-reset-batch').click();
+  await clickMailboxCommand(page, '批量重置');
   await page.getByRole('menuitem', { name: '重置已选（1）', exact: true }).click();
   await confirm(page);
   await page.locator('#drawer[open]').getByText(/已重置 1 条.*已跳过 0 条/).waitFor();

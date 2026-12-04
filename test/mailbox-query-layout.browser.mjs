@@ -1,3 +1,4 @@
+import { clickMailboxCommand, selectMailboxFilter } from './helpers/mailbox-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
@@ -39,6 +40,27 @@ try {
     await page.locator('.mailbox-account').first().waitFor();
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     const pool = page.locator('#ops-mailbox-pool'), drawer = page.locator('#drawer');
+    const toolbar = pool.locator('.mailbox-pool-toolbar');
+    const more = toolbar.getByRole('button', { name: '邮箱池更多操作', exact: true });
+    const search = pool.getByRole('searchbox', { name: '搜索邮箱池' });
+    async function measureToolbar() {
+      const geometry = await toolbar.evaluate(bar => {
+        const bounds = bar.getBoundingClientRect();
+        const controls = [...bar.querySelectorAll('h3,summary,input,select,button')]
+          .filter(node => node.checkVisibility() && !node.closest('.title-description'));
+        const boxes = controls.map(node => node.getBoundingClientRect());
+        const centers = boxes.map(box => box.top + box.height / 2);
+        return {
+          centerSpread: Math.max(...centers) - Math.min(...centers),
+          contained: boxes.every(box => box.left >= bounds.left - 1 && box.right <= bounds.right + 1),
+          search: controls.some(node => node.id === 'ops-mailbox-pool-search'),
+          count: controls.length
+        };
+      });
+      assert(geometry.search && geometry.contained && geometry.centerSpread <= 2,
+        `${width}/${theme} 标题、说明、搜索及当前可见操作同排且可点击 ${JSON.stringify(geometry)}`);
+      return geometry;
+    }
     async function measure(state, scope = '#main') {
       await settle(page);
       const separation = await separatorSnapshot(page, scope);
@@ -75,17 +97,88 @@ try {
       await page.locator('#plugin-tool-host').screenshot({ path: `${output}/mailbox-panel-${width}-${theme}.png` });
     }
     assert.equal(await pool.locator('#mailbox-pool-help').isVisible(), false, '用途说明默认收起');
-    if (width === 2080) {
-      for (const selector of ['.mailbox-pool-toolbar', '#ops-mailbox-pool-search-form']) {
-        const centers = await pool.locator(selector).evaluate(el =>
-          [...el.querySelectorAll('.section-title-row,input,select,.button')]
-            .filter(node => node.checkVisibility())
-            .map(node => { const b = node.getBoundingClientRect(); return b.y + b.height / 2; }));
-        assert(Math.max(...centers) - Math.min(...centers) <= 1, '操作区和筛选区各自同排对齐');
+    const initial = await measureToolbar();
+    const title = toolbar.getByRole('heading', { name: '邮箱池', exact: true });
+    const help = toolbar.getByLabel('查看邮箱池说明', { exact: true });
+    assert(await title.isVisible() && await help.isVisible());
+    const offsets = () => search.evaluate(node => {
+      const panel = node.closest('#ops-mailbox-pool'), field = node.getBoundingClientRect();
+      return [field.top - panel.getBoundingClientRect().top,
+        panel.querySelector('[data-mailbox-pool-list]').getBoundingClientRect().top - field.bottom];
+    });
+    const beforeHelp = await offsets();
+    await help.press('Enter');
+    await toolbar.locator('#mailbox-pool-help').waitFor();
+    assert.deepEqual(await offsets(), beforeHelp, '查看说明不改变搜索与列表之间的位置');
+    await help.press('Escape');
+    await toolbar.locator('#mailbox-pool-help').waitFor({ state: 'hidden' });
+
+    // Every command has one visible entry and keeps its original destination.
+    await more.click();
+    const menu = page.getByRole('menu', { name: '邮箱池更多操作', exact: true });
+    const alwaysInMenu = ['查询码设置', '查看谷歌邮箱库存', '提取邮箱', '后台查询隐藏邮箱', '打开买家查询页'];
+    for (const name of alwaysInMenu) assert(await menu.getByRole('menuitem', { name, exact: true }).isVisible());
+    for (const select of await toolbar.locator('select').all()) {
+      const name = await select.getAttribute('aria-label') + ' · ' + await select.locator('option:checked').textContent();
+      assert.notEqual(await select.isVisible(), await menu.getByRole('menuitem', { name, exact: true }).isVisible(),
+        `${width}/${theme} 只将已折叠筛选放进更多 ${name}`);
+    }
+    for (const name of ['绑定邮箱', '邮箱查询', '批量导入', '复制设置', '批量重置', '刷新']) {
+      const inline = await toolbar.getByRole('button', { name, exact: true }).isVisible();
+      const folded = await menu.getByRole('menuitem', { name, exact: true }).isVisible();
+      assert.notEqual(inline, folded, `${width}/${theme} ${name} 可用且只有一个入口`);
+      if (width === 2080) assert(inline, '宽屏直接提供常用操作 ' + name);
+    }
+    const box = await menu.boundingBox();
+    assert(box.x >= 0 && box.x + box.width <= width + 1 && box.y >= 0 && box.y + box.height <= 1001);
+    await page.keyboard.press('Escape');
+    assert(await more.evaluate(node => node === document.activeElement));
+    if (width === 1024 && theme === 'light') {
+      const before = await toolbar.evaluate(node => node.clientWidth);
+      await page.locator('#nav-toggle').click();
+      await page.waitForFunction(w => document.querySelector('.mailbox-pool-toolbar').clientWidth > w + 80, before);
+      await settle(page);
+      assert((await measureToolbar()).count >= initial.count);
+      await page.locator('#nav-toggle').click();
+      await page.waitForFunction(w => document.querySelector('.mailbox-pool-toolbar').clientWidth <= w + 1, before);
+      await settle(page);
+      await measureToolbar();
+      await page.setViewportSize({ width, height: 600 });
+      await more.click();
+      await page.keyboard.press('End');
+      assert(await menu.getByRole('menuitem', { name: '打开买家查询页', exact: true }).evaluate(last => {
+        const box = last.getBoundingClientRect();
+        return document.activeElement === last && box.top >= 0 && box.bottom <= innerHeight;
+      }), '小电脑低窗口也能键盘抵达菜单末项');
+      await page.keyboard.press('Escape');
+      await page.setViewportSize({ width, height: 1000 });
+    }
+    if (width === 320 || width === 1024) {
+      const badge = more.locator('[data-mailbox-filter-count]');
+      async function checkCount() {
+        await settle(page);
+        const hidden = await toolbar.locator('select').evaluateAll(fields =>
+          fields.filter(field => field.value && !field.checkVisibility()).length);
+        assert.equal(await badge.isVisible(), hidden > 0);
+        if (hidden) assert.equal(await badge.textContent(), String(hidden));
       }
+      await selectMailboxFilter(page, 'provider', 'apple');
+      await pool.getByText('没有匹配的邮箱', { exact: true }).waitFor();
+      await checkCount();
+      await selectMailboxFilter(page, 'status', 'expired');
+      await checkCount();
+      await page.setViewportSize({ width: 2080, height: 1000 });
+      const provider = toolbar.getByRole('combobox', { name: '邮箱类型', exact: true });
+      await provider.waitFor();
+      assert.equal(await provider.inputValue(), 'apple', '从菜单切换到宽屏后保留条件');
+      await checkCount();
+      await provider.selectOption('');
+      await selectMailboxFilter(page, 'status', '');
+      await page.setViewportSize({ width, height: 1000 });
+      await settle(page);
     }
     await pool.getByRole('searchbox', { name: '搜索邮箱池' }).fill('layout-0');
-    await pool.getByRole('button', { name: '邮箱查询', exact: true }).click();
+    await clickMailboxCommand(page, '邮箱查询');
     await drawer.getByRole('heading', { name: '邮箱查询', exact: true }).waitFor();
     assert.equal(await page.locator('#ops-managed-mail-query').count(), 1);
     assert(page.url().endsWith('#/plugins/mailboxes'));
@@ -110,7 +203,7 @@ try {
     await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
     await drawer.waitFor({ state: 'hidden' });
     assert.equal(await pool.getByRole('searchbox', { name: '搜索邮箱池' }).inputValue(), 'layout-0');
-    await pool.getByRole('button', { name: '邮箱查询', exact: true }).click();
+    await clickMailboxCommand(page, '邮箱查询');
     assert.equal(await drawer.locator('#ops-managed-query-limit').inputValue(), '8', '普通查询选项保留');
     assert.equal(await drawer.locator('#ops-managed-query-code').inputValue(), '', '查询码不保留');
     assert.equal(await drawer.getByText('合成查询结果', { exact: true }).count(), 0, '邮件正文不保留');

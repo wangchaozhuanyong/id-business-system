@@ -1,3 +1,4 @@
+import { clickInventoryCommand, selectInventoryView } from './helpers/inventory-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
@@ -54,7 +55,7 @@ async function fixture(browser, width, rows = []) {
   await page.goto(origin + route);
   const main = page.locator('#main'), drawer = page.locator('#drawer'), confirm = page.locator('#confirm-dialog');
   await page.locator('#main[data-layout-route="mailboxes/microsoft"]').waitFor();
-  await main.getByRole('tab', { name: /未使用/ }).waitFor();
+  await main.locator('#inventory-list-query').waitFor();
   return { context, page, main, drawer, confirm, requests, errors, actions,
     snapshot: () => data, failSaves: (fail) => { unavailable = fail; } };
 }
@@ -118,11 +119,11 @@ test('微软库存录入、失败重试、回读、编辑、关联、状态及�
   await row.getByRole('button', { name: '更多操作' }).click();
   await page.getByRole('menuitem', { name: '移入解封中' }).click();
   await accept();
-  await main.getByRole('tab', { name: /解封中/ }).click();
+  await selectInventoryView(page, 'unlocking');
   await main.getByRole('button', { name: address, exact: true }).waitFor();
   assert.equal(stock().health, 'unlocking');
 
-  await main.getByRole('button', { name: '批量导入' }).click();
+  await clickInventoryCommand(page, 'inventory-import');
   const csv = drawer.locator('#inventory-import-content');
   const preview = () => drawer.getByRole('button', { name: '预览资料', exact: true }).click();
   const importButton = drawer.getByRole('button', { name: '确认导入', exact: true });
@@ -148,7 +149,7 @@ test('微软库存录入、失败重试、回读、编辑、关联、状态及�
   assert.equal(imported.microsoftSecurity.recoveryMailboxId, recovery.id);
   assert.deepEqual(actions, ['inventory_create', 'inventory_edit', 'inventory_health_change', 'inventory_import']);
   assert.doesNotMatch(JSON.stringify(f.snapshot().importRecords), /FIXTURESEED|fixture quoted password/);
-  await main.getByRole('tab', { name: '导入记录' }).click();
+  await selectInventoryView(page, 'imports');
   await main.getByRole('button', { name: '详情', exact: true }).click();
   assert.match(await drawer.innerText(), /import-ms@example\.test/);
   await close();
@@ -276,7 +277,7 @@ test('GPT 保存微软来源邮箱后，库存计数和两侧详情随保存回�
     mailboxUsage: 'available', status: '正常', inventoryState: 'available', microsoftSecurity: security };
   const f = await fixture(browser, 1440, [mailbox]);
   const { page, main, drawer } = f;
-  await main.getByRole('tab', { name: /未使用\s*1$/ }).waitFor();
+  await main.locator('[data-action="inventory-tab"][data-tab="available"] .tab-count').filter({ hasText: /^1$/ }).waitFor({ state: 'attached' });
   await page.evaluate(() => window.IDDesignAPI.go('accounts/gpt'));
   await main.getByRole('button', { name: '新增账号', exact: true }).click();
   await drawer.locator('#inventory-sourceMailboxId').selectOption(mailbox.id);
@@ -297,8 +298,9 @@ test('GPT 保存微软来源邮箱后，库存计数和两侧详情随保存回�
   assert.equal(await drawer.getByLabel('邮箱类型', { exact: true }).isDisabled(), true);
   await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
   await page.evaluate(() => window.IDDesignAPI.go('mailboxes/microsoft'));
-  await main.getByRole('tab', { name: /已使用\s*1$/ }).click();
-  await main.getByRole('tab', { name: /未使用\s*0$/ }).waitFor();
+  await main.locator('[data-action="inventory-tab"][data-tab="used"] .tab-count').filter({ hasText: /^1$/ }).waitFor({ state: 'attached' });
+  await selectInventoryView(page, 'used');
+  await main.locator('[data-action="inventory-tab"][data-tab="available"] .tab-count').filter({ hasText: /^0$/ }).waitFor({ state: 'attached' });
   const row = main.locator('tr[data-row-id="ms-source"]');
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   assert.equal(await drawer.getByLabel('使用状态', { exact: true }).inputValue(), '已使用');

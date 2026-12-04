@@ -8,6 +8,7 @@ import { createOrderExpenseHandler } from '../server/finance/expense-receipts.mj
 import { describeWriteOperation } from '../server/write-operation.mjs';
 import { localBusinessRequest } from './helpers/local-business-request.mjs';
 import { interceptDesign, origin, separatorSnapshot, toggleDesignTheme } from './helpers/offline-design.mjs';
+import { clickInventoryCommand, selectInventoryView } from './helpers/inventory-toolbar.mjs';
 
 const actor = { id: 'browser-admin', name: '合成管理员', role: 'admin' };
 const base = origin + '/api/local/';
@@ -108,7 +109,7 @@ test('导入批次可逐条归档，手机和桌面都能从原归档恢复，�
       await dialog.getByText(mailbox.email, { exact: true }).waitFor();
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
-      await main.getByRole('tab', { name: '导入记录' }).click();
+      await selectInventoryView(page, 'imports');
       await main.locator('[data-action="inventory-import-detail"]').click();
       await dialog.getByRole('button', { name: '核对归档' }).click();
       await dialog.getByText(mailbox.email, { exact: true }).waitFor();
@@ -124,9 +125,9 @@ test('导入批次可逐条归档，手机和桌面都能从原归档恢复，�
       await dialog.waitFor({ state: 'hidden' });
       await page.goto(origin + '/#/customers/list');
       await page.goto(origin + '/#/mailboxes/google');
-      if (width === 1440) await main.getByRole('button', { name: /待核对归档/ }).click();
+      if (width === 1440) await clickInventoryCommand(page, 'inventory-archive-pending');
       else {
-        await main.getByRole('tab', { name: '导入记录' }).click();
+        await selectInventoryView(page, 'imports');
         await main.locator('[data-action="inventory-import-detail"]').click();
       }
       await dialog.getByRole('button', { name: '核对上次归档' }).click();

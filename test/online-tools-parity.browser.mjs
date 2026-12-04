@@ -1,3 +1,4 @@
+import { clickMailboxCommand } from './helpers/mailbox-toolbar.mjs';
 import { pathToFileURL } from 'node:url';
 const playwright = await import(
   process.env.ID_RECHARGE_QA_PLAYWRIGHT
@@ -148,8 +149,7 @@ try {
 
       for (const name of ['计算 2FA 验证码', '抖音解析', '邮箱查询与邮箱池']) {
         const pool = page.locator('#ops-mailbox-pool');
-        const bindMailbox = pool.locator('.mailbox-pool-actions').getByRole('button', { name: '绑定邮箱', exact: true });
-        const openMail = () => pool.getByRole('button', { name: '邮箱查询', exact: true }).click();
+        const openMail = () => clickMailboxCommand(page, '邮箱查询');
         if (name === '邮箱查询与邮箱池') {
           assert.equal(await drawer.getByRole('button', { name, exact: true }).count(), 0);
           await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
@@ -339,7 +339,7 @@ try {
           assert.deepEqual(await search.boundingBox(), searchBox);
           await heading.locator('summary').press('Escape');
           assert(!(await heading.locator('details').getAttribute('open')));
-          await bindMailbox.click();
+          await clickMailboxCommand(page, '绑定邮箱');
           await page.locator('#ops-managed-email').fill('draft@example.test');
           {
             // Field instructions now use the shared, body-level help popover.
@@ -368,7 +368,7 @@ try {
           );
           await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
           rows = 24;
-          await pool.getByRole('button', { name: '刷新', exact: true }).click();
+          await clickMailboxCommand(page, '刷新');
           await pool.getByText('合成验收-23@example.test', { exact: true }).waitFor();
           await pool
             .locator('[data-mailbox-code]')
@@ -415,7 +415,7 @@ try {
           assert.equal(await query.locator('#ops-managed-query-code').inputValue(), '');
           assert.equal(await query.locator('#ops-managed-query-results').innerText(), '');
           await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();
-          await bindMailbox.click();
+          await clickMailboxCommand(page, '绑定邮箱');
           assert.equal(await page.locator('#ops-managed-email').inputValue(), 'draft@example.test');
           assert.equal(await page.locator('#ops-managed-app-password').inputValue(), '');
           await drawer.getByRole('button', { name: '关闭抽屉', exact: true }).click();

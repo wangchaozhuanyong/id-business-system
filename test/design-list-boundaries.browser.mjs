@@ -40,7 +40,7 @@ async function emptyTableCenter(viewport) {
   });
 }
 
-test('dense lists retain pagination and drawer controls within their visible boundaries', { timeout: 120_000 }, async t => {
+test('dense lists retain pagination and drawer controls within their visible boundaries', async t => {
   assert(process.env.ID_RECHARGE_QA_PLAYWRIGHT, '请指定已有 Playwright 模块入口');
   const module = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
   const { chromium } = module.default || module;
@@ -66,7 +66,7 @@ test('dense lists retain pagination and drawer controls within their visible bou
   const inventoryRoutes = ['mailboxes/google', 'mailboxes/microsoft', 'accounts/gpt', 'accounts/claude', 'accounts/gemini', 'accounts/grok'];
   const routes = ['customers/list', 'customers/tenants', ...inventoryRoutes, 'accounts/apple-balances', 'orders/gpt', 'orders/claude'];
   for (const width of [1440, 768, 390, 320]) for (const dark of [false, true]) {
-    await t.test(`${width}px ${dark ? 'dark' : 'light'}`, async () => {
+    await t.test(`${width}px ${dark ? 'dark' : 'light'}`, { timeout: 60_000 }, async () => {
       const page = await browser.newPage({ viewport: { width, height: 900 } });
       if (offline) await interceptDesign(page.context(), { localFixtures: fixture });
       page.setDefaultTimeout(6000);
@@ -89,13 +89,15 @@ test('dense lists retain pagination and drawer controls within their visible bou
           const r = x.getBoundingClientRect(); return r.left < outer.left || r.right > outer.right;
         }).map(x => x.getAttribute('aria-label') || x.textContent.trim());
         const viewport = document.querySelector('#main .table-viewport');
-        const filters = document.querySelector('#main #inventory-list-query')?.closest('.toolbar');
+        const filters = document.querySelector('#main :is(#inventory-list-query, #apple-list-search)')?.closest('.toolbar');
         const inventoryGaps = filters && viewport ? (() => {
-          const boxes = [...filters.querySelectorAll('input, select, button')]
-            .filter(control => control.checkVisibility()).map(control => control.getBoundingClientRect());
+          const compact = filters.closest('.inventory-list-controls[data-compact]');
+          const boxes = [...(compact || filters).querySelectorAll('input, select, button')]
+            .filter(control => control.checkVisibility() && !control.closest('.tabs')).map(control => control.getBoundingClientRect());
+          const bounds = compact?.getBoundingClientRect();
           return {
-            top: Math.min(...boxes.map(box => box.top)) - filters.previousElementSibling.getBoundingClientRect().bottom,
-            bottom: viewport.getBoundingClientRect().top - Math.max(...boxes.map(box => box.bottom))
+            top: Math.min(...boxes.map(box => box.top)) - (bounds?.top ?? filters.previousElementSibling.getBoundingClientRect().bottom),
+            bottom: (bounds?.bottom ?? viewport.getBoundingClientRect().top) - Math.max(...boxes.map(box => box.bottom))
           };
         })() : null;
         return { outerWidth: outer.width, controlsWidth: bounds.width, controlsOutside: bounds.left < outer.left || bounds.right > outer.right,
@@ -116,6 +118,26 @@ test('dense lists retain pagination and drawer controls within their visible bou
           await page.locator(`#main[data-layout-route="${route}"]`).waitFor();
           await page.locator('#main tr[data-row-id]').first().waitFor();
           await settle();
+          if (inventoryRoutes.includes(route) || route === 'accounts/apple-balances') {
+            const region = page.locator(`[data-page-region="${route}"]`);
+            assert.equal(await region.locator('.summary-strip').count(), 0, route);
+            const panel = region.locator(':scope > .panel').first();
+            assert(await panel.evaluate(node => Math.abs(node.getBoundingClientRect().top - node.parentElement.getBoundingClientRect().top) <= 1),
+              `${route} 的列表面板应紧贴内容区顶部`);
+            const activeTab = panel.locator('.content-toolbar [role="tab"][aria-selected="true"]');
+            const viewSelect = panel.locator('#inventory-view-tab');
+            if (await viewSelect.isVisible()) {
+              assert.equal(await viewSelect.inputValue(), await activeTab.getAttribute('data-tab'), route);
+              assert.equal((await viewSelect.locator('option:checked').innerText()).replace(/\s+/g, ''),
+                (await activeTab.textContent()).replace(/\s+/g, ''), route + ' 分类下拉保留视图名称和数量');
+            } else {
+              assert(await activeTab.locator('.tab-count').isVisible(), route);
+              if (width > 900 && route.startsWith('mailboxes/')) {
+                assert(await panel.getByRole('tablist').evaluate(tabs => tabs.scrollWidth <= tabs.clientWidth + 1),
+                  route + ' 展开的库存页签均可见');
+              }
+            }
+          }
           if (route === 'customers/list') {
             const title = await page.locator('.topbar-page-title h1').evaluate(n => ({ height: n.getBoundingClientRect().height, line: parseFloat(getComputedStyle(n).lineHeight) }));
             assert(title.height <= title.line + 1, '短页面标题不应被右侧按钮挤成两行');
@@ -206,7 +228,7 @@ test('dense lists retain pagination and drawer controls within their visible bou
             await search.fill('');
             await page.locator('#main tr[data-row-id]').first().waitFor();
           }
-          if (inventoryRoutes.includes(route)) for (const [state, layout] of Object.entries({ first, last, empty })) {
+          if (inventoryRoutes.includes(route) || route === 'accounts/apple-balances') for (const [state, layout] of Object.entries({ first, last, empty })) {
             const gaps = layout?.inventoryGaps;
             assert(gaps && Math.abs(gaps.top - 12) <= 1 && Math.abs(gaps.bottom - 12) <= 1,
               `${route}/${state} 库存工具栏实际留白应为上下各 12px，实测 ${JSON.stringify(gaps)}`);

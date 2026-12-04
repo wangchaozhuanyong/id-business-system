@@ -8,6 +8,7 @@ import { checkAppleLedger, checkStockDeliveries } from '../server/local-business
 import { checkAppleOrder } from '../server/order-policy.mjs';
 import { personalOrderError, preparePersonalInventory } from '../server/personal-subscriptions.mjs';
 import { chooseOrderCustomer } from './helpers/order-customer.mjs';
+import { clickInventoryCommand } from './helpers/inventory-toolbar.mjs';
 import { interceptDesign, origin, separatorSnapshot, settle, toggleDesignTheme } from './helpers/offline-design.mjs';
 
 const { chromium } = await import(process.env.ID_RECHARGE_QA_PLAYWRIGHT
@@ -275,8 +276,11 @@ test('Grok 手机录单保留 X 标识、卡序列号、草稿和失败重试', 
   assert.deepEqual(accepted, [['commerce']]);
   await page.locator('#toast').filter({ hasText: '订单提交成功' }).waitFor();
   await go(page, 'orders/grok');
-  await page.locator('#commerce-order-filter-plan').selectOption(order.plan);
-  await page.locator('#commerce-order-filter-payment').selectOption('已付款');
+  for (const [filter, value] of [['套餐', order.plan], ['付款', '已付款']]) {
+    await page.locator('.order-list-more').click();
+    await page.getByRole('menuitem', { name: new RegExp('^' + filter + ' · ') }).click();
+    await page.getByRole('menuitem', { name: value, exact: true }).click();
+  }
   await page.locator('#commerce-search').fill('@FIXTURE_GROK');
   await page.locator('#main [data-action="commerce-order-detail"][data-id="' + order.id + '"]').first().waitFor();
   await page.locator('#main [data-action="commerce-order-detail"][data-id="' + order.id + '"]').first().click();
@@ -415,7 +419,7 @@ test('Grok X 账号批量预检、提取和按标识归还保留原批次', { ti
   t.after(() => browser.close());
   const { page, fixture, errors, requests } = await offline(browser);
   await go(page, 'accounts/grok');
-  await page.locator('#main [data-action="inventory-import"]').click();
+  await clickInventoryCommand(page, 'inventory-import');
   const form = page.locator('#drawer #inventory-import-form');
   const csv = 'X账号,账号登录方式,X绑定状态,平台账号编号,2FA密钥\n@fixture_stock,X 登录,已绑定,synthetic-platform-11,fixture-not-a-secret';
   await form.locator('#inventory-import-content').fill(csv + '\n@fixture_stock,X 登录,已绑定,,');
