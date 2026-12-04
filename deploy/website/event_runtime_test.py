@@ -14,6 +14,7 @@ import build_event_runtime
 import event_gateway
 import event_prerequisites
 import inspect_event_checkpoint
+import readonly_diagnostics
 import remote
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -228,6 +229,13 @@ class EventReleaseTests(unittest.TestCase):
                 artifact = Path(directory) / '.runtime/website-release' / ('independent-event-runtime-' + 'a' * 40 + '.tar.gz')
                 digests.append(hashlib.sha256(artifact.read_bytes()).hexdigest())
         self.assertEqual(digests[0], digests[1])
+
+    def test_readonly_diagnostics_embeds_checkpoint_inspector_and_event_logs(self):
+        rendered = readonly_diagnostics.render_shell("task-123")
+        self.assertIn("grep -E 'recharge_event_subscriber|order-sync'", rendered)
+        self.assertIn("recharge-events.checkpoint.json", rendered)
+        self.assertIn('grep -E "task-123"', rendered)
+        self.assertNotIn("__INSPECT_CHECKPOINT_B64__", rendered)
 
 
 if __name__ == '__main__':
