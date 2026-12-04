@@ -7,11 +7,13 @@ import { createNativeRechargeRouting, DEFAULT_PLAN_ROUTES, parseExitTrace,
 import { normalizeRechargeProxyInput } from './proxy-input.mjs';
 
 function fixture({ rows = [], countries = ['PH'], onProbe, onVerify, onUsage, onPolicy, onObservation,
-  measure, now, failures = [], types = [] } = {}) {
+  measure, now, failures = [], types = [], seedStats = [], stickyVerification = false } = {}) {
   let version = 1;
   let plans = { ...DEFAULT_PLAN_ROUTES };
   const audit = [];
   const checks = new Map();
+  const stats = new Map(seedStats.map(([id, value]) =>
+    [id, { success: 0, fail: 0, consecutive: 0, grade: '', failCode: '', ...value }]));
   const labelAudit = [];
   const calls = [];
   const warnings = [];
@@ -27,6 +29,11 @@ function fixture({ rows = [], countries = ['PH'], onProbe, onVerify, onUsage, on
         return [{ version, plans_json: plans, audit_json: audit }];
       }
       if (sql.includes('FROM id_recharge_proxy_checks')) { fail('history-read'); return [...checks.values()]; }
+      if (sql.includes('FROM id_recharge_proxy_stats')) {
+        fail('stats-read');
+        return [...stats.values()].map((entry, index) => ({ proxy_id: [...stats.keys()][index],
+          success_count: entry.success, fail_count: entry.fail, consecutive_fail: entry.consecutive }));
+      }
       if (sql.startsWith('SELECT p.id, c.config_value')) {
         fail('type-read');
         return rows.filter(row => proxyTypes.has(row.id)).map(row => ({ id: row.id, proxy_type: proxyTypes.get(row.id) }));
@@ -52,6 +59,14 @@ function fixture({ rows = [], countries = ['PH'], onProbe, onVerify, onUsage, on
         await onObservation?.({ proxyId: proxy_id, status: check_status });
         checks.set(proxy_id, { proxy_id, config_hash, country_code, exit_ip, check_status,
           check_source, latency_ms, checked_ms });
+        return { affectedRows: 1 };
+      }
+      if (sql.startsWith('INSERT INTO id_recharge_proxy_stats')) {
+        fail('stats-write');
+        const [proxy_id, success, failure, , grade, failCode] = values;
+        const current = stats.get(proxy_id) ?? { success: 0, fail: 0, consecutive: 0, grade: '', failCode: '' };
+        stats.set(proxy_id, { success: current.success + Number(success), fail: current.fail + Number(failure),
+          consecutive: Number(success) ? 0 : current.consecutive + 1, grade, failCode });
         return { affectedRows: 1 };
       }
       if (sql.startsWith('UPDATE id_recharge_route_config')) {
@@ -107,16 +122,18 @@ function fixture({ rows = [], countries = ['PH'], onProbe, onVerify, onUsage, on
       return result;
     }
   };
-  const routing = createNativeRechargeRouting({ store, now, chooseOrder: rows => rows,
+  // Injected probes sit behind no real gateway, so stickiness cannot be observed
+  // by default; the sticky cases below opt in explicitly.
+  const routing = createNativeRechargeRouting({ store, now, chooseOrder: rows => rows, stickyVerification,
     onWarning(message) { warnings.push(message); fail('warning'); },
     onStart(message) { starts.push(message); fail('start-log'); },
     substituteSession(raw) {
       return raw.replace(/\{session\}/gi, () => 'synthetic-sticky-' + ++substitutions);
     },
-    async probe(proxy, timeout) {
+    async probe(proxy, timeout, options) {
       calls.push(['probe', proxy]);
       await onProbe?.({ rows, routing });
-      if (measure) return measure(proxy, timeout);
+      if (measure) return measure(proxy, timeout, options);
       const countryCode = countries.length > 1 ? countries.shift() : countries[0];
       if (countryCode === 'error') throw new Error('socks5://private-user:private-password@private-host');
       return { ip: '8.8.8.8', countryCode, latencyMs: 12, source: 'Cloudflare trace' };
@@ -130,7 +147,7 @@ function fixture({ rows = [], countries = ['PH'], onProbe, onVerify, onUsage, on
     });
     return response;
   };
-  return { routing, calls, rows, checks, warnings, starts, labelAudit, request, substitutions: () => substitutions };
+  return { routing, calls, rows, checks, stats, warnings, starts, labelAudit, request, substitutions: () => substitutions };
 }
 const proxy = (id, enabled = 1, label = null) => ({ id, is_active: enabled, label_country_code: label,
   proxy_url: 'socks5://synthetic-{session}:synthetic-secret@proxy.example.test:' + (1000 + id) });
@@ -563,12 +580,14 @@ test('each new native outer attempt selects a fresh sticky route in the accepted
 test('migration is additive and idempotent without touching upstream payment tables', async () => {
   const sql = [];
   await migrateRechargeRouting({ async query(statement) { sql.push(statement); } });
-  assert.equal(sql.length, 4);
+  assert.equal(sql.length, 5);
   assert.match(sql[0], /^CREATE TABLE IF NOT EXISTS id_recharge_route_config/);
   assert.match(sql[1], /^CREATE TABLE IF NOT EXISTS id_recharge_proxy_checks/);
   assert.match(sql[2], /^CREATE TABLE IF NOT EXISTS id_recharge_proxy_country_labels/);
   assert.match(sql[2], /FOREIGN KEY \(proxy_id\) REFERENCES proxy_assets \(id\) ON DELETE CASCADE/);
   assert.match(sql[3], /^INSERT IGNORE INTO id_recharge_route_config/);
+  assert.match(sql[4], /^CREATE TABLE IF NOT EXISTS id_recharge_proxy_stats/);
+  assert.match(sql[4], /FOREIGN KEY \(proxy_id\) REFERENCES proxy_assets \(id\) ON DELETE CASCADE/);
   assert.ok(sql.every(statement => !/^(?:DROP|ALTER|DELETE|TRUNCATE)\b/.test(statement)));
 });
 
@@ -779,4 +798,91 @@ test('manual ticket configuration recheck catches plan, provider credential, typ
     if (field === 'policy') await f.routing.savePolicy({ version: 1, plans: { ...DEFAULT_PLAN_ROUTES, plus: 'EG' } }, 'fixture');
     await assert.rejects(f.routing.validateManual(selected), /已变更/);
   }
+});
+
+test('a challenged ChatGPT edge downgrades the pick to the CF trace instead of failing it', async () => {
+  const f = fixture({ rows: [proxy(1, 1, 'PH')], measure(_url, _timeout, options) {
+    if (options?.endpoint === 'chatgpt') throw Object.assign(new Error('challenge'), { code: 'probe_challenged' });
+    return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: 40, endpoint: 'cloudflare' };
+  } });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 1);
+  assert.equal(route.endpoint, 'cloudflare');
+  assert.equal(route.grade, 'B');
+  assert.equal(f.calls.filter(call => call[0] === 'probe').length, 2);
+});
+
+test('a slow line that answers the ChatGPT edge outranks a fast line that only reached the CF trace', async () => {
+  const f = fixture({ rows: [proxy(1, 1, 'PH'), proxy(2, 1, 'PH')], measure(_url, _timeout, options) {
+    const id = Number(new URL(_url).port) - 1000;
+    if (id === 1 && options?.endpoint === 'chatgpt')
+      throw Object.assign(new Error('challenge'), { code: 'probe_challenged' });
+    if (id === 1) return { ip: '1.1.1.1', countryCode: 'PH', latencyMs: 10, endpoint: 'cloudflare' };
+    return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: 400, endpoint: 'chatgpt', http: 'http/2' };
+  } });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 2);
+  assert.equal(route.grade, 'A');
+});
+
+test('two probes of the same gateway returning different exits disqualify the line', async () => {
+  let probes = 0;
+  const f = fixture({ rows: [proxy(1, 1, 'PH')], stickyVerification: true, measure() {
+    probes++;
+    return { ip: probes === 1 ? '8.8.8.8' : '1.1.1.1', countryCode: 'PH', latencyMs: 10,
+      endpoint: 'chatgpt', http: 'http/2' };
+  } });
+  await assert.rejects(f.routing.resolve('plus'), /未找到已核验/);
+  assert.equal(f.stats.get(1).failCode, 'sticky_failed');
+  assert.ok(!f.calls.some(call => call[0] === 'usage'));
+});
+
+test('a line that holds the same exit across both probes is accepted as a single primary', async () => {
+  const f = fixture({ rows: [proxy(1, 1, 'PH')], stickyVerification: true, measure() {
+    return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: 10, endpoint: 'chatgpt', http: 'http/2' };
+  } });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 1);
+  assert.equal(route.grade, 'A');
+  assert.equal(f.calls.filter(call => call[0] === 'probe').length, 2);
+});
+
+test('selection probes one bounded window and stops once a primary and two backups qualify', async () => {
+  const f = fixture({ rows: Array.from({ length: 12 }, (_, index) => proxy(index + 1, 1, 'PH')),
+    measure: () => ({ ip: '8.8.8.8', countryCode: 'PH', latencyMs: 10 }) });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 1);
+  const probes = f.calls.filter(call => call[0] === 'probe').length;
+  assert.ok(probes >= 3 && probes <= 5, 'probes=' + probes);
+});
+
+test('a pool where the whole window fails stops after the bounded batches', async () => {
+  const f = fixture({ rows: Array.from({ length: 12 }, (_, index) => proxy(index + 1, 1, 'PH')),
+    countries: ['JP'] });
+  await assert.rejects(f.routing.resolve('plus'), /未找到已核验/);
+  assert.equal(f.calls.filter(call => call[0] === 'probe').length, 10);
+});
+
+test('measured success rate breaks a tie between two equally graded lines', async () => {
+  const f = fixture({ rows: [proxy(1, 1, 'PH'), proxy(2, 1, 'PH')],
+    seedStats: [[1, { success: 1, fail: 9 }], [2, { success: 9, fail: 1 }]],
+    measure: () => ({ ip: '8.8.8.8', countryCode: 'PH', latencyMs: 10 }) });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 2);
+});
+
+test('the line that just failed is excluded from the next outer attempt', async () => {
+  const f = fixture({ rows: [proxy(1, 1, 'PH'), proxy(2, 1, 'PH')] });
+  const first = await f.routing.resolve('plus');
+  const second = await f.routing.nextAttempt(first);
+  assert.equal(second.region, first.region);
+  assert.notEqual(second.proxyId, first.proxyId);
+});
+
+test('the trace parser keeps the endpoint, edge and protocol it measured', () => {
+  const body = 'ip=8.8.8.8\nloc=PH\ncolo=MNL\nhttp=http/2\nwarp=off\n';
+  assert.deepEqual(parseExitTrace(body, 'chatgpt'), { ip: '8.8.8.8', countryCode: 'PH',
+    source: 'Cloudflare trace', endpoint: 'chatgpt', colo: 'MNL', http: 'http/2', warp: 'off' });
+  assert.equal(parseExitTrace(body).endpoint, 'cloudflare');
+  assert.throws(() => parseExitTrace('<html>challenge</html>', 'chatgpt'));
 });
