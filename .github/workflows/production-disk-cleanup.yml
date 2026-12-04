@@ -7,6 +7,29 @@ on:
         description: 仅生成只读磁盘与受保护引用报告，不执行悬空镜像与旧日志清理
         default: false
         type: boolean
+      audit_scope:
+        description: 报告范围（summary 概览；images 全部未引用镜像；releases 全部发布目录；misc 备份/审计/截图明细）
+        default: summary
+        type: choice
+        options:
+          - summary
+          - images
+          - releases
+          - misc
+      clean_build_cache:
+        description: 清理全部未使用的 Docker Build Cache（仅显式勾选时执行）
+        default: false
+        type: boolean
+      remove_unreferenced_images_manifest_sha256:
+        description: 精确确认的未引用旧镜像清单 SHA-256（须先由 audit_scope=images 生成，留空不删）
+        required: false
+        default: ''
+        type: string
+      clean_release_staging_manifest_sha256:
+        description: 精确确认的已完成旧发布冗余制品清单 SHA-256（仅清 native-build 与 manual-image tar，留空不删）
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: independent-production-website-release
@@ -19,7 +42,7 @@ jobs:
   cleanup:
     if: github.repository == 'wangchaozhuanyong/id-business-system' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     permissions:
       contents: read
       id-token: write
@@ -44,4 +67,8 @@ jobs:
       - name: Report and safely reclaim disk space
         env:
           DISK_REPORT_ONLY: ${{ inputs.report_only }}
+          DISK_AUDIT_SCOPE: ${{ inputs.audit_scope }}
+          DISK_CLEAN_BUILD_CACHE: ${{ inputs.clean_build_cache }}
+          DISK_REMOVE_IMAGES_MANIFEST: ${{ inputs.remove_unreferenced_images_manifest_sha256 }}
+          DISK_CLEAN_STAGING_MANIFEST: ${{ inputs.clean_release_staging_manifest_sha256 }}
         run: python3 -B deploy/website/disk_cleanup.py
