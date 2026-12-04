@@ -31,9 +31,11 @@ before(async () => {
   beforeApproval = join(fixture, 'before-payment-approval');
   await mkdir(beforeApproval);
   for (const name of ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js',
-    'payment-retry.js', 'stripe-payment.js', 'chatgpt.js'])
+    'payment-retry.js', 'stripe-payment.js', 'chatgpt.js', 'pricing-checkout.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
-  // prepared 已含会话、设备指纹、建单诊断、提交等待、结账提速、API 页面建单补丁；按相反顺序逐层逆向。
+  // prepared 已含全部补丁；从链尾往前逆向，才能得到各批次的输入。
+  const proTierPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/pro-tier/upstream-pro-tier.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', proTierPatch], { cwd: beforeApproval });
   const checkoutProbePatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/checkout-probe/upstream-checkout-probe.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', checkoutProbePatch], { cwd: beforeApproval });
   const deviceProfilePatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/device-profile/upstream-device-profile.patch', import.meta.url));

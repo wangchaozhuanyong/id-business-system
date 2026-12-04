@@ -1,0 +1,25 @@
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+index a2a0fc6..0cc9853 100644
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -819,7 +819,19 @@ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
+         throw new Error('结账页未显示 ChatGPT Pro，已停止开通');
+     });
+     const amounts = page.getByRole('radio').filter({ hasText: new RegExp(moneyPattern(currency), 'i') });
+-    const group = await requireVisibleOne(page.getByRole('radiogroup').filter({ has: amounts }), '结账页的 Pro 档位选择器');
++    // 结账页的 Pro 档位组会随文案改版变化：先按金额定位，再按档位名，最后在页面只有
++    // 一个可见组时直接采用。仍要求唯一命中，避免点错档位。
++    let group = null;
++    const tierPattern = new RegExp('^' + String(tier).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i');
++    for (const candidate of [
++        page.getByRole('radiogroup').filter({ has: amounts }),
++        page.getByRole('radiogroup').filter({ has: page.getByRole('radio', { name: tierPattern }) }),
++        page.getByRole('radiogroup'),
++    ]) {
++        const visible = candidate.filter({ visible: true });
++        if (await visible.count() === 1) { group = visible; break; }
++    }
++    if (!group) throw new Error('无法唯一确认结账页的 Pro 档位选择器，已停止开通');
+     const selected = await requireVisibleOne(group.getByRole('radio', { checked: true }), '结账页已选中的 Pro 档位');
+     if (amount === 0) {
+         console.log(`✅ [步骤] 已核对 Pro ${tier} 结账档位（0 元试用，继续开通）`);
