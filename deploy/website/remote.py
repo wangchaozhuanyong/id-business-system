@@ -1013,7 +1013,11 @@ def stage(plan, release):
         expected_names.update((f"independent-manual-runtime-{sha}.tar.gz", f"independent-manual-image-{sha}.tar.gz"))
     require(set(plan["artifacts"]) == expected_names, "invalid_artifact_names")
     scope = require_asset_digest(plan, plan["artifacts"][assets_name]["sha256"])
-    require(not release.exists(), "release_directory_already_exists_inspect_before_retry")
+    if release.exists():
+        # 没有回执的发布目录是失败尝试的残留，可以安全重建；有回执说明发布已生效，必须人工检查。
+        require(not (release / "operations/release.receipt.json").exists(),
+                "release_directory_already_exists_inspect_before_retry")
+        shutil.rmtree(release)
     release.mkdir(mode=0o755)
     artifacts = release / "artifacts"
     artifacts.mkdir(mode=0o700)
