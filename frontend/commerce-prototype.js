@@ -4691,36 +4691,43 @@
     return { entered, values, match, profile, selection, staleEdit, customer, changes, decision, canSeparate, choice, hasContact };
   }
   function customerDifferenceHtml(customer, changes, updating) {
-    return Object.entries(changes).map(([key, next]) => '<dl class="order-customer-difference">' +
+    const rows = Object.entries(changes);
+    if (!rows.length) return '';
+    return '<div class="order-customer-differences">' + rows.map(([key, next]) => '<dl class="order-customer-difference">' +
       '<div><dt>档案' + E(inlineLabel(key)) + '</dt><dd>' + E(displayCustomerValue(customer[key])) + '</dd></div>' +
-      '<div><dt>' + (updating ? '更新为' : '本次输入') + '</dt><dd>' + E(displayCustomerValue(next)) + '</dd></div></dl>').join('');
+      '<div><dt>' + (updating ? '更新为' : '本次输入') + '</dt><dd>' + E(displayCustomerValue(next)) + '</dd></div></dl>').join('') + '</div>';
   }
   function inlineCustomerStatus(lookup) {
     const { match, profile, selection, customer, decision, changes, values } = lookup;
     const reselect = A.textAction('重新选择', 'commerce-order-customer-reselect');
     const cancel = A.textAction('取消更新', 'commerce-order-customer-cancel-update');
-    const titleHtml = title => '<strong class="order-customer-status-title" tabindex="-1">' + E(title) + '</strong>';
+    const titleHtml = (title, iconName = '') => '<strong class="order-customer-status-title" tabindex="-1">' +
+      (iconName ? A.icon(iconName) : '') + '<span>' + E(title) + '</span></strong>';
+    const statusRow = (body, actions = '') => '<div class="order-customer-row"><div class="order-customer-copy">' +
+      body + '</div>' + (actions ? '<div class="order-customer-actions">' + actions + '</div>' : '') + '</div>';
     if (decision === 'new') {
       const next = !values.name ? '填写客户姓名后可随订单新增。'
         : !lookup.hasContact ? '填写任一种联系方式后可随订单新增。' : '提交订单时将新增客户。';
-      return lookup.choice === 'new' ? '已选择另建同名客户。' + next + ' ' + reselect : '未精确匹配到已有客户。' + next;
+      return lookup.choice === 'new' ? statusRow('<p>已选择另建同名客户。' + next + '</p>', reselect)
+        : '<p>未精确匹配到已有客户。' + next + '</p>';
     }
     if (customer) {
-      if (selection?.editing) return titleHtml('更新客户资料 · ' + customer.name) +
+      if (selection?.editing) return statusRow(titleHtml('更新客户资料 · ' + customer.name, 'info') +
         '<p>' + (decision === 'calibrate' ? '提交订单时将再次确认以下修改。' : '在表单中修改资料，提交订单时会再次确认。') + '</p>' +
-        customerDifferenceHtml(customer, changes, true) + '<div class="order-customer-actions">' + cancel + '</div>';
-      return '<div class="order-customer-selected"><strong class="order-customer-status-title" tabindex="-1">' +
-        A.icon('check') + '已选客户 · ' + E(customer.name) + '</strong><div class="order-customer-actions">' + reselect +
+        customerDifferenceHtml(customer, changes, true), cancel);
+      return '<div class="order-customer-selected">' + titleHtml('已选客户 · ' + customer.name, 'check') +
+        '<div class="order-customer-actions">' + reselect +
         A.button('更新客户资料', 'commerce-order-customer-update') + '</div></div>';
     }
-    if (selection && !profile) return titleHtml('已选客户已停用或不可用') + '<div class="order-customer-actions">' + reselect + '</div>';
-    if (lookup.staleEdit) return titleHtml('客户档案已变化，请按最新资料重新核对') +
-      customerDifferenceHtml(profile, orderCustomerChanges(profile, values), true) +
-      '<div class="order-customer-actions">' + A.button('核对最新档案', 'commerce-order-customer-update') + cancel + '</div>';
-    if (selection?.editing && match.kind !== 'conflict') return titleHtml('请核对更新的客户资料') +
-      '<p>请检查字段格式，并保留至少一项能匹配原客户的资料。</p><div class="order-customer-actions">' + cancel + '</div>';
+    if (selection && !profile) return statusRow(titleHtml('已选客户已停用或不可用', 'alert'), reselect);
+    if (lookup.staleEdit) return statusRow(titleHtml('客户档案已变化，请按最新资料重新核对', 'alert') +
+      customerDifferenceHtml(profile, orderCustomerChanges(profile, values), true),
+      A.button('核对最新档案', 'commerce-order-customer-update', 'primary') + cancel);
+    if (selection?.editing && match.kind !== 'conflict') return statusRow(titleHtml('请核对更新的客户资料', 'info') +
+      '<p>请检查字段格式，并保留至少一项能匹配原客户的资料。</p>', cancel);
     if (match.kind === 'empty') return '';
-    if (match.kind === 'invalid') return '请核对姓名或联系方式的格式。';
+    if (match.kind === 'invalid') return '<div class="order-customer-row"><div class="order-customer-copy">' +
+      titleHtml('请核对姓名或联系方式的格式。', 'alert') + '</div></div>';
     const ids = new Set(match.ids);
     const candidates = customers.filter(row => ids.has(row.id));
     if (match.kind === 'conflict') {
@@ -4729,10 +4736,11 @@
         E(inlineLabel(key) + '「' + displayCustomerValue(values[key]) + '」匹配到 ' +
           candidates.filter(row => ids.includes(row.id)).map(row => row.name).join('、')) + '</span>' +
         A.textAction('修改' + inlineLabel(key), 'commerce-order-customer-continue', 'data-key="' + E(key) + '"') + '</div>').join('');
-      return titleHtml('填写的资料指向不同客户') + fields + (selection?.editing ? cancel : selection ? reselect : '');
+      return '<div class="order-customer-status-header">' + titleHtml('填写的资料指向不同客户', 'alert') +
+        (selection?.editing || selection ? '<div class="order-customer-actions">' + (selection?.editing ? cancel : reselect) + '</div>' : '') +
+        '</div><div class="order-customer-conflict-list">' + fields + '</div>';
     }
-    if (selection && !['matched', 'review'].includes(match.kind)) return titleHtml('填写的资料与已选客户不符') +
-      '<div class="order-customer-actions">' + reselect + '</div>';
+    if (selection && !['matched', 'review'].includes(match.kind)) return statusRow(titleHtml('填写的资料与已选客户不符', 'alert'), reselect);
     const review = match.kind === 'review' || match.kind === 'matched';
     const exactContact = candidates.length === 1 && Object.entries(match.matches).find(([key]) => key !== 'name');
     const sharedContact = Object.entries(match.matches).find(([key, ids]) => key !== 'name' && ids.length > 1);
@@ -4740,6 +4748,7 @@
       : exactContact ? inlineLabel(exactContact[0]) + '「' + displayCustomerValue(values[exactContact[0]]) + '」与已有客户完全一致'
       : sharedContact ? inlineLabel(sharedContact[0]) + '匹配到多位客户，请选择'
       : candidates.length > 1 ? '找到多位同名客户，请选择' : '找到同名客户，请核对';
+    const headerIcon = match.kind === 'inactive' ? 'info' : 'alert';
     const options = candidates.map(candidate => {
       const id = candidate.id;
       const differences = review ? orderCustomerChanges(candidate, values) : {};
@@ -4748,19 +4757,26 @@
         .map(([, key]) => inlineLabel(key) + ' ' + maskContact(candidate[key])).join(' · ');
       const comparison = customerDifferenceHtml(candidate, differences, false);
       const focusKey = Object.keys(differences)[0] || 'name';
-      const select = review ? '<div class="order-customer-actions order-customer-review-actions">' +
-        A.button('使用客户「' + candidate.name + '」', 'commerce-order-customer-choose', 'primary', '', 'data-id="' + E(id) + '"') +
-        (candidates.length === 1 && Object.keys(differences).length
-          ? A.button('用本次填写更新客户', 'commerce-order-customer-choose-update', '', '', 'data-id="' + E(id) + '"') : '') +
-        (candidates.length === 1 ? A.button('继续填写', 'commerce-order-customer-continue', '', '', 'data-key="' + E(focusKey) + '"') : '') +
-        '</div>' : '';
-      return '<div class="order-customer-candidate">' +
-        (!Object.hasOwn(differences, 'name') ? '<strong>' + E(candidate.name) + '</strong>' : '') +
+      const actionButtons = review ? [
+        A.button('使用客户「' + candidate.name + '」', 'commerce-order-customer-choose', 'primary', '', 'data-id="' + E(id) + '"'),
+        ...(candidates.length === 1 && Object.keys(differences).length
+          ? [A.button('用本次填写更新客户', 'commerce-order-customer-choose-update', '', '', 'data-id="' + E(id) + '"')] : []),
+        ...(candidates.length === 1
+          ? [A.button('继续填写', 'commerce-order-customer-continue', '', '', 'data-key="' + E(focusKey) + '"')] : [])
+      ] : [];
+      const select = actionButtons.length
+        ? '<div class="order-customer-actions order-customer-review-actions" data-action-count="' +
+          actionButtons.length + '">' + actionButtons.join('') + '</div>'
+        : '';
+      return '<div class="order-customer-candidate"><div class="order-customer-candidate-body">' +
+        (!Object.hasOwn(differences, 'name') ? '<strong class="order-customer-candidate-name">' + E(candidate.name) + '</strong>' : '') +
         (contacts ? '<p class="order-customer-candidate-contacts">' + E(contacts) + '</p>' : '') +
-        comparison + select + '</div>';
+        comparison + '</div>' + select + '</div>';
     }).join('');
-    return titleHtml(title) + options + (lookup.canSeparate
-      ? '<div class="order-customer-actions">' + A.button('是另一位同名客户', 'commerce-order-customer-new') + '</div>' : '');
+    return '<div class="order-customer-status-header">' + titleHtml(title, headerIcon) + '</div>' +
+      '<div class="order-customer-candidates">' + options + '</div>' + (lookup.canSeparate
+      ? '<div class="order-customer-status-footer"><span>如果并非以上客户，可按新客户继续</span><div class="order-customer-actions">' +
+        A.button('是另一位同名客户', 'commerce-order-customer-new') + '</div></div>' : '');
   }
   // A blur fires change between pointerdown and click. Preserve the candidate button while the result is identical.
   const inlineCustomerMessages = new WeakMap();

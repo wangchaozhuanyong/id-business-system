@@ -154,10 +154,10 @@ test('单客户档案：唯一匹配、候选分页、粘贴失败、空结果�
     await pager.getByRole('button', { name: '下一页', exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll('[data-customer-query-candidate]').length === 2);
     assert.equal(await page.locator('.customer-query-profile').count(), 0);
-    await query('没有此客户');
+    await input.fill('没有此客户');
     await page.getByText('未找到匹配客户', { exact: true }).waitFor();
     assert.equal(await candidates.count(), 0);
-    await query('unique-contact-04');
+    await input.fill('unique-contact-04');
     const subscriptions = accounts.locator('[data-customer-query-row]');
     await subscriptions.nth(19).waitFor();
     const accountPager = accounts.locator('[data-pagination="customer-query-accounts"]');

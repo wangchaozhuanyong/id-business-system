@@ -5421,22 +5421,111 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
   font-size: 13px;
   color: var(--secondary);
   overflow-wrap: anywhere;
+  --ocs-accent: var(--warning);
+  --ocs-bg: color-mix(in srgb, var(--warning-soft) 56%, var(--surface));
+  --ocs-border: color-mix(in srgb, var(--warning) 44%, var(--line));
+  --ocs-card-bg: var(--surface);
+  --ocs-card-border: color-mix(in srgb, var(--warning) 24%, var(--line));
+  --ocs-btn-bg: var(--surface-soft);
+  --ocs-btn-border: color-mix(in srgb, var(--control-border) 48%, var(--line));
+}
+html[data-theme='dark'] .order-customer-status {
+  --ocs-bg: color-mix(in srgb, var(--warning-soft) 78%, var(--bg));
+  --ocs-border: color-mix(in srgb, var(--warning) 52%, var(--line));
+  --ocs-card-bg: color-mix(in srgb, var(--surface) 92%, var(--bg));
+  --ocs-card-border: color-mix(in srgb, var(--warning) 30%, var(--line));
+  --ocs-btn-bg: var(--surface-soft);
+  --ocs-btn-border: color-mix(in srgb, var(--control-border) 56%, var(--line));
+}
+.order-customer-status[data-kind='calibrate'] {
+  --ocs-accent: var(--primary);
+  --ocs-bg: color-mix(in srgb, var(--primary-soft) 65%, var(--surface));
+  --ocs-border: color-mix(in srgb, var(--primary) 40%, var(--line));
+  --ocs-card-border: color-mix(in srgb, var(--primary) 24%, var(--line));
+}
+html[data-theme='dark'] .order-customer-status[data-kind='calibrate'] {
+  --ocs-bg: color-mix(in srgb, var(--primary-soft) 72%, var(--bg));
+  --ocs-border: color-mix(in srgb, var(--primary) 48%, var(--line));
+  --ocs-card-border: color-mix(in srgb, var(--primary) 28%, var(--line));
+}
+.order-customer-status:is([data-kind='conflict'], [data-kind='invalid']) {
+  --ocs-accent: var(--danger);
+  --ocs-bg: color-mix(in srgb, var(--danger-soft) 60%, var(--surface));
+  --ocs-border: color-mix(in srgb, var(--danger) 42%, var(--line));
+  --ocs-card-border: color-mix(in srgb, var(--danger) 24%, var(--line));
+}
+html[data-theme='dark'] .order-customer-status:is([data-kind='conflict'], [data-kind='invalid']) {
+  --ocs-bg: color-mix(in srgb, var(--danger-soft) 72%, var(--bg));
+  --ocs-border: color-mix(in srgb, var(--danger) 48%, var(--line));
+  --ocs-card-border: color-mix(in srgb, var(--danger) 28%, var(--line));
+}
+.order-customer-status[data-kind='inactive'] {
+  --ocs-accent: var(--secondary);
+  --ocs-bg: var(--surface-soft);
+  --ocs-border: color-mix(in srgb, var(--control-border) 42%, var(--line));
+  --ocs-card-border: var(--line);
+}
+html[data-theme='dark'] .order-customer-status[data-kind='inactive'] {
+  --ocs-bg: color-mix(in srgb, var(--surface-soft) 78%, var(--bg));
+  --ocs-border: color-mix(in srgb, var(--control-border) 48%, var(--line));
+  --ocs-card-border: var(--line);
+}
+.order-customer-status[data-kind='matched'] {
+  --ocs-accent: var(--success);
+  --ocs-bg: color-mix(in srgb, var(--success-soft) 52%, var(--surface));
+  --ocs-border: color-mix(in srgb, var(--success) 38%, var(--line));
+  --ocs-btn-bg: var(--surface);
+}
+html[data-theme='dark'] .order-customer-status[data-kind='matched'] {
+  --ocs-bg: color-mix(in srgb, var(--success-soft) 70%, var(--bg));
+  --ocs-border: color-mix(in srgb, var(--success) 46%, var(--line));
+  --ocs-btn-bg: var(--surface-soft);
 }
 .order-customer-status[hidden], .order-customer-status:empty {
   display: none;
 }
 .order-customer-status:is([data-kind='review'], [data-kind='calibrate'], [data-kind='conflict'], [data-kind='inactive'], [data-kind='invalid']) {
-  padding: var(--toolbar-padding-block);
-  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--line));
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--ocs-border);
   border-radius: var(--radius-control);
-  background: color-mix(in srgb, var(--warning-soft) 40%, var(--surface));
+  background: var(--ocs-bg);
+  box-shadow: inset 3px 0 0 var(--ocs-accent);
   color: var(--text);
 }
+.order-customer-status[data-kind='new'] {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--surface-soft) 68%, var(--surface));
+  color: var(--secondary);
+}
+html[data-theme='dark'] .order-customer-status[data-kind='new'] {
+  background: color-mix(in srgb, var(--surface-soft) 52%, var(--bg));
+}
 .order-customer-status p { margin: 0; }
+.order-customer-status-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
 .order-customer-status-title {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 7px;
   color: var(--text);
-  font-size: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.order-customer-status-title .icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--ocs-accent);
 }
 .order-customer-selected {
   display: flex;
@@ -5444,57 +5533,166 @@ details:not(.title-help, .pagination-jump) > summary:focus-visible {
   justify-content: space-between;
   gap: var(--control-gap);
   align-items: center;
-  padding: 8px var(--toolbar-padding-block);
-  border: 1px solid var(--line);
+  padding: 9px 12px;
+  border: 1px solid var(--ocs-border);
   border-radius: var(--radius-control);
-  background: var(--surface);
+  background: var(--ocs-bg);
+  box-shadow: inset 3px 0 0 var(--ocs-accent);
 }
-.order-customer-selected .order-customer-status-title {
-  display: flex;
-  gap: var(--control-gap);
+.order-customer-selected .order-customer-status-title { font-size: 14px; }
+.order-customer-candidates,
+.order-customer-conflict-list {
+  display: grid;
+  gap: 8px;
+}
+.order-customer-candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  gap: 12px 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--ocs-card-border);
+  border-radius: calc(var(--radius-control) - 1px);
+  background: var(--ocs-card-bg);
 }
-.order-customer-selected .icon { flex: none; color: var(--success); }
-.order-customer-selected .order-customer-actions { margin-block-start: 0; }
-.order-customer-candidate, .order-customer-actions {
-  margin-block-start: 8px;
+.order-customer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 18px;
 }
-.order-customer-candidate-contacts { color: var(--secondary); }
-.order-customer-candidate + .order-customer-candidate {
-  border-block-start: 1px solid var(--line);
-  padding-block-start: 8px;
+.order-customer-candidate-body,
+.order-customer-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.order-customer-candidate-name {
+  display: block;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.order-customer-candidate-contacts {
+  color: var(--secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .order-customer-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--control-gap);
+  margin: 0;
+}
+.order-customer-review-actions[data-action-count='3'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  justify-content: end;
+  align-items: stretch;
+  gap: var(--control-gap);
+  max-inline-size: 100%;
+}
+.order-customer-review-actions[data-action-count='3'] > :first-child {
+  grid-column: 1 / -1;
+}
+.order-customer-differences {
+  display: grid;
+  gap: 4px;
+  margin-top: 2px;
 }
 .order-customer-difference {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px var(--control-gap);
-  margin: 8px 0 0;
+  align-items: baseline;
+  gap: 3px 10px;
+  margin: 0;
 }
 .order-customer-difference > div { display: contents; }
-.order-customer-difference dt { color: var(--secondary); }
-.order-customer-difference dd { margin: 0; }
-.order-customer-difference > div:first-child dd { font-weight: 650; }
+.order-customer-difference dt {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.order-customer-difference dd {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.order-customer-difference > div:first-child dd {
+  font-weight: 600;
+  color: var(--text);
+}
+.order-customer-difference > div:last-child dd {
+  font-weight: 600;
+  color: var(--ocs-accent);
+}
 .order-customer-conflict {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px var(--control-gap);
-  margin-block-start: 4px;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--ocs-card-border);
+  border-radius: calc(var(--radius-control) - 1px);
+  background: var(--ocs-card-bg);
 }
-@container (width < 440px) {
-  .order-customer-review-actions { display: grid; }
+.order-customer-status-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ocs-border);
+  font-size: 12px;
+  color: var(--secondary);
+}
+@container (width < 540px) {
+  .order-customer-candidate,
+  .order-customer-row {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  .order-customer-actions {
+    justify-content: flex-start;
+  }
+  .order-customer-review-actions[data-action-count='3'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-content: stretch;
+  }
+  .order-customer-review-actions:not([data-action-count='3']) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (width < 360px) {
+  .order-customer-review-actions[data-action-count='3'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .order-customer-status :is(.button, .text-button) {
   max-inline-size: 100%;
   min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.order-customer-status .button {
+  text-align: center;
+  padding-block: 6px;
+  line-height: 1.35;
+}
+.order-customer-status .button:not(.primary) {
+  background: var(--ocs-btn-bg);
+  border-color: var(--ocs-btn-border);
+  color: var(--text);
+}
+.order-customer-status .button:not(.primary):hover:not(:disabled) {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 #commerce-order-form .order-customer-fields .customer-tag-picker > summary {
   min-height: 40px;

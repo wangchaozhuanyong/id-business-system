@@ -193,10 +193,9 @@
         <form class="toolbar" id="claude-google-filter-form" aria-label="筛选订阅" novalidate>
           <div class="toolbar-left">
             <div class="search-field">${A.icon('search')}${A.input('claude-google-query', filter.input,
-              'maxlength="254" aria-label="搜索邮箱、操作人或归属人" placeholder="搜索邮箱、操作人或归属人"')}</div>
+              'data-auto-search type="search" maxlength="254" aria-label="搜索邮箱、操作人或归属人" placeholder="搜索邮箱、操作人或归属人"')}</div>
             <select id="claude-google-code-status" aria-label="查询码状态">${A.options(
               [['', '全部状态'], ...Object.entries(codeStates)], filter.status)}</select>
-            <button class="button" type="submit">搜索</button>
           </div>
           <div class="toolbar-right">${button('刷新', 'claude-google-refresh')}</div>
         </form>
@@ -522,7 +521,15 @@
     },
     onClick(action, node) {
       if (!active()) return false;
-      if (action === 'claude-google-refresh') void load();
+      if (action === 'claude-google-refresh') {
+        const queryInput = $('#claude-google-query');
+        if (queryInput) {
+          window.IDSearchInput?.discardPage(route, 'claude-google-query');
+          filters().input = queryInput.value;
+          filters().query = queryInput.value;
+        }
+        void load();
+      }
       else if (action === 'claude-google-copy-settings') showSettings();
       else if (action === 'claude-google-copy') void copy(node);
       else if (action === 'claude-google-value') showLongValue(node);
@@ -538,7 +545,10 @@
     onSubmit(form) {
       if (!active()) return false;
       if (form.id === 'claude-google-filter-form') {
-        filters().query = filters().input;
+        const value = $('#claude-google-query', form)?.value ?? filters().input;
+        window.IDSearchInput?.discardPage(route, 'claude-google-query');
+        filters().input = value;
+        filters().query = value;
         filters().page = 1;
         void load();
       } else if (form.id === 'claude-google-copy-settings-form') void saveSettings(form);
@@ -547,7 +557,15 @@
     },
     onChange(node) {
       if (!active()) return false;
-      if (node.id === 'claude-google-code-status') filters().status = node.value;
+      if (node.id === 'claude-google-code-status') {
+        const queryInput = $('#claude-google-query');
+        if (queryInput) {
+          window.IDSearchInput?.discardPage(route, 'claude-google-query');
+          filters().input = queryInput.value;
+          filters().query = queryInput.value;
+        }
+        filters().status = node.value;
+      }
       else if (node.id === 'page-size' && node.closest('#claude-google-subscriptions'))
         filters().pageSize = Number(node.value);
       else return false;
@@ -558,6 +576,9 @@
     onInput(node) {
       if (node.id !== 'claude-google-query' || !active()) return false;
       filters().input = node.value;
+      filters().query = node.value;
+      filters().page = 1;
+      void load();
       return true;
     }
   });

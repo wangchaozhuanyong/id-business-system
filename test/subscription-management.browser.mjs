@@ -365,10 +365,12 @@ test('订阅页签按产品显示全量计数，手机选中项在数字更新�
   initial.resolve();
   await all.filter({ hasText: /^52$/ }).waitFor({ state: 'attached' });
   assert.deepEqual(await badges.allTextContents(), ['52', '31', '7', '12', '8', '0', '4']);
+  assert.equal(await page.locator('#subscription-filter button[type="submit"]').count(), 0);
   await page.locator('#subscription-query').fill('无匹配结果');
-  await page.locator('#subscription-query').press('Enter');
   await pager.and(page.locator('[data-total="0"]')).waitFor();
   assert.equal(await all.textContent(), '52');
+  await page.locator('#subscription-query').fill('');
+  await pager.and(page.locator('[data-total="52"]')).waitFor();
   await tabs.getByRole('tab', { name: '无邮箱', exact: true }).click();
   await pager.waitFor();
   const product = page.getByLabel('产品', { exact: true });

@@ -206,7 +206,7 @@
           <div class="tabs" role="tablist" aria-label="订阅列表">${tabs}</div>
           <form class="toolbar list-filter-toolbar" data-list-query id="subscription-filter" aria-label="筛选订阅" novalidate>
             <div class="toolbar-left"><div class="search-field">${A.icon('search')}${A.input('subscription-query', f.input,
-              'maxlength="254" aria-label="搜索客户、邮箱、订单或银行卡号" placeholder="客户、邮箱、单号或卡号"')}</div>
+              'data-auto-search type="search" maxlength="254" aria-label="搜索客户、邮箱、订单或银行卡号" placeholder="客户、邮箱、单号或卡号"')}</div>
               <div class="list-filter-fields">${name === 'all' ? `<select id="subscription-product" aria-label="产品">${A.options(
                 [['all', '全部产品'], ...Object.values(labels).filter(value => value !== 'all')], f.product || 'all')}</select>` : ''}
               ${archiveScopes.has(selectedScope()) ? '' : `<select id="subscription-status" aria-label="订阅状态">${A.options(
@@ -216,8 +216,7 @@
                 ['recent', recentSortLabels[selectedScope()] || '最新订阅优先'],
                 ['expiry_asc', '到期时间升序'], ['expiry_desc', '到期时间降序'], ['account_asc', '账号排序']
               ], selectedSort())}</select></div></div>
-            <div class="toolbar-right" data-page-actions><button class="button" type="submit">搜索</button>
-              ${button('刷新', 'subscriptions-refresh', '', '', 'data-mobile-visible')}</div>
+            <div class="toolbar-right" data-page-actions>${button('刷新', 'subscriptions-refresh', '', '', 'data-mobile-visible')}</div>
           </form>
         </div><div class="design-async-region"><div id="subscription-read-status" role="status" hidden></div>
           <div id="subscription-read-error" role="status" hidden></div><div id="subscription-list" data-pagination-table>${listMarkup()}</div>
@@ -534,7 +533,15 @@
     },
     onClick(action, node) {
       if (!active()) return false;
-      if (action === 'subscriptions-refresh') void load();
+      if (action === 'subscriptions-refresh') {
+        const queryInput = $('#subscription-query');
+        if (queryInput) {
+          window.IDSearchInput?.discardPage(A.state.route, 'subscription-query');
+          filters().input = queryInput.value;
+          filters().query = queryInput.value;
+        }
+        void load();
+      }
       else if (action === 'subscriptions-scope' && scopeOptions().includes(node.dataset.scope)) {
         if (selectedScope() !== node.dataset.scope) {
           Object.assign(filters(), { scope: node.dataset.scope, status: '', page: 1 });
@@ -578,7 +585,14 @@
     onSubmit(form) {
       if (form.id === 'subscription-owner-form' && ownerContext?.route === A.state.route) { void submit(form); return true; }
       if (!active()) return false;
-      if (form.id === 'subscription-filter') { filters().query = filters().input; filters().page = 1; void load(); }
+      if (form.id === 'subscription-filter') {
+        const value = $('#subscription-query', form)?.value ?? filters().input;
+        window.IDSearchInput?.discardPage(A.state.route, 'subscription-query');
+        filters().input = value;
+        filters().query = value;
+        filters().page = 1;
+        void load();
+      }
       else if (['subscription-owner-form', 'subscription-confirm-form', 'subscription-settings-form'].includes(form.id)) void submit(form);
       else return false;
       return true;
@@ -591,8 +605,14 @@
         $('#subscription-product')?.focus({ preventScroll: true });
         return true;
       }
-      if (node.id === 'subscription-status') { filters().status = node.value; filters().page = 1; void load(); return true; }
-      if (node.id === 'subscription-sort') {
+      if (node.id === 'subscription-status' || node.id === 'subscription-sort') {
+        const queryInput = $('#subscription-query');
+        if (queryInput) {
+          window.IDSearchInput?.discardPage(A.state.route, 'subscription-query');
+          filters().input = queryInput.value;
+          filters().query = queryInput.value;
+        }
+        if (node.id === 'subscription-status') { filters().status = node.value; filters().page = 1; void load(); return true; }
         const f = filters();
         (f.sorts ||= {})[selectedScope()] = node.value;
         f.page = 1;
@@ -603,7 +623,13 @@
     },
     onInput(node) {
       if (!active()) return false;
-      if (node.id === 'subscription-query') { filters().input = node.value; return true; }
+      if (node.id === 'subscription-query') {
+        filters().input = node.value;
+        filters().query = node.value;
+        filters().page = 1;
+        void load();
+        return true;
+      }
       return false;
     }
   });

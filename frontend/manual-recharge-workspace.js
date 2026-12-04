@@ -81,7 +81,7 @@
         </div><div class="mr-list-tools">
           <button type="button" id="mr-search-toggle" class="button icon-button" aria-label="展开搜索" aria-expanded="false">${A.icon('search')}</button>
           <input class="input" id="mr-window-search" type="search" data-auto-search maxlength="320" aria-label="搜索邮箱或备注" placeholder="搜索邮箱或备注">
-          <form id="mr-address-search-form" hidden><input class="input" type="search" id="mr-address-search" maxlength="80" aria-label="搜索街道地址" placeholder="搜索街道地址"><button class="button" type="submit">查询</button></form>
+          <form id="mr-address-search-form" hidden><input class="input" type="search" id="mr-address-search" data-auto-search maxlength="80" aria-label="搜索街道地址" placeholder="搜索街道地址"></form>
           <button class="button icon-button" id="mr-search-close" type="button" aria-label="收起搜索" hidden>×</button>
           <button type="button" id="mr-refresh" class="button icon-button" aria-label="刷新" title="刷新">${A.icon('refresh')}</button>
         </div></header>
@@ -635,6 +635,7 @@
         el('mr-address-search-form').hidden =
           windows;
       if (windows) {
+        window.IDSearchInput.suspend(el('mr-address-search-form'));
         window.IDSearchInput.restore(root);
         void list();
       } else {
@@ -644,6 +645,7 @@
           el('mr-address-search').value = A.modules.bitbrowserAddresses.addressSearchDraft;
           A.modules.bitbrowserAddresses.mount(el('mr-address-panel'), { addressOnly: true });
         }
+        window.IDSearchInput.restore(el('mr-address-search-form'));
       }
     }
 
@@ -762,10 +764,11 @@
       void list();
     });
     on(el('mr-address-search'), 'input', e => {
-      A.modules.bitbrowserAddresses.addressSearchDraft = e.target.value;
+      void A.modules.bitbrowserAddresses.searchAddress(e.target.value);
     });
     on(el('mr-address-search-form'), 'submit', e => {
       e.preventDefault();
+      window.IDSearchInput?.discardPage('recharge/start', 'mr-address-search');
       void A.modules.bitbrowserAddresses.searchAddress(el('mr-address-search').value);
     });
     on(el('mr-refresh'), 'click', () => {

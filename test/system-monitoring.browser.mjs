@@ -753,7 +753,6 @@ test('监控中心入口、全量筛选、键盘和大表格视口保持可用',
   await page.keyboard.press('Escape');
   await page.getByText(/关键词可查告警名称/).waitFor({ state: 'hidden' });
   await page.locator('#system-monitor-search').fill('付款');
-  await page.getByRole('button', { name: '查询', exact: true }).click();
   await page.locator('[data-pagination="system-monitoring"]').getByText('共 1 条 · 第 1–1 条', { exact: true }).waitFor();
   assert.equal(await page.locator('.system-monitor-list tbody tr').count(), 1);
   await page.locator('#system-monitor-priority').selectOption('P0');
