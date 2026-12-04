@@ -248,6 +248,8 @@ CREATE TABLE IF NOT EXISTS id_recharge_proxy_stats (
 
 沿用 `migrate-native-routing` 入口，新增幂等迁移文件 `ip-selection-migration.sql`，在既有四段之后追加执行（`migrateRechargeRouting` 的语句数由 4 变 5）。隔离金丝雀使用 `migrate-canary-routing`，不连生产库。
 
+回执随之升级：`per-plan-routing-v2`（3 张表）→ `per-plan-routing-v3`（4 张表）。`deploy/recharge-core/entry.mjs` 与 `canary.py` 的断言同步更新，否则隔离金丝雀会以 `routing_migration_failed` 拦下发布。历史记录 `docs/RECHARGE_PLAN_ROUTING_20261108.md` 保留 v2 原文不动，那是当时的回执事实。
+
 ## 6. 落地时序（按需，无常驻预热）
 
 ```
