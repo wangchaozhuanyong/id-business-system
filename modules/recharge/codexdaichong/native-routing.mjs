@@ -20,29 +20,10 @@ export const DEFAULT_PLAN_ROUTES = Object.freeze({ plus: 'PH', pro100: 'EG', pro
 const planKeys = Object.keys(DEFAULT_PLAN_ROUTES);
 const fingerprint = value => createHash('sha256').update(value).digest('hex');
 const directHash = fingerprint('id-recharge-direct-network-v1');
-// ChatGPT sits behind its own Cloudflare rules; the CF marketing site does not.
-// Probing the marketing trace only proves the line is up and the exit country
-// is right, so it is kept as a downgraded second opinion, never the primary.
-const traceEndpoints = Object.freeze({
-  chatgpt: 'https://chatgpt.com/cdn-cgi/trace',
-  cloudflare: 'https://www.cloudflare.com/cdn-cgi/trace'
-});
-// A mobile exit answers the first byte well under this. Waiting longer only
-// spends the selection budget on a line that will never load the checkout page.
-const probeTimeoutMs = 3500;
+const traceEndpoint = 'https://www.cloudflare.com/cdn-cgi/trace';
+const probeTimeoutMs = 10000;
 const selectionTimeoutMs = 20000;
 const probeConcurrency = 4;
-// Probe a bounded window instead of the whole pool, and stop as soon as one
-// primary plus two backups qualify. Every extra probe costs an extraction.
-const candidateWindow = 5;
-const minQualified = 3;
-// A pool where ten lines in a row fail is a pool that needs operator attention,
-// not more probing. Bounding the batches turns that into a fast, visible stop.
-const maxProbeBatches = 2;
-const stickyProbeLimit = 2;
-const gradeRanks = Object.freeze({ A: 2, B: 1, C: 0 });
-const neutralHistoryRate = 0.7;
-const historySampleFloor = 3;
 const maxPendingProbeRecords = 128;
 const selectionTimeoutMessage = '套餐选路超时，任务未启动';
 const startupTimeoutMessage = '启动前线路核验超时，未启动充值';
@@ -124,43 +105,14 @@ export async function manualProxyDialOptions(proxy, { resolve = lookupGateway, t
   return { lookup, socketOptions: { lookup } };
 }
 
-export function parseExitTrace(body, endpoint = 'cloudflare') {
+export function parseExitTrace(body) {
   if (typeof body !== 'string' || Buffer.byteLength(body) > 16384)
     throw new RechargeRouteError('出口检测返回无效资料');
   const ips = [...body.matchAll(/^ip=([^\r\n]+)$/gm)].map(match => match[1].trim());
   const countries = [...body.matchAll(/^loc=([A-Z]{2})\r?$/gm)].map(match => match[1]);
   if (ips.length !== 1 || countries.length !== 1 || !publicIp(ips[0]) || countries[0] === 'XX')
     throw new RechargeRouteError('无法核实公网出口及国家');
-  const field = name => {
-    const match = body.match(new RegExp('^' + name + '=([^\\r\\n]+)$', 'm'));
-    return match ? match[1].trim() : '';
-  };
-  return { ip: ips[0], countryCode: countries[0], source: 'Cloudflare trace',
-    endpoint, colo: field('colo').slice(0, 32), http: field('http').slice(0, 16),
-    warp: field('warp').slice(0, 16) };
-}
-
-/** A line only reaches A when the ChatGPT edge itself answered with a trace. */
-export function gradeOf(result) {
-  if (!result) return 'C';
-  return result.endpoint === 'chatgpt' && ['http/1.1', 'http/2', 'http/3'].includes(result.http ?? '')
-    ? 'A' : 'B';
-}
-
-/**
- * The one selection standard, shared by live routing and the offline canary so
- * the numbers an operator reads are the numbers the pool is judged by.
- */
-export function judgeExit({ result = null, country = '', sticky = true } = {}) {
-  const fails = [];
-  if (!result || !result.ip || !result.countryCode) fails.push('unreachable');
-  else {
-    if (!publicIp(result.ip)) fails.push('not_public');
-    if (result.countryCode === 'XX') fails.push('ambiguous_country');
-    else if (country && result.countryCode !== country) fails.push('country_mismatch');
-  }
-  if (!fails.length && !sticky) fails.push('sticky_failed');
-  return { grade: fails.length ? 'C' : gradeOf(result), fails };
+  return { ip: ips[0], countryCode: countries[0], source: 'Cloudflare trace' };
 }
 
 /** Fixed public destination only. Proxy authentication is never sent as destination data. */
@@ -168,17 +120,16 @@ export function createExitProbe(engineDir, { lookup = dnsLookup } = {}) {
   const require = createRequire(join(engineDir, 'package.json'));
   const axios = require('axios');
   const { ProxyAgent } = require('proxy-agent');
-  return async (proxy, timeoutMs = probeTimeoutMs, { manual = false, endpoint = 'chatgpt' } = {}) => {
+  return async (proxy, timeoutMs = probeTimeoutMs, { manual = false } = {}) => {
     const started = performance.now();
     const timeout = Math.max(1, Math.min(probeTimeoutMs, timeoutMs));
     const signal = AbortSignal.timeout(timeout);
-    const address = traceEndpoints[endpoint] ?? traceEndpoints.cloudflare;
     let agent;
     try {
       const dial = manual ? await manualProxyDialOptions(proxy, { timeout: Math.min(3000, timeout) }) : {};
       signal.throwIfAborted();
       agent = proxy ? new ProxyAgent({ getProxyForUrl: () => proxy, ...dial }) : undefined;
-      const result = await axios.get(address, {
+      const result = await axios.get(traceEndpoint, {
         ...(agent ? { httpAgent: agent, httpsAgent: agent } : {}),
         // SOCKS4 carries an IPv4 destination. Match the browser relay's local
         // lookup even when the target also has an IPv6 record.
@@ -188,14 +139,10 @@ export function createExitProbe(engineDir, { lookup = dnsLookup } = {}) {
         proxy: false, timeout, signal,
         maxRedirects: 0, maxContentLength: 16384, maxBodyLength: 16384,
         responseType: 'text', transformResponse: [value => value],
-        headers: { Accept: 'text/plain' }, validateStatus: status => status >= 200 && status < 500
+        headers: { Accept: 'text/plain' }, validateStatus: status => status === 200
       });
-      // A bot wall or challenge answers with HTML instead of the trace fields.
-      if (typeof result.data !== 'string' || !/^ip=/m.test(result.data))
-        throw new RechargeRouteError('出口检测被挑战', 'probe_challenged');
-      return { ...parseExitTrace(result.data, endpoint), latencyMs: Math.round(performance.now() - started) };
-    } catch (error) {
-      if (error instanceof RechargeRouteError) throw error;
+      return { ...parseExitTrace(result.data), latencyMs: Math.round(performance.now() - started) };
+    } catch {
       // Axios errors can contain proxy credentials. Only emit a fixed diagnostic.
       throw new RechargeRouteError('出口国家检测失败，请检查线路后重试');
     } finally { agent?.destroy(); }
@@ -212,8 +159,6 @@ export async function migrateRechargeRouting(connection) {
     JSON.stringify(DEFAULT_PLAN_ROUTES),
     JSON.stringify([{ version: 1, actor: 'migration', at: new Date().toISOString(), plans: DEFAULT_PLAN_ROUTES }])
   ]);
-  // Rolling per-proxy counters. Selection history used to be write-only.
-  await connection.query(await readFile(new URL('./ip-selection-migration.sql', import.meta.url), 'utf8'));
 }
 
 const json = value => typeof value === 'string' ? JSON.parse(value) : value;
@@ -285,8 +230,7 @@ const shuffle = rows => {
 
 /** Only resolves the startup environment. It never starts, cancels or retries payment. */
 export function createNativeRechargeRouting({ store, engineDir, probe, substituteSession, now = Date.now,
-  chooseOrder = shuffle, stickyVerification = true,
-  onWarning = message => console.warn('[Recharge routing] ' + message),
+  chooseOrder = shuffle, onWarning = message => console.warn('[Recharge routing] ' + message),
   onStart = message => console.info('[Recharge routing] ' + message) }) {
   const exitProbe = probe ?? createExitProbe(engineDir);
   const substitute = substituteSession ?? createRequire(join(engineDir, 'package.json'))('./proxy-pool').substituteProxySession;
@@ -343,45 +287,6 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
         latencyMs: row.latency_ms == null ? null : Number(row.latency_ms) }));
     }) ?? [];
   }
-  // Rolling per-proxy counters are auxiliary: a failed read or write only warns.
-  async function proxyStats() {
-    const rows = await auxiliary('代理历史统计读取失败，本次以实时检测为准', () =>
-      query(`SELECT proxy_id, success_count, fail_count, consecutive_fail
-        FROM id_recharge_proxy_stats`)) ?? [];
-    return new Map(rows.map(row => [Number(row.proxy_id), {
-      success: Number(row.success_count) || 0,
-      fail: Number(row.fail_count) || 0,
-      consecutiveFail: Number(row.consecutive_fail) || 0
-    }]));
-  }
-  async function saveStats(id, { ok, grade, failCode = '' }) {
-    if (!id) return;
-    const at = now();
-    await auxiliary('代理历史统计保存失败', () => execute(`INSERT INTO id_recharge_proxy_stats
-      (proxy_id, success_count, fail_count, consecutive_fail, last_grade, last_fail_code, last_success_at, last_used_at)
-      VALUES (?, ?, ?, ?, ?, ?, FROM_UNIXTIME(? / 1000), FROM_UNIXTIME(? / 1000))
-      ON DUPLICATE KEY UPDATE
-        success_count = success_count + VALUES(success_count),
-        fail_count = fail_count + VALUES(fail_count),
-        consecutive_fail = IF(VALUES(success_count) > 0, 0, consecutive_fail + 1),
-        last_grade = VALUES(last_grade),
-        last_fail_code = VALUES(last_fail_code),
-        last_success_at = COALESCE(VALUES(last_success_at), last_success_at),
-        last_used_at = VALUES(last_used_at)`,
-    [id, ok ? 1 : 0, ok ? 0 : 1, ok ? 0 : 1, grade, failCode, ok ? at : null, at]));
-  }
-  function historyRate(stats, id) {
-    const entry = stats?.get(Number(id));
-    const samples = (entry?.success ?? 0) + (entry?.fail ?? 0);
-    return samples >= historySampleFloor ? entry.success / samples : neutralHistoryRate;
-  }
-  // Sticky check: the same resolved gateway must hand back the same exit twice.
-  // The extracted address is never visible to us, so this is the only proof that
-  // the session holds through the checkout instead of rotating mid-payment.
-  async function stickyExit(resolved, first, timeout, options) {
-    const again = await exitProbe(resolved, timeout, { ...options, endpoint: first.endpoint ?? 'cloudflare' });
-    return comparableIp(again?.ip ?? '') === comparableIp(first.ip ?? '') ? again : null;
-  }
   async function saveCheck(id, hash, result, checkedAt, status) {
     await execute(`INSERT INTO id_recharge_proxy_checks
       (proxy_id, config_hash, country_code, exit_ip, check_status, check_source, checked_at, latency_ms)
@@ -394,13 +299,11 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   async function recordProbe(id, { hash, result, checkedAt }) {
     if (!result) {
       await auxiliary('出口检测失败记录保存失败', () => saveCheck(id, hash, null, checkedAt, 'failed'));
-      await saveStats(id, { ok: false, grade: 'C', failCode: 'probe_failed' });
       if (id) await auxiliary('代理检测状态保存失败', () =>
         store.updateProxyAssetCheck(id, { ok: false, error: '出口国家检测失败' }));
       return;
     }
     await auxiliary('出口检测成功，检测记录保存失败', () => saveCheck(id, hash, result, checkedAt, 'verified'));
-    await saveStats(id, { ok: true, grade: gradeOf(result) });
     if (id) await auxiliary('出口检测成功，代理检测状态保存失败', () =>
       store.updateProxyAssetCheck(id, { ok: true, ip: result.ip, latencyMs: result.latencyMs }));
   }
@@ -434,18 +337,14 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   }
   async function measureExit(id, raw, resolved, timeout, options) {
     const hash = id ? fingerprint(raw.trim()) : directHash;
-    let result;
     try {
-      result = await exitProbe(resolved, timeout, { ...options, endpoint: 'chatgpt' });
+      const result = await exitProbe(resolved, timeout, options);
+      if (!publicIp(result?.ip ?? '') || !/^[A-Z]{2}$/.test(result?.countryCode ?? '') || result.countryCode === 'XX')
+        throw new RechargeRouteError('检测服务没有提供可核实的国家');
+      return { ...result, configHash: hash };
     } catch {
-      // Anything the ChatGPT edge refuses (challenge, bot wall, timeout) falls
-      // back to the CF trace: that still proves the exit country, but such a
-      // line is only ever a downgraded candidate, never the primary pick.
-      result = await exitProbe(resolved, timeout, { ...options, endpoint: 'cloudflare' });
+      throw new RechargeRouteError('出口国家检测失败，请检查线路后重试');
     }
-    if (!publicIp(result?.ip ?? '') || !/^[A-Z]{2}$/.test(result?.countryCode ?? '') || result.countryCode === 'XX')
-      throw new RechargeRouteError('检测服务没有提供可核实的国家');
-    return { ...result, configHash: hash };
   }
   async function inspectExit(id, raw, resolved, timeout, waitForObservation = true) {
     let result;
@@ -579,51 +478,32 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   }
   // Re-enter only at the upstream outer-attempt proxy selection point. The
   // accepted task's country stays fixed; every new attempt gets a fresh route.
-  // The line that just failed is demoted, never picked first again.
   async function nextAttempt(route) {
     return selectRoute({ planType: route.planType, region: route.region,
-      currency: route.currency, configVersion: route.configVersion }, false,
-    now() + selectionTimeoutMs, new Set([route.proxyId]));
+      currency: route.currency, configVersion: route.configVersion }, false);
   }
-  async function rankCandidates(base, rows, deadline, measureProxy, materialize,
-    { exclude = new Set(), stats = new Map(), window = candidateWindow } = {}) {
-    const pending = chooseOrder(rows.filter(row => !exclude.has(Number(row.id))));
+  async function rankCandidates(base, rows, deadline, measureProxy, materialize) {
+    const pending = chooseOrder(rows);
     const ranked = [];
-    const qualified = () => ranked.length >= minQualified;
-    // An unlimited manual window also means unlimited batches.
-    const batchLimit = Number.isFinite(window) ? maxProbeBatches : Number.POSITIVE_INFINITY;
-    for (let offset = 0, batch = 0; offset < pending.length && batch < batchLimit; offset += window, batch++) {
-      if (now() >= deadline || qualified()) break;
-      const batch = pending.slice(offset, offset + window);
-      let next = 0;
-      async function measure() {
-        while (next < batch.length && now() < deadline) {
-          // Stop launching new probes once the quota is filled; probes already
-          // in flight may still finish and join the ranking.
-          if (qualified()) { next = batch.length; return; }
-          const row = batch[next++];
-          const raw = String(row.proxy_url);
-          const labelCountryCode = labelOf(row);
-          const resolved = materialize(raw);
-          const remaining = deadline - now();
-          if (remaining <= 0) break;
-          let result;
-          try { result = await measureProxy(Number(row.id), raw, resolved, remaining); }
-          catch { continue; }
-          if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
-              result.latencyMs < 0 || result.latencyMs > remaining) continue;
-          ranked.push(Object.freeze({ ...base, ...result, grade: gradeOf(result),
-            proxyId: Number(row.id), proxy: resolved, labelCountryCode }));
-        }
+    let next = 0;
+    async function measure() {
+      while (next < pending.length && now() < deadline) {
+        const row = pending[next++];
+        const raw = String(row.proxy_url);
+        const labelCountryCode = labelOf(row);
+        const resolved = materialize(raw);
+        const remaining = deadline - now();
+        if (remaining <= 0) break;
+        let result;
+        try { result = await measureProxy(Number(row.id), raw, resolved, remaining); }
+        catch { continue; }
+        if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
+            result.latencyMs < 0 || result.latencyMs > remaining) continue;
+        ranked.push(Object.freeze({ ...base, ...result, proxyId: Number(row.id), proxy: resolved, labelCountryCode }));
       }
-      await Promise.all(Array.from({ length: Math.min(probeConcurrency, batch.length) }, measure));
     }
-    // Grade first: a slow line that answers the ChatGPT edge beats a fast line
-    // that only reached the CF marketing trace. Latency is a tiebreaker now.
-    return ranked.sort((a, b) =>
-      gradeRanks[b.grade] - gradeRanks[a.grade] ||
-      historyRate(stats, b.proxyId) - historyRate(stats, a.proxyId) ||
-      a.latencyMs - b.latencyMs || a.proxyId - b.proxyId);
+    await Promise.all(Array.from({ length: Math.min(probeConcurrency, pending.length) }, measure));
+    return ranked.sort((a, b) => a.latencyMs - b.latencyMs || a.proxyId - b.proxyId);
   }
   async function eligibleRows(active, country, { manualBrowser = false, loadTypes = readProxyTypes } = {}) {
     const countryCandidates = active.filter(row => labelOf(row) === country || labelOf(row) === null);
@@ -636,16 +516,14 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       allowsProxyTemplate(String(row.proxy_url), types.get(Number(row.id))));
   }
   async function rankCountry(base, candidates, measureProxy, {
-    deadline = now() + selectionTimeoutMs, materialize = substitute, exclude = new Set(),
-    stats = new Map(), window = candidateWindow
+    deadline = now() + selectionTimeoutMs, materialize = substitute
   } = {}) {
     const country = base.region;
-    const rank = rows => rankCandidates(base, rows, deadline, measureProxy, materialize, { exclude, stats, window });
-    let ranked = await rank(candidates.filter(row => labelOf(row) === country));
-    if (!ranked.length) ranked = await rank(candidates.filter(row => labelOf(row) === null));
+    let ranked = await rankCandidates(base, candidates.filter(row => labelOf(row) === country), deadline, measureProxy, materialize);
+    if (!ranked.length) ranked = await rankCandidates(base, candidates.filter(row => labelOf(row) === null), deadline, measureProxy, materialize);
     return ranked;
   }
-  async function selectRoute(base, requireCurrentPolicy, deadline = now() + selectionTimeoutMs, exclude = new Set()) {
+  async function selectRoute(base, requireCurrentPolicy, deadline = now() + selectionTimeoutMs) {
     base = { ...base, routeRef: randomUUID() };
     const country = base.region;
     const read = operation => readBeforeDeadline(deadline, operation, selectionTimeoutMessage);
@@ -662,13 +540,9 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     const active = rows.filter(row => Number(row.is_active) === 1);
     if (!active.length) throw new RechargeRouteError('代理池存在条目，但没有启用的代理；未改为直连');
     const candidates = await eligibleRows(active, country, { loadTypes: () => read(readProxyTypes) });
-    const stats = await proxyStats();
     const ranked = await rankCountry(base, candidates,
-      (id, raw, resolved, timeout) => inspectExit(id, raw, resolved, timeout, false),
-      { deadline, exclude, stats });
-    const { selected, backups } = stickyVerification
-      ? await keepSticky(ranked, deadline, base.routeRef)
-      : { selected: ranked[0] ?? null, backups: ranked.slice(1) };
+      (id, raw, resolved, timeout) => inspectExit(id, raw, resolved, timeout, false), { deadline });
+    const [selected, ...backups] = ranked;
     if (now() >= deadline) throw new RechargeRouteError(selectionTimeoutMessage);
     if (!selected)
       throw new RechargeRouteError(`未找到已核验的 ${ROUTE_REGIONS[country].label}（${country}）可用出口，任务未启动`);
@@ -676,26 +550,6 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     if (await policyChanged()) throw new RechargeRouteError('套餐地区配置已更新，请重新提交');
     alternatives.set(selected, backups);
     return selected;
-  }
-  // The gateway is all we ever see; the extracted address never reaches us. Two
-  // probes of the same resolved URL must report the same exit, otherwise the
-  // session is not sticky and a payment in flight would change IP mid-checkout.
-  async function keepSticky(ranked, deadline, routeRef) {
-    const contenders = ranked.slice(0, stickyProbeLimit);
-    if (!contenders.length) return { selected: null, backups: [] };
-    const confirmed = await Promise.all(contenders.map(async candidate => {
-      const remaining = deadline - now();
-      if (remaining <= 0) return { candidate, again: null };
-      try { return { candidate, again: await stickyExit(candidate.proxy, candidate, remaining, {}) }; }
-      catch { return { candidate, again: null }; }
-    }));
-    const kept = [];
-    for (const { candidate, again } of confirmed) {
-      if (again) { kept.push(candidate); continue; }
-      await saveStats(candidate.proxyId, { ok: false, grade: 'C', failCode: 'sticky_failed' });
-      report(onWarning, `线路 ${candidate.proxyId} 两次探测出口不一致，已退出选择 route_ref=${routeRef}`);
-    }
-    return { selected: kept[0] ?? null, backups: kept.slice(1) };
   }
   async function verifySelectedProxy(route, message) {
     const [row] = await query(proxyWithType + ' WHERE p.id = ?', [proxyTypePrefix, route.proxyId]);
@@ -796,13 +650,10 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       if (candidates.length && labelOf(candidates[0]) === null &&
           !(await manualOptions(plan)).choices.some(choice => choice.id === proxyId)) candidates = [];
     }
-    // A manual probe measures every offered row: the operator asked for the
-    // whole list, and the shared pool's probe window does not apply here.
     const [selected] = await rankCountry(base, candidates, (id, raw, address, timeout) => {
       if (!address) throw new RechargeRouteError('所选代理不支持手动浏览器');
       return measureExit(id, raw, address, timeout, { manual: true });
-    }, { materialize: raw => manualBrowserProxy(substitute(raw))?.address,
-      window: Number.POSITIVE_INFINITY });
+    }, { materialize: raw => manualBrowserProxy(substitute(raw))?.address });
     if (!selected) {
       if (proxyId !== 'auto') throw new RechargeRouteError('所选线路测速未通过，请重测或改选线路');
       if (!candidates.length) throw new RechargeRouteError('没有符合测速条件的线路，请核对代理池的国家、启用状态、代理协议、认证方式及会话配置。');
