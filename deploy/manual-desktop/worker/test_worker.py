@@ -88,6 +88,33 @@ class WorkerTest(unittest.TestCase):
             Path("Local State").touch()
             self.assertFalse(any(arg.startswith("http") for arg in worker.browser_command()))
 
+    def test_history_with_missing_profile_fails_before_chromium_or_egress_starts(self):
+        with fixture_directory(), ThreadPoolExecutor(max_workers=1) as pool:
+            path = Path('input')
+            path.mkdir()
+            config = dict(email='fixture@example.test', id='recharge-' + 'a' * 64,
+                          runId='996018b7-2c4c-448b-aa57-5145e5718ee5', expectedCountry='PH',
+                          expectedIp='1.1.1.1', proxyUrl='http://relay.example.test:8080', existingProfile=True)
+            with socket.socket(socket.AF_UNIX) as bootstrap:
+                bootstrap.bind(str(path / 'bootstrap.sock'))
+                bootstrap.listen(1)
+                bootstrap.settimeout(3)
+
+                def broker_exchange():
+                    client, _ = bootstrap.accept()
+                    with client, client.makefile('rb') as reply:
+                        client.settimeout(3)
+                        client.sendall(json.dumps(config).encode() + b'\n')
+                        return reply.readline()
+
+                receipt = pool.submit(broker_exchange)
+                with patch.object(worker, 'INPUT', path), patch.object(worker, 'PROFILE', Path('.')), \
+                        patch.object(os, 'statvfs', return_value=Mock(f_flag=os.ST_RDONLY)):
+                    with self.assertRaisesRegex(RuntimeError, '缺少原浏览器资料'):
+                        with worker.workspace_proxy_context():
+                            self.fail('Missing profile was admitted')
+                self.assertEqual(json.loads(receipt.result(3)), {'error': 'profile_missing'})
+
     def test_ordinary_worker_requires_a_listening_relay_and_reports_only_graphical_readiness(self):
         for available in (False, True):
             with self.subTest(available=available), fixture_directory(), ThreadPoolExecutor(max_workers=1) as pool:

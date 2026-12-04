@@ -227,7 +227,7 @@ test(
         let probeCount = 0,
           delayed,
           activeSlot = null,
-          conflicting = false;
+          conflicting = false, missingProfile = false;
         await ctx.route('**/api/local/manual-recharge/**', async route => {
           const req = route.request(),
             url = new URL(req.url()),
@@ -252,6 +252,9 @@ test(
           }
           const data = req.postDataJSON();
           writes.push({ part, data, method: req.method() });
+          if (part === 'reopen') return missingProfile
+            ? route.fulfill({ status: 410, json: { error: '服务器上找不到原浏览器资料，无法恢复该窗口。' } })
+            : route.fulfill({ json: { viewerUrl } });
           if (part === 'probe') {
             if (++probeCount === 1)
               await new Promise(resolve => {
@@ -270,6 +273,7 @@ test(
           }
           if (part === 'launch') {
             if (conflicting) return route.fulfill({ status: 409, json: { error: '出口已变化，请重测' } });
+            activeSlot = { id, email, runId, viewerUrl };
             return route.fulfill({ json: { viewerUrl } });
           }
           if (part === 'release') {
@@ -297,6 +301,17 @@ test(
         const el = id => p.locator('#' + id);
         await el('mr-plan').selectOption('plus');
         await p.getByText('最近打开 · 2026-11-24 15:00').waitFor();
+        const footer = p.locator('.mr-list-footer');
+        const footerControls = await Promise.all([
+          footer.locator('.pagination-count'), footer.getByLabel('每页条数'), footer.getByRole('button', { name: '历史登记' })
+        ].map(node => node.boundingBox()));
+        const centerY = box => box.y + box.height / 2;
+        if (width > 390) {
+          assert(footerControls.every(box => box && Math.abs(centerY(box) - centerY(footerControls[0])) <= 1),
+            '单页记录的总数、每页条数及历史登记应同排 ' + JSON.stringify(footerControls));
+          assert(footerControls.slice(1).every((box, i) => box.x >= footerControls[i].x + footerControls[i].width),
+            '底栏控件应完整分隔');
+        }
         await el('mr-json').fill('{bad');
         await el('mr-auth-message').getByText('JSON 格式无效，请粘贴完整内容。').waitFor();
         await p.evaluate(() =>
@@ -319,7 +334,7 @@ test(
         await el('mr-copy').click();
         assert.equal(await p.evaluate(() => window.copiedTestEmail), email);
         await el('mr-proxy').selectOption('7');
-        assert.match(await el('mr-proxy').innerText(), /PH 主线 · HTTPS · 参考 192\.0\.2\.7/);
+        assert.match(await el('mr-proxy').innerText(), /上次出口 192\.0\.2\.7 · PH 主线 · HTTPS/);
         const probe = el('mr-probe'),
           launch = el('mr-launch');
         assert.ok(await launch.isDisabled());
@@ -330,10 +345,29 @@ test(
         await p.waitForTimeout(50);
         assert.ok(await launch.isDisabled());
         assert.equal(await el('mr-email').innerText(), '—');
-        await p.getByRole('button', { name: '打开浏览器 older@example.test' }).click();
-        await p.waitForFunction(() => document.querySelector('#mr-probe').disabled === false);
+        const openHistory = p.getByRole('button', { name: '打开浏览器 older@example.test' });
+        await el('mr-notes').fill('未提交备注');
+        await p.evaluate(() => { window.testOpen = window.open; window.open = () => null; });
+        await openHistory.click();
+        await el('mr-open-message').getByText(/允许本站弹出窗口/).waitFor();
+        assert.equal(writes.some(x => x.part === 'reopen'), false);
+        await p.evaluate(() => { window.open = window.testOpen; });
+        missingProfile = true;
+        await openHistory.click();
+        await el('mr-open-message').getByText(/找不到原浏览器资料/).waitFor();
+        assert.equal(await el('mr-notes').inputValue(), '未提交备注');
+        missingProfile = false;
+        const historyViewer = p.waitForEvent('popup');
+        await openHistory.click();
+        const historyPage = await historyViewer;
+        await historyPage.getByRole('heading', { name: '隔离窗口' }).waitFor();
+        assert.equal(await historyPage.evaluate(() => window.opener), null);
+        assert.deepEqual(writes.filter(x => x.part === 'reopen').at(-1).data, { id });
         assert.equal(await el('mr-json').inputValue(), '');
-        assert.equal(await el('mr-notes').inputValue(), '旧资料');
+        assert.equal(await el('mr-notes').inputValue(), '未提交备注');
+        assert.equal(await el('mr-email').innerText(), '—');
+        await historyPage.close();
+        await el('mr-json').fill(json);
         await probe.click();
         await el('mr-result')
           .getByText(/SOCKS5 · 菲律宾 PH · 192\.0\.2\.18/)
@@ -415,13 +449,16 @@ test(
         await probe.click();
         await el('mr-result').getByText(/83 ms/).waitFor();
         const beforeLaunches = writes.filter(x => x.part === 'launch').length;
+        const newViewer = p.waitForEvent('popup');
         await launch.evaluate(node => {
           node.click();
           node.click();
         });
-        await p.getByRole('heading', { name: '隔离窗口' }).waitFor();
+        const viewer = await newViewer;
+        await viewer.getByRole('heading', { name: '隔离窗口' }).waitFor();
         assert.equal(writes.filter(x => x.part === 'launch').length, beforeLaunches + 1);
-        assert.match(p.url(), /manual-workspaces\/recharge-/);
+        assert.match(viewer.url(), /manual-workspaces\/recharge-/);
+        assert.match(p.url(), /#\/recharge\/start/);
         const accepted = writes.filter(x => x.part === 'launch').at(-1).data;
         assert.equal(accepted.email, email);
         assert.equal(accepted.notes, '本次');
@@ -430,10 +467,11 @@ test(
         assert.equal(accepted.session.email, email);
         assert.ok(!JSON.stringify(writes.filter(x => x.part !== 'launch')).includes('synthetic-session'),
           '授权会话只随 launch 请求提交');
-        activeSlot = { id, email, runId, viewerUrl };
-        await p.goBack();
+        await viewer.close();
+        await p.evaluate(() => window.dispatchEvent(new Event('focus')));
         await el('mr-release').waitFor();
-        assert.equal(await el('mr-json').inputValue(), '');
+        assert.equal(await el('mr-json').inputValue(), json);
+        assert.equal(await el('mr-notes').inputValue(), '本次');
         await el('mr-release').click();
         await p.getByRole('dialog').getByRole('button', { name: '结束并释放' }).click();
         await el('mr-occupancy').waitFor({ state: 'hidden' });
@@ -444,6 +482,93 @@ test(
       });
   }
 );
+
+test('同一操作员切页及查看历史保留录入，订阅套餐与续费选择独立，清空和身份失效会清除授权', async t => {
+  const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const width of [1440, 320]) await t.test(width + 'px', async t => {
+    const ctx = await browser.newContext({ viewport: { width, height: 860 } });
+    t.after(() => ctx.close());
+    await interceptDesign(ctx, { actor: { id: 'draft-test', role: 'admin', name: '离线操作员' },
+      localFixtures: {}, manualRechargeWorkspace: true, skipRechargeAssets: true });
+    await ctx.route('**/api/local/manual-recharge/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/routes')) return route.fulfill({ json: { plans: { plus: 'PH' }, countries: { PH: '菲律宾' },
+        choices: [{ id: '7', name: '离线线路', protocol: 'https', referenceIp: '192.0.2.7' }] } });
+      if (path.endsWith('/occupancy')) return route.fulfill({ json: { active: null } });
+      return route.fulfill({ json: { items: [], page: 1, pageSize: 20, total: 0 } });
+    });
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(4500);
+    const el = id => p.locator('#' + id);
+    await p.goto(origin + '/#/recharge/start');
+    await el('mr-plan').selectOption('plus');
+    const longEmail = 'a'.repeat(60) + '@example.test';
+    const credential = planType => JSON.stringify({ user: { email: longEmail }, account: { planType }, sessionToken: 'fixture-only-draft-marker' });
+    for (const [planType, label] of [[undefined, '未提供'], ['free', '免费用户'], ['plus', 'Plus'],
+      ['ChatGPT Pro 100', 'Pro 100'], ['pro_20x', 'Pro 200'], ['pro_50x', 'Pro 500'],
+      ['pro', 'Pro（档位未注明）'], ['other', '未识别'], ['pro500', 'Pro 500']]) {
+      await el('mr-json').fill(credential(planType));
+      assert.equal(await el('mr-subscription').innerText(), label);
+      assert.equal(await el('mr-plan').inputValue(), 'plus');
+    }
+    for (const [plan_type, active, expected] of [['pro', true, 'Pro 100'], ['pro', false, 'Pro（档位未注明）'], ['free', false, '免费用户']]) {
+      await el('mr-json').fill(JSON.stringify({ user: { email: longEmail }, account: { plan_type },
+        entitlement: { subscription_plan: 'pro_5x', has_active_subscription: active } }));
+      assert.equal(await el('mr-subscription').innerText(), expected);
+    }
+    await el('mr-json').fill(credential('pro500'));
+    await el('mr-proxy').selectOption('7');
+    await el('mr-notes').fill('切页前未提交的备注');
+    await el('mr-window-search').fill('上次查询');
+    await el('mr-window-search').press('Enter');
+    const checkRestored = async () => {
+      await p.waitForFunction(() => document.querySelector('#mr-proxy')?.value === '7');
+      assert.equal(await el('mr-json').inputValue(), credential('pro500'));
+      assert.equal(await el('mr-email').innerText(), longEmail);
+      assert.equal(await el('mr-subscription').innerText(), 'Pro 500');
+      assert.equal(await el('mr-notes').inputValue(), '切页前未提交的备注');
+      assert.equal(await el('mr-window-search').inputValue(), '上次查询');
+      assert.equal(await el('mr-plan').inputValue(), 'plus');
+      const [left, right] = await Promise.all([el('mr-email').boundingBox(), el('mr-subscription').boundingBox()]);
+      assert.equal(left.y, right.y);
+      assert(left.x + left.width <= right.x && right.x + right.width <= width);
+    };
+    await p.evaluate(() => { location.hash = '#/workspace/account-extract'; });
+    await p.waitForFunction(() => window.IDDesignAPI.state.route === 'workspace/account-extract');
+    assert.equal(await p.evaluate(() => {
+      const snapshot = [Array.from(window.IDDesignAPI.state.drafts), { ...localStorage }, { ...sessionStorage }];
+      return JSON.stringify(snapshot).includes('fixture-only-draft-marker');
+    }), false);
+    await p.goBack();
+    await checkRestored();
+    await p.getByRole('button', { name: '历史登记' }).click();
+    await p.getByRole('button', { name: '返回手动充值' }).click();
+    await checkRestored();
+    await el('mr-clear').click();
+    await p.getByRole('button', { name: '历史登记' }).click();
+    await p.getByRole('button', { name: '返回手动充值' }).click();
+    assert.equal(await el('mr-json').inputValue(), '');
+    assert.equal(await el('mr-subscription').innerText(), '—');
+    await el('mr-json').fill(credential('free'));
+    await p.getByRole('button', { name: '历史登记' }).click();
+    await p.evaluate(() => { window.IDDesignAPI.clearPageRegions(); window.IDDesignAPI.render(); });
+    await el('mr-json').waitFor();
+    assert.equal(await el('mr-json').inputValue(), '');
+    assert.equal(await el('mr-plan').inputValue(), '');
+    await el('mr-json').fill(credential('plus'));
+    await el('mr-plan').selectOption('plus');
+    await p.evaluate(() => {
+      const api = window.IDDesignAPI;
+      api.state.actor = { ...api.state.actor, id: 'other-operator' };
+      api.modules.manualRecharge.mount(document.getElementById('manual-workspace'));
+    });
+    assert.equal(await el('mr-json').inputValue(), '');
+    assert.equal(await el('mr-email').innerText(), '—');
+    assert.equal(await el('mr-plan').inputValue(), '');
+  });
+});
 
 test('线路服务掉线时仍可选套餐，恢复后按已选套餐读取最新国家和线路', async t => {
   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
@@ -560,6 +685,14 @@ test('停留工作台时复核已占用名额，回收后可直接打开下一�
     })
   ]);
   await page.locator('#mr-resume:enabled').waitFor();
+  const currentViewer = page.waitForEvent('popup');
+  await page.locator('#mr-resume').click();
+  const resumed = await currentViewer;
+  await resumed.waitForURL('**/' + previous + '/');
+  assert.equal(await page.locator('#mr-json').inputValue(), JSON.stringify({ user: { email: nextEmail } }));
+  await resumed.close();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.locator('#mr-resume:enabled').waitFor();
   const afterVisible = reads;
   slot = null;
   await page.clock.fastForward(15_100);
@@ -568,8 +701,9 @@ test('停留工作台时复核已占用名额，回收后可直接打开下一�
   assert.ok(await page.locator('#mr-launch').isEnabled());
   await page.clock.fastForward(45_000);
   assert.equal(reads, afterVisible + 1, '无占用不轮询');
+  const newViewer = page.waitForEvent('popup');
   await page.locator('#mr-launch').click();
-  await page.getByRole('heading', { name: '第二个账号的窗口' }).waitFor();
+  await (await newViewer).getByRole('heading', { name: '第二个账号的窗口' }).waitFor();
   assert.equal(launches, 1);
 });
 
@@ -651,20 +785,25 @@ test('受管工作台在真实浏览器中按套餐国家混排 IP 资料库并�
   const { chromium } = await import(pathToFileURL(process.env.ID_RECHARGE_QA_PLAYWRIGHT).href);
   const actor = { id: 'qa-ip-library', role: 'admin', active: true, name: 'IP库测试' };
 
-  const pool = [{ id: 16, is_active: 1, label_country_code: 'PH', proxy_url: 'socks5://pool-{session}:secret@8.8.8.16:1080' }];
+  const pool = [
+    { id: 16, is_active: 1, label_country_code: 'PH', proxy_url: 'socks5://pool-{session}:secret@8.8.8.16:1080' },
+    { id: 17, is_active: 1, label_country_code: 'PH', proxy_url: 'socks5://pool-fixed:secret@8.8.8.16:1080',
+      last_check_ok: 1, last_check_ip: '1.1.1.17' }
+  ];
   const selector = createNativeRechargeRouting({
     store: {
       async runQuery(sql, values) {
         if (sql.includes('FROM id_recharge_route_config'))
           return [{ version: 1, plans_json: DEFAULT_PLAN_ROUTES, audit_json: [] }];
-        if (sql.includes('JOIN app_config') || sql.includes('FROM id_recharge_proxy_checks')) return [];
+        if (sql.includes('JOIN app_config')) return [{ id: 17, proxy_type: 'mobile' }];
+        if (sql.includes('FROM id_recharge_proxy_checks')) return [];
         if (sql.includes('FROM proxy_assets p LEFT JOIN'))
           return sql.includes('WHERE p.id = ?') ? pool.filter(row => row.id === values[0]) : pool;
         throw new Error('Unexpected query');
       }
     },
     substituteSession: raw => raw.replace('{session}', 'sticky-pool'),
-    probe: async () => ({ countryCode: 'PH', ip: '1.1.1.16', latencyMs: 120 })
+    probe: async url => ({ countryCode: 'PH', ip: url.includes('pool-fixed') ? '1.1.1.18' : '1.1.1.16', latencyMs: 120 })
   });
   const secret = randomBytes(32).toString('hex');
   const adapter = createNativeRechargeAdapter({
@@ -770,9 +909,14 @@ test('受管工作台在真实浏览器中按套餐国家混排 IP 资料库并�
     const plusOptions = await proxy.locator('option').allTextContents();
     assert.deepEqual(plusOptions, [
       '自动选择最快线路',
-      '线路 #16 · SOCKS5',
+      '代理池 #16 · SOCKS5',
+      '上次出口 1.1.1.17 · 代理池 #17 · SOCKS5',
       'IP库 · 菲律宾住宅1（8.8.8.11:1080） · SOCKS5'
     ]);
+    await proxy.selectOption('17');
+    await page.locator('#mr-probe').click();
+    await page.locator('#mr-result').getByText(/代理池 #17 · SOCKS5 · 菲律宾 PH · 1\.1\.1\.18 · 120 ms/).waitFor();
+    assert.equal(await proxy.inputValue(), '17');
 
     // Pro 100 -> shows EG IP library item only
     await plan.selectOption('pro100');
@@ -815,8 +959,9 @@ test('受管工作台在真实浏览器中按套餐国家混排 IP 资料库并�
     // Auto probe picks the fastest IP library entry and launches the browser window
     await page.locator('#mr-probe').click();
     await page.locator('#mr-result').getByText(/1\.1\.1\.14 · 18 ms/).waitFor();
+    const newViewer = page.waitForEvent('popup');
     await page.locator('#mr-launch').click();
-    await page.getByRole('heading', { name: 'IP库工作区' }).waitFor();
+    await (await newViewer).getByRole('heading', { name: 'IP库工作区' }).waitFor();
     assert.equal(launches.at(-1).expectedCountry, 'PH');
     assert.equal(launches.at(-1).expectedIp, '1.1.1.14');
     assert.deepEqual(errors, []);

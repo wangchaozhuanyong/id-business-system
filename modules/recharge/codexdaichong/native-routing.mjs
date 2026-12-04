@@ -361,8 +361,9 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     if (!result) throw new RechargeRouteError('出口国家检测失败，请检查线路后重试');
     return { ...result, checkedAt: new Date(observation.checkedAt).toISOString() };
   }
-  async function proxies() {
-    return query(proxyWithLabel + ' ORDER BY p.sort_order ASC, p.id ASC');
+  async function proxies({ includeLastCheck = false } = {}) {
+    const fields = includeLastCheck ? proxyColumns + ', p.last_check_ok, p.last_check_ip' : proxyColumns;
+    return query(`SELECT ${fields} ${proxyTable} ORDER BY p.sort_order ASC, p.id ASC`);
   }
   async function readProxyTypes(id) {
     return query(`SELECT p.id, c.config_value AS proxy_type FROM proxy_assets p
@@ -504,12 +505,15 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     await Promise.all(Array.from({ length: Math.min(probeConcurrency, pending.length) }, measure));
     return ranked.sort((a, b) => a.latencyMs - b.latencyMs || a.proxyId - b.proxyId);
   }
-  async function eligibleRows(active, country, { withTypes = false, loadTypes = readProxyTypes } = {}) {
+  async function eligibleRows(active, country, { manualBrowser = false, loadTypes = readProxyTypes } = {}) {
     const countryCandidates = active.filter(row => labelOf(row) === country || labelOf(row) === null);
     const types = new Map(countryCandidates.length ? (await loadTypes()).map(row => [Number(row.id), row.proxy_type]) : []);
-    const reusable = countryCandidates.filter(row =>
+    // A manual window uses the exact measured URL, including any fixed session
+    // already saved by the operator. The worker checks its exit again at launch.
+    if (manualBrowser) return countryCandidates.map(row => ({ ...row, proxyType: types.get(Number(row.id)) || null }))
+      .filter(row => row.proxyType === null || isProxyType(row.proxyType));
+    return countryCandidates.filter(row =>
       allowsProxyTemplate(String(row.proxy_url), types.get(Number(row.id))));
-    return withTypes ? reusable.map(row => ({ ...row, proxyType: types.get(Number(row.id)) || null })) : reusable;
   }
   async function rankCountry(base, candidates, measureProxy, {
     deadline = now() + selectionTimeoutMs, materialize = substitute
@@ -604,13 +608,12 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   // pool's health/usage counters.
   async function manualCandidates(country) {
     const rows = [];
-    for (const row of await proxies()) {
+    for (const row of await proxies({ includeLastCheck: true })) {
       if (Number(row.is_active) !== 1) continue;
       const proxy = manualBrowserProxy(String(row.proxy_url).replace(/\{session\}/gi, 'session'));
       if (proxy) rows.push({ ...row, protocol: proxy.protocol });
     }
-    return (await eligibleRows(rows, country, { withTypes: true }))
-      .filter(row => row.proxyType === null || isProxyType(row.proxyType));
+    return eligibleRows(rows, country, { manualBrowser: true });
   }
   async function manualOptions(plan) {
     const config = await policy();
@@ -626,8 +629,12 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       const currentCheck = check?.status === 'verified' && check.countryCode === country &&
         check.configHash === fingerprint(row.proxy_url.trim()) && publicIp(check.ip);
       if (labelOf(row) !== country && !currentCheck) continue;
-      choices.push({ id: String(row.id), name: '线路 #' + row.id, countryCode: country, protocol: row.protocol,
-        ...(currentCheck && { referenceIp: check.ip }) });
+      // Older pool records may have an IP but no country-verified observation.
+      // Display it only for an independently labeled row; probing still verifies both.
+      const referenceIp = currentCheck ? check.ip :
+        (!check && Number(row.last_check_ok) === 1 && publicIp(row.last_check_ip) ? row.last_check_ip : '');
+      choices.push({ id: String(row.id), name: '代理池 #' + row.id, countryCode: country, protocol: row.protocol,
+        ...(referenceIp && { referenceIp }) });
     }
     return { plans: config.plans, countries: Object.fromEntries(Object.entries(ROUTE_REGIONS)
       .map(([code, region]) => [code, region.label])), choices };

@@ -2,16 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { managesBusiness } from './access-roles.mjs';
 import { manualBrowserEmail, manualBrowserNotes, requireManualPlan } from './manual-browser-records.mjs';
+import { bitProxyPrefix } from './manual-ip-library.mjs';
 import { ManualRenewalError } from './manual-renewal-records.mjs';
 
 export const manualRechargePrefix = '/api/local/manual-recharge/';
 const methods = {
   routes: ['GET'], windows: ['GET'], occupancy: ['GET'], probe: ['POST'], launch: ['POST'],
-  release: ['POST'], 'release-legacy': ['POST'], window: ['PATCH', 'DELETE'],
+  reopen: ['POST'], release: ['POST'], 'release-legacy': ['POST'], window: ['PATCH', 'DELETE'],
 };
 const keys = {
   probe: ['email', 'plan', 'proxyId'], launch: ['email', 'plan', 'ticket', 'notes', 'session'],
-  release: ['id', 'runId'], 'release-legacy': ['email'], window: ['id', 'revision', 'notes'],
+  reopen: ['id'], release: ['id', 'runId'], 'release-legacy': ['email'], window: ['id', 'revision', 'notes'],
 };
 const sessionKeys = ['token', 'email', 'cookies', 'cookieHeader', 'csrfToken', 'deviceId', 'accountId'];
 const cookieNamePattern = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]+$/;
@@ -79,7 +80,8 @@ function canonicalIp(ip) {
 }
 
 export function createManualRechargeHandler({ routes, remote, store, publicOrigin, readJson }) {
-  async function launch(request, actor, body) {
+  const reopening = new Map();
+  async function launch(request, actor, body, existingProfile = false) {
     const email = manualBrowserEmail(body.email);
     const plan = requireManualPlan(body.plan);
     const session = manualRechargeSession(body.session, email);
@@ -100,16 +102,45 @@ export function createManualRechargeHandler({ routes, remote, store, publicOrigi
       planType, region, configVersion, proxyId, proxyType, labelCountryCode, configHash
     };
     const runId = randomUUID();
-    const id = store.stageManualBrowser({ runId, email, plan, notes, routeBinding }, actor);
+    const id = store.stageManualBrowser({ runId, email, plan, notes, routeBinding, existingProfile }, actor);
     const opened = await remote.prepareRecharge(request, { email, runId, proxyUrl: selection.proxyUrl,
       expectedCountry: selection.expectedCountry, expectedIp: selection.expectedIp,
-      ...(session ? { session } : {}) });
+      ...(session ? { session } : {}), ...(existingProfile && { existingProfile }) });
     if (opened.runId !== runId || opened.country !== selection.expectedCountry ||
         canonicalIp(opened.exitIp) !== expected) {
       await remote.releaseRecharge(request, { id, runId });
       throw new ManualRenewalError(409, '浏览器实测出口与测速结果不同，已关闭窗口，请重新测速');
     }
     return { viewerUrl: opened.viewerUrl, country: opened.country, exitIp: opened.exitIp, runId };
+  }
+  async function reopen(request, actor, id) {
+    const { email, plan, routeBinding } = store.manualBrowserWindow(id, actor);
+    const active = await remote.rechargeOccupancy(request);
+    if (active) {
+      if (active.id !== id) throw new ManualRenewalError(423, '另一个账号窗口正在运行，请先保存并关闭该窗口');
+      return { viewerUrl: active.viewerUrl };
+    }
+    const pending = reopening.get(actor.id);
+    if (pending) {
+      if (pending.id === id) return pending.result;
+      throw new ManualRenewalError(423, '另一个账号窗口正在打开，请稍后核对占用');
+    }
+    const result = (async () => {
+      const measure = proxyId => routes.probe(actor, { email, plan, proxyId });
+      let measurement;
+      if (routeBinding?.planType === plan && routeBinding.proxyId) {
+        const savedId = (routeBinding.source === 'bit' ? bitProxyPrefix : '') + routeBinding.proxyId;
+        const { choices } = await routes.options(actor, plan);
+        if (choices.some(choice => String(choice.id) === savedId)) {
+          try { measurement = await measure(savedId); }
+          catch (error) { if (error.status !== 422) throw error; }
+        }
+      }
+      measurement ??= await measure('auto');
+      return launch(request, actor, { email, plan, ticket: measurement.ticket }, true);
+    })();
+    reopening.set(actor.id, { id, result });
+    try { return await result; } finally { reopening.delete(actor.id); }
   }
   async function dispatch(request, actor, action, params) {
     if (action === 'windows') return store.listManualBrowserWindows(params, actor);
@@ -134,6 +165,7 @@ export function createManualRechargeHandler({ routes, remote, store, publicOrigi
     }
     if (typeof body.id !== 'string' || !/^recharge-[a-f0-9]{64}$/.test(body.id))
       throw new ManualRenewalError(400, '缺少有效的充值窗口');
+    if (action === 'reopen') return reopen(request, actor, body.id);
     if (action === 'release') {
       if (!validRun(body.runId)) throw new ManualRenewalError(400, '请刷新当前运行的窗口');
       await remote.releaseRecharge(request, { id: body.id, runId: body.runId });

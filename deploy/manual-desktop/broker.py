@@ -354,7 +354,8 @@ async def read_recharge_config(request):
         base = {'email', 'proxyUrl', 'expectedCountry'}
         managed = base | {'expectedIp', 'runId', 'id'}
         if isinstance(body, dict) and (set(body) == base or set(body) == managed or
-                                       set(body) == base | {'session'} or set(body) == managed | {'session'}):
+                                       set(body) == base | {'session'} or set(body) == managed | {'session'} or
+                                       (set(body) == managed | {'existingProfile'} and body['existingProfile'] is True)):
             if 'session' in body and body['session'] is not None:
                 recharge_session(body['session'])
             if 'runId' in body:
@@ -517,6 +518,9 @@ class RechargeInputs:
                 if config == {'mode': 'renewal'}:
                     if result != {'mode': 'renewal', 'ready': True} or result['ready'] is not True:
                         raise ValueError()
+                elif config.get('existingProfile') and result == {'error': 'profile_missing'}:
+                    outcome.set_result(result)
+                    return
                 else:
                     result = recharge_result(result, config['expectedCountry'], config.get('expectedIp'))
                 outcome.set_result(result)
@@ -799,6 +803,9 @@ def create_app(workers, assets, activate=None, admit=None, startup_seconds=30, c
             active = {k: entry[k] for k in ('id', 'runId')}
             session = current_session(entry['key'])
             if session and entry['phase'] == 'tracking':
+                if expired(session, now()):
+                    await stop_locked(owner, entry['key'])
+                    return web.json_response({'active': None})
                 deadline = session['idleAt'] if session['streams'] else min(session['detachAt'], session['idleAt'])
                 active['recheckAfterMs'] = max(1000, int((deadline - now() + sweep_interval) * 1000))
             else:
@@ -925,6 +932,8 @@ def create_app(workers, assets, activate=None, admit=None, startup_seconds=30, c
                     if await activate(key) is not True:
                         raise web.HTTPServiceUnavailable()
                     result = await asyncio.wait_for(asyncio.shield(receipt), startup_seconds)
+                    if config.get('existingProfile') and result == {'error': 'profile_missing'}:
+                        raise web.HTTPGone()
                     if result is None:
                         if mode == 'renewal':
                             raise web.HTTPServiceUnavailable()

@@ -154,6 +154,7 @@ test('application routes bind measurement to launch, return only display fields 
   // The application, private HTTP bridge, country/ranking rules and record storage run together.
   const observed = new Map();
   let policyVersion = 1;
+  let failOriginalOnce = false;
   const pool = [1, 2].map(id => ({ id, is_active: 1, label_country_code: 'PH',
     proxy_url: (id === 2 ? 'socks5://' : 'http://') + 'session-{session}:' +
       randomUUID() + '@proxy.invalid:' + (8100 + id) }));
@@ -171,6 +172,10 @@ test('application routes bind measurement to launch, return only display fields 
     substituteSession: raw => raw.replace('{session}', randomUUID()),
     async probe(proxyUrl) {
       const fast = new URL(proxyUrl).port === '8102';
+      if (fast && failOriginalOnce) {
+        failOriginalOnce = false;
+        throw new Error('Fixture route unavailable');
+      }
       const observation = { countryCode: 'PH', ip: fast ? '8.8.8.8' : '1.1.1.1', latencyMs: fast ? 32 : 180 };
       observed.set(proxyUrl, observation);
       return observation;
@@ -187,9 +192,11 @@ test('application routes bind measurement to launch, return only display fields 
   const routes = createManualRoutingClient({ upstreamUrl: 'http://127.0.0.1:' + server.address().port, secret });
   let active = null, drift = false, stops = 0;
   const retiredEmails = [];
+  const preparations = [];
   const remote = {
     rechargeReady: async () => true,
     async prepareRecharge(req, spec) {
+      preparations.push(spec);
       const winner = observed.get(spec.proxyUrl);
       assert.equal(winner?.latencyMs, 32, 'desktop got the exact measured session with the lowest latency');
       assert.equal(new URL(spec.proxyUrl).protocol, 'socks5h:');
@@ -241,6 +248,11 @@ test('application routes bind measurement to launch, return only display fields 
   assert.throws(() => store.manualBrowserRouteBinding(active.id, active.runId, other), { status: 409 });
   assert.doesNotMatch(JSON.stringify(routeBinding), /proxy\.invalid|session-|proxyUrl/);
   const row = (await call('windows', 'GET')).data.items[0];
+  const reopen = () => call('reopen', 'POST', { id: row.id });
+  assert.equal((await call('reopen', 'POST', { id: row.id }, other)).status, 404);
+  assert.equal((await call('reopen', 'POST', { id: row.id, email })).status, 400);
+  assert.equal((await reopen()).data.viewerUrl, active.viewerUrl);
+  assert.equal(observed.size, 2, 'an active window reconnects without another probe');
   assert.ok(!Object.hasOwn(row, 'routeBinding'));
   assert.equal(row.notes, request.notes);
   assert.equal((await call('window', 'PATCH', { id: row.id, revision: row.revision, notes: '' })).status, 200);
@@ -260,4 +272,25 @@ test('application routes bind measurement to launch, return only display fields 
   assert.equal((await call('launch', 'POST', { ...request, email: nextAccount.email, ticket: nextProbe.ticket })).status, 200);
   store.markManualBrowserConnected(active.id, active.runId, actor);
   assert.deepEqual(new Set((await call('windows', 'GET')).data.items.map(row => row.email)), new Set([email, nextAccount.email]));
+  assert.equal((await reopen()).status, 423, 'does not replace another account desktop');
+  await call('release', 'POST', { id: active.id, runId: active.runId });
+  const before = preparations.length;
+  const previousSamples = observed.size;
+  const [first, duplicate] = await Promise.all([reopen(), reopen()]);
+  assert.equal(first.status, 200);
+  assert.equal(duplicate.data.viewerUrl, first.data.viewerUrl);
+  assert.equal(preparations.length, before + 1, 'overlapping restores reuse one measured launch');
+  assert.equal(observed.size, previousSamples + 1, 'reopening prefers the saved line when it qualifies');
+  assert.equal(active.id, row.id);
+  assert.notEqual(active.runId, opened.data.runId);
+  assert.equal(preparations.at(-1).existingProfile, true);
+  assert.equal(preparations.at(-1).session, undefined);
+  store.markManualBrowserConnected(row.id, active.runId, actor);
+  assert.equal((await call('windows', 'GET')).data.items.find(item => item.id === row.id).notes, '');
+  await call('release', 'POST', { id: active.id, runId: active.runId });
+  failOriginalOnce = true;
+  const priorFallback = observed.size;
+  const recovered = await reopen();
+  assert.equal(recovered.status, 200, recovered.data.error);
+  assert.equal(observed.size, priorFallback + 2, 'a failed original line triggers the current plan’s automatic measurement');
 });

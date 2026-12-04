@@ -489,19 +489,20 @@ test('frontend workspace preserves selected IP library option across bitbrowser-
       if (sel.startsWith('#')) return elements.get(sel.slice(1)) || null;
       return new FakeElement();
     }
+    querySelectorAll() { return []; }
     scrollIntoView() {}
   }
   const elements = new Map();
   const makeEl = id => { const el = new FakeElement(id); elements.set(id, el); return el; };
   for (const id of [
-    'mr-json', 'mr-paste', 'mr-clear', 'mr-email', 'mr-copy', 'mr-auth-message',
+    'mr-json', 'mr-paste', 'mr-clear', 'mr-email', 'mr-subscription', 'mr-copy', 'mr-auth-message',
     'mr-plan', 'mr-country', 'mr-proxy', 'mr-route-error', 'mr-reload-routes',
     'mr-notes', 'mr-occupancy', 'mr-occupied-text', 'mr-legacy-help',
     'mr-resume', 'mr-release', 'mr-legacy-release', 'mr-reload-slot', 'mr-result',
     'mr-probe', 'mr-launch', 'mr-window-tab', 'mr-window-help', 'bit-address-heading',
     'mr-address-help', 'mr-search-toggle', 'mr-window-search', 'mr-address-search-form',
     'mr-address-search', 'mr-search-close', 'mr-refresh', 'mr-window-panel',
-    'mr-list-message', 'mr-pagination', 'mr-address-panel', 'mr-jump'
+    'mr-list-message', 'mr-open-message', 'mr-pagination', 'mr-address-panel', 'mr-jump'
   ]) makeEl(id);
   const root = new FakeElement('root');
   root.isConnected = true;
@@ -543,7 +544,7 @@ test('frontend workspace preserves selected IP library option across bitbrowser-
         button: () => '',
         titleInfo: () => '',
         icon: () => '',
-        state: { route: 'recharge/start' },
+        state: { route: 'recharge/start', actor: { id: 'operator' }, drafts: new Map() },
         modules: { bitbrowserAddresses: { formatOpenedAt: () => '', addressSearchDraft: '', mount() {}, refreshAddress() {} } }
       },
       addEventListener() {},
@@ -585,6 +586,7 @@ test('frontend workspace preserves selected IP library option across bitbrowser-
 
   // User selects the IP library entry and receives another SSE update -> preserves selection
   elements.get('mr-proxy').value = 'bit:11111111-1111-4111-8111-111111111111';
+  for (const fn of elements.get('mr-proxy').listeners.get('change') || []) fn();
   assert.equal(await mod.onDataChanges(['bitbrowser-proxies']), true);
   assert.equal(elements.get('mr-proxy').value, 'bit:11111111-1111-4111-8111-111111111111');
   assert.equal(elements.get('mr-proxy').options.length, 4);
