@@ -1,3 +1,4 @@
+import { clickInventoryCommand } from './helpers/inventory-toolbar.mjs';
 import { chooseOrderCustomer } from './helpers/order-customer.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -474,7 +475,7 @@ test('账号管理保留注册国家和操作人，未开通库存不会给新�
   await page.locator('#inventory-country-edit').waitFor();
   assert.equal(await page.locator('#inventory-city').count(), 0);
   await page.locator('#drawer').getByRole('button', { name: '取消', exact: true }).click();
-  await page.getByRole('button', { name: '批量导入', exact: true }).click();
+  await clickInventoryCommand(page, 'inventory-import');
   const csv = page.locator('#inventory-import-content');
   await csv.waitFor();
   assert.doesNotMatch(await csv.getAttribute('placeholder'), /城市/);

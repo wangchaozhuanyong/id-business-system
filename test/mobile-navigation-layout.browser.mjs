@@ -42,7 +42,16 @@ test('mobile navigation remains reachable without losing the long-page reading p
         assert(header.y >= 0 && header.y + header.height <= 900, '手机长页的导航入口已滚出视口');
         await page.locator('#nav-toggle').click();
         assert.equal(await page.evaluate(() => scrollY), before, '打开侧栏不应先滚回顶部');
+        await page.waitForFunction(() => Math.abs(document.querySelector('#sidebar').getBoundingClientRect().left) < 1);
+        const menuReachableOnClose = page.evaluate(() => new Promise(resolve => {
+          window.addEventListener('click', () => {
+            const toggle = document.querySelector('#nav-toggle');
+            const box = toggle.getBoundingClientRect();
+            resolve(toggle.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)));
+          }, { once: true });
+        }));
         await page.locator('#sidebar-shade').click({ position: { x: width - 8, y: 200 } });
+        assert(await menuReachableOnClose, '侧栏关闭动画中，菜单按钮应立即接收点击');
         await settle();
         assert(await page.locator('#nav-toggle').evaluate((button) => button === document.activeElement));
         assert.equal(await page.evaluate(() => scrollY), before, '取消侧栏不应改变阅读位置');
@@ -74,8 +83,10 @@ test('mobile navigation remains reachable without losing the long-page reading p
         await page.locator('#nav-toggle').click();
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.waitForFunction(() => !document.body.classList.contains('nav-open'));
+        assert.equal(await sidebar.evaluate(node => node.inert), false, '恢复桌面后侧栏可操作');
         await page.setViewportSize({ width, height: 900 });
         await page.waitForFunction(() => document.querySelector('#nav-toggle').getAttribute('aria-expanded') === 'false');
+        assert(await sidebar.evaluate(node => node.inert), '关闭的手机侧栏不应接受点击或键盘焦点');
         await page.locator('#nav-toggle').click();
         assert(await page.locator('#sidebar-shade').isVisible(), '从桌面切回手机后可以重新打开侧栏');
 

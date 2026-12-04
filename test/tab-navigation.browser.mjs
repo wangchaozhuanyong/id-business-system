@@ -44,7 +44,7 @@ test('横向页签支持触摸留位、激活定位和键盘切换', async t => 
   for (const [route, label] of [['accounts/claude', '库存视图'], ['subscriptions/bank-cards', '银行卡列表'],
     ['online-recharge/chatgpt', 'ChatGPT 充值功能']]) {
     await open(route);
-    const bar = page.locator('#main [aria-label="' + label + '"]');
+    const bar = page.locator('#main .tabs[aria-label="' + label + '"]');
     await bar.waitFor();
     await bar.evaluate(node => {
       const box = node.getBoundingClientRect();

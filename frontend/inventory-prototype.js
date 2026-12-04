@@ -1133,6 +1133,90 @@
     return googlePoolRead;
   }
 
+  const inventoryDesktop = window.matchMedia?.('(min-width: 901px)');
+  let releaseInventoryToolbar;
+  function mountInventoryToolbar() {
+    releaseInventoryToolbar?.();
+    releaseInventoryToolbar = undefined;
+    const bar = document.querySelector('#main .inventory-list-controls');
+    if (!bar || !inventoryDesktop) return;
+    const panel = bar.closest('.panel');
+    const tools = panel.querySelector('.toolbar.list-filter-toolbar');
+    const search = tools?.querySelector('#inventory-list-query');
+    const prompt = search?.placeholder;
+    const actions = bar.querySelector('.inventory-head-actions');
+    const more = bar.querySelector('[data-action="inventory-toolbar-more"]');
+    const receipt = tools?.querySelector('[data-mailbox-delivery-pending]');
+    const progress = panel.querySelector(':scope > [data-business-list-progress]');
+    const stages = [
+      { selector: '.inventory-head-actions > button:not(.primary):not([data-action="inventory-import"])' },
+      { selector: '[data-action="inventory-google-batch"], [data-action="inventory-center"]' },
+      { selector: '[data-action="inventory-import"]' },
+      { selector: '[data-action="column-settings"]' },
+      { selector: '[data-action="inventory-copy-selected"], [data-action="inventory-return-selected"], [data-mailbox-delivery-pending]' },
+      { selector: '.tabs', flag: 'data-fold-tabs' },
+      { selector: '#inventory-country' },
+      { selector: '#inventory-usage-filter' },
+      { selector: '#inventory-status' },
+      { selector: '.inventory-head-actions > .primary' }
+    ];
+    const fit = () => {
+      if (!inventoryDesktop.matches) {
+        if (!bar.hasAttribute('data-compact')) return;
+        const focused = document.activeElement;
+        const menu = document.getElementById(more.getAttribute('aria-controls'));
+        const focusWasInMenu = menu?.contains(focused);
+        if (menu?.matches(':popover-open')) menu.hidePopover();
+        if (tools) (progress || bar).after(tools);
+        if (search) search.placeholder = prompt;
+        for (const el of panel.querySelectorAll('[data-toolbar-folded]')) el.removeAttribute('data-toolbar-folded');
+        for (const attr of ['data-compact', 'data-fold-tabs']) bar.removeAttribute(attr);
+        more.hidden = true;
+        if (focusWasInMenu || focused === more || focused.id === 'inventory-view-tab')
+          bar.querySelector('.tab.active')?.focus({ preventScroll: true });
+        else if (tools?.contains(focused) && focused.getClientRects().length) focused.focus({ preventScroll: true });
+        return;
+      }
+      bar.setAttribute('data-compact', '');
+      if (tools && tools.parentNode !== bar) {
+        const focused = document.activeElement;
+        bar.insertBefore(tools, actions || more);
+        if (tools.contains(focused)) focused.focus({ preventScroll: true });
+      }
+      const fields = [...bar.querySelectorAll('.list-filter-fields select')];
+      for (const field of fields) field.toggleAttribute('data-filter-active', Boolean(field.value));
+      api.fitListToolbar(bar, { more, stages, focusTarget: focused => {
+        if (focused.closest('.tabs')) return bar.querySelector('#inventory-view-tab');
+        if (focused === more || focused.id === 'inventory-view-tab') return bar.querySelector('.tab.active');
+        return more;
+      } });
+      if (search) {
+        const style = getComputedStyle(search);
+        const room = search.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        search.title = prompt;
+        search.placeholder = room >= prompt.length * parseFloat(style.fontSize) ? prompt : '搜索库存';
+      }
+      const badge = more.querySelector('.tab-count');
+      if (badge) {
+        const count = fields.filter(field => field.value && field.hasAttribute('data-toolbar-folded')).length;
+        badge.textContent = String(count);
+        if (count) more.setAttribute('aria-description', `已用 ${count} 项筛选`);
+        else more.removeAttribute('aria-description');
+      }
+    };
+    fit();
+    const sizes = new ResizeObserver(fit);
+    sizes.observe(bar);
+    const receiptVisibility = new MutationObserver(fit);
+    if (receipt) receiptVisibility.observe(receipt, { attributes: true, attributeFilter: ['hidden'] });
+    inventoryDesktop.addEventListener('change', fit);
+    releaseInventoryToolbar = () => {
+      sizes.disconnect();
+      receiptVisibility.disconnect();
+      inventoryDesktop.removeEventListener('change', fit);
+    };
+  }
+
   function inventoryPage() {
     const kind = api.state.route.startsWith('accounts/') ? 'account' : 'mail';
     const type = api.state.route.split('/')[1];
@@ -1393,7 +1477,6 @@
         `<select id="inventory-usage-filter" aria-label="筛选使用状态">${options([['', '全部使用状态'], ...Object.entries(mailUseLabels)], v.usage)}</select>` : ''}</div></div><div class="toolbar-right">${googleDelivery ? (delivery.pendingResetButton?.('google') || '') + button('批量重置', 'inventory-google-batch', '', 'refresh', deliverySnapshot ? '' : 'disabled') : ''}${button('列设置', 'column-settings', '', 'columns', `data-table-id="${esc(title)}库存"`)}${microsoft ? '' : button('提取与归还', 'inventory-center', '', 'return')}${button(microsoft ? '复制邮箱地址' : type === 'google' ? '复制所选邮箱及密码' : '复制所选', 'inventory-copy-selected', '', 'copy', selection.size ? '' : 'disabled')}${!microsoft && v.tab === 'claimed' ? button('归还所选', 'inventory-return-selected', '', 'return', selection.size ? '' : 'disabled') : ''}</div></div>${googleDelivery && googlePoolError ? `<p class="inline-notice warning" role="status">${esc(googlePoolError)} ${button('重试', 'inventory-google-refresh')}</p>` : ''}${list}`;
     }
     const stockTotal = paged ? result?.stockTotal : assets.length;
-    const stockAvailable = paged ? result?.available : microsoft ? counts.available : assets.filter(available).length;
     const tabItems = [
       ...(kind === 'mail' ? [['all', '全部', stockTotal]] : []),
       ['available', ['google', 'microsoft'].includes(type) ? '未使用' : usesAccountLocation(type) ? '可用库存' : '库存', counts.available],
@@ -1403,17 +1486,19 @@
       ['unlocking', '解封中', counts.unlocking],
       ['imports', '导入记录', '']
     ];
+    const tabs = tabItems.map(([id, label, count]) => `<button class="tab ${v.tab === id ? 'active' : ''}" role="tab" aria-selected="${v.tab === id}" data-action="inventory-tab" data-tab="${id}">${label}${count !== undefined && count !== '' ? `<span class="tab-count">${count}</span>` : ''}</button>`).join('');
+    const compactTabs = options(tabItems.map(([id, label, count]) => [id, count == null || count === '' ? label : label + ' ' + count]), v.tab);
+    const filtersApplied = [v.country, v.status, kind === 'mail' && v.usage].filter(Boolean).length;
     return (
       header(title, microsoft ? '维护 Outlook、Hotmail 等个人微软邮箱的登录、验证和辅助邮箱资料，并追溯状态与导入记录。'
         : type === 'claude' ? '历史登记状态保留原记录。是否可用按注册时间、养号门槛及账号状态判定。'
-        : '资料只保存一份，提取、实际使用、归还与异常记录分别追溯。', actions) +
-      summary([
-        ['全部资料', stockTotal ?? '—', '条'],
-        [microsoft ? '未使用' : '当前可提取', stockAvailable ?? '—', '条', true],
-        ['待使用', counts.claimed ?? '—', '条'],
-        ['已实际使用', counts.used ?? '—', '条']
-      ]) +
-      `<section class="panel"><div class="tabs" role="tablist" aria-label="库存视图" data-page-actions="tabs">${tabItems.map(([id, label, count]) => `<button class="tab ${v.tab === id ? 'active' : ''}" role="tab" aria-selected="${v.tab === id}" data-action="inventory-tab" data-tab="${id}">${label}${count !== undefined && count !== '' ? `<span class="tab-count">${count}</span>` : ''}</button>`).join('')}</div>${paged ? '<div data-business-list-progress="inventory" role="status" hidden></div>' : ''}${body}</section>`
+        : '资料只保存一份，提取、实际使用、归还与异常记录分别追溯。') +
+      `<section class="panel"><div class="content-toolbar inventory-list-controls">
+        <div class="tabs" role="tablist" aria-label="库存视图">${tabs}</div>
+        <select id="inventory-view-tab" aria-label="库存视图">${compactTabs}</select>
+        ${actions ? `<div class="toolbar-right page-actions inventory-head-actions">${actions}</div>` : ''}
+        <button type="button" class="button" data-action="inventory-toolbar-more" aria-label="更多库存操作" aria-haspopup="menu" aria-expanded="false" hidden>更多${filtersApplied ? `<span class="tab-count" aria-hidden="true">${filtersApplied}</span>` : ''}</button>
+      </div>${paged ? '<div data-business-list-progress="inventory" role="status" hidden></div>' : ''}${body}</section>`
     );
   }
 
@@ -4710,6 +4795,20 @@
 
   function onClick(action, node, hydrated = false) {
     if (!action.startsWith('inventory-')) return false;
+    if (action === 'inventory-toolbar-more') {
+      const bar = node.closest('.inventory-list-controls');
+      const fields = bar.querySelectorAll('select[data-toolbar-folded]');
+      const choices = [...fields].map(field => api.toolbarFilterButton(field, 'inventory-toolbar-filter')).join('');
+      api.openActionMenu(node, choices, { label: '更多库存操作', commands: bar.querySelectorAll('button[data-toolbar-folded]') });
+      return true;
+    }
+    if (action === 'inventory-toolbar-filter') {
+      const field = document.getElementById(node.dataset.control);
+      if (field?.closest('.inventory-list-controls')) api.openToolbarFilterMenu(node, field, {
+        onChoose: () => document.querySelector('#main [data-action="inventory-toolbar-more"]')?.focus({ preventScroll: true })
+      });
+      return true;
+    }
     if (action === 'inventory-extraction-receipt' || action === 'inventory-extraction-new') {
       const kind = node.closest('form')?.elements['inventory-kind']?.value;
       if (action === 'inventory-extraction-receipt') void readExtractionReceipt(kind, node);
@@ -5339,6 +5438,14 @@
     return true;
   }
   function onChange(node) {
+    if (node.id === 'inventory-view-tab') {
+      const tab = [...node.closest('.inventory-list-controls').querySelectorAll('[data-action="inventory-tab"]')]
+        .find(item => item.dataset.tab === node.value);
+      tab?.click();
+      const next = document.getElementById('inventory-view-tab');
+      (next?.getClientRects().length ? next : document.querySelector('#main .inventory-list-controls .tab.active'))?.focus({ preventScroll: true });
+      return true;
+    }
     if (node.id === 'inventory-use-purpose') {
       updateUseRegistrationMode(node.form);
       saveDrafts();
@@ -5819,6 +5926,8 @@
   window.IDDesignModules.push({
     id: 'inventory',
     deactivate() {
+      releaseInventoryToolbar?.();
+      releaseInventoryToolbar = undefined;
       if (!pagedInventory()) stockPage?.clear();
     },
     clearPageState() {
@@ -5870,6 +5979,7 @@
       return !results.includes(false);
     },
     afterRender({ routeChanged } = {}) {
+      mountInventoryToolbar();
       if (pagedInventory()) void stockPage.read();
       if (routeChanged) {
         if (!pagedInventory()) void refreshGooglePool();

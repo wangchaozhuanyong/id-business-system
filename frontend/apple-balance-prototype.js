@@ -1223,9 +1223,9 @@
       ['unlocking', '解封中'], ['imports', '导入记录']];
     const matches = (row, tab) => tab === 'all' || (tab === 'used' ? usages.get(row.id)?.used :
       tab === 'unused' ? usages.get(row.id)?.state === 'unused' : row.health === tab);
-    const tabs = `<div class="tabs" role="tablist" aria-label="苹果 ID 分类">${categories.map(([key, label]) =>
+    const tabs = `<div class="tabs" role="tablist" aria-label="苹果 ID 分类" data-page-actions="tabs">${categories.map(([key, label]) =>
       `<button type="button" class="tab" role="tab" aria-selected="${selected === key}" data-action="apple-id-tab" data-tab="${key}">${label}${
-        key !== 'imports' && (funding || !['unused', 'used'].includes(key)) ? ` ${accounts.filter(row => matches(row, key)).length}` : ''}</button>`).join('')}</div>`;
+        key !== 'imports' && (funding || !['unused', 'used'].includes(key)) ? `<span class="tab-count">${accounts.filter(row => matches(row, key)).length}</span>` : ''}</button>`).join('')}</div>`;
     const refreshFeedback = `<div class="inline-notice warning" data-apple-balance-error role="status" ${loadState === 'error' || managementError ? '' : 'hidden'}>余额或关联资料刷新失败，当前显示上次成功读取的资料。</div>`;
     const rows = accounts
       .filter(row => matches(row, selected))
@@ -1310,27 +1310,23 @@
           `<div class="action-links">${A.textAction('编辑', 'apple-edit', `data-id="${E(row.id)}"`)}${A.textAction('详情', 'apple-details', `data-id="${E(row.id)}"`)}${A.textAction('更多操作', 'apple-more', `data-id="${E(row.id)}"`)}</div>`
       }
     ];
+    const columnSettings = A.button('列设置', 'column-settings', '', 'columns', 'data-table-id="苹果ID余额"');
+    const body = selected === 'imports' ? A.modules.inventory.renderAppleImports() :
+      `<div class="toolbar list-filters list-filter-toolbar">
+        <div class="toolbar-left"><div class="search-field">${A.icon('search')}<input data-auto-search id="apple-list-search" aria-label="搜索苹果 ID" aria-description="可搜索苹果 ID、注册地区、关联账号或订单" placeholder="苹果 ID、地区、账号或单号" value="${E(S.query || '')}" /></div></div>
+        <div class="toolbar-right">${columnSettings}${localData ? A.button('刷新', 'apple-reload') : ''}</div>
+      </div>` + A.table(columns, A.pageRows(rows, row => [row.createdAt, row.importedAt, row.registered]), '', '苹果ID余额') + A.pagination(rows.length);
     return (
       A.header(
         '苹果 ID 余额',
         '苹果 ID 在账号管理独立维护。确认内购代付后扣减余额；客户退款、Apple 余额退回和更正撤回分别记录。',
-        A.button('列设置', 'column-settings', '', 'columns', 'data-table-id="苹果ID余额"') +
+        (selected === 'imports' ? columnSettings : '') +
           A.button('本表设置', 'inventory-settings', '', 'settings') +
           A.button('批量导入', 'apple-import', '', 'upload') +
           (localData ? A.button('待回款', 'apple-return-pending', '', 'return') : '') +
           A.button('新增苹果 ID', 'apple-add', 'primary', 'plus')
       ) +
-      refreshFeedback +
-      A.summary([
-        ['苹果 ID', accounts.length, '个'],
-        [
-          '余额合计',
-          shown(accounts.reduce((total, row) => M.add(total, row.balance), '0')),
-          'USD · 美元'
-        ],
-        ['有余额', accounts.filter((row) => M.compare(row.balance, '0') > 0).length, '个']
-      ]) +
-      `<section class="panel design-async-region" data-apple-balance-region><div data-apple-balance-progress role="status" hidden></div>${tabs}${selected === 'imports' ? A.modules.inventory.renderAppleImports() : `<div class="toolbar"><div class="toolbar-left"><div class="search-field">${A.icon('search')}<input data-auto-search id="apple-list-search" aria-label="搜索苹果 ID" aria-description="可搜索苹果 ID、注册地区、关联账号或订单" placeholder="苹果 ID、地区、账号或单号" value="${E(S.query || '')}" /></div></div><div class="toolbar-right" data-page-actions>${localData ? A.button('刷新', 'apple-reload') : ''}</div></div>${A.table(columns, A.pageRows(rows, row => [row.createdAt, row.importedAt, row.registered]), '', '苹果ID余额')}${A.pagination(rows.length)}`}</section>`
+      `<section class="panel design-async-region" data-apple-balance-region><div data-apple-balance-progress role="status" hidden></div>${refreshFeedback}${tabs}${body}</section>`
     );
   }
   function saveDrafts() {

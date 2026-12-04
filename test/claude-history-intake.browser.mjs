@@ -1,3 +1,4 @@
+import { clickInventoryCommand } from './helpers/inventory-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -299,7 +300,12 @@ test('Claude 账号历史入口预检、冲突重试、保存和刷新回读', {
   await page.goto(origin + '/#/orders/claude');
   await page.getByText('暂无 Claude 订单', { exact: true }).waitFor();
   assert.equal(await page.locator('[data-table="commerce-orders-Claude"] tbody tr[data-row-id]').count(), 0);
-  await page.getByRole('button', { name: '查看 Claude 订阅', exact: true }).click();
+  const subscriptions = page.getByRole('button', { name: '查看 Claude 订阅', exact: true });
+  if (await subscriptions.isVisible()) await subscriptions.click();
+  else {
+    await page.locator('.order-list-more').click();
+    await page.getByRole('menuitem', { name: '查看 Claude 订阅', exact: true }).click();
+  }
   await page.locator('#subscription-list').getByText('ready-history@example.test', { exact: true }).first().waitFor();
   // A pre-fix persisted record can still have an available flag.
   Object.assign(local.inventory.data.accounts[0], { inventoryState: 'available', used: false, status: '正常' });
@@ -312,8 +318,7 @@ test('Claude 账号历史入口预检、冲突重试、保存和刷新回读', {
   await page.locator('#main [data-page-region="accounts/claude"]')
     .getByText('ready-history@example.test', { exact: true }).waitFor({ state: 'hidden' });
   assert.equal(await page.locator('#main').getByText('历史套餐', { exact: true }).count(), 0);
-  const accountOpen = page.getByRole('button', { name: '历史账号入库', exact: true });
-  await accountOpen.click();
+  await clickInventoryCommand(page, 'inventory-claude-history');
   const accountHeader = (await content.inputValue()).trim();
   const accountInput = accountHeader + '\n' + [
     ['aging-history@example.test', '养号中', '2026-10-29'],
@@ -398,7 +403,7 @@ test('Claude 订单补录复用原账号，保留租户并在订阅显示来源�
     const action = page.getByRole('button', { name: '补录历史销售', exact: true });
     if (await action.isVisible()) await action.click();
     else {
-      await page.locator('#main [data-action="mobile-list-actions"]:visible').first().click();
+      await page.locator('.order-list-more').click();
       await page.getByRole('menuitem', { name: '补录历史销售', exact: true }).click();
     }
     const drawer = page.getByRole('dialog', { name: '补录 Claude 历史销售' });

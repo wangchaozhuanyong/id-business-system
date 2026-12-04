@@ -188,19 +188,27 @@ test('员工审批边界及 GPT 代充原单、来源颜色和跨页关联', { t
     const main = page.locator('#main');
     await page.getByRole('heading', { name: 'GPT 订单', exact: true }).waitFor();
     const search = page.locator('#commerce-search');
-    const legend = main.locator('.gpt-order-origin-bar');
+    const legend = main.locator('.order-source-help');
+    const trigger = legend.locator('summary');
+    assert.equal(await legend.locator('[role="note"]').isVisible(), false);
+    const table = main.locator('.table-viewport').first();
+    await table.waitFor({ state: 'visible' });
+    const listTop = await table.evaluate(el => el.getBoundingClientRect().top);
+    await trigger.hover();
     await legend.getByText('线上代充', { exact: true }).waitFor();
     await legend.getByText('手工录单', { exact: true }).waitFor();
+    assert.equal(await table.evaluate(el => el.getBoundingClientRect().top), listTop);
+    await page.keyboard.press('Escape');
+    await legend.locator('[role="note"]').waitFor({ state: 'hidden' });
     assert.equal(await main.getByText('代充订单同步', { exact: true }).count(), 0);
     const automaticRow = main.locator(`tr[data-row-id="${synced.id}"]`);
     const manualRow = main.locator(`tr[data-row-id="${manual.id}"]`);
     assert.equal(await automaticRow.count(), 0);
     if (role === 'super') {
-      const spacing = await legend.evaluate(node => {
+      const spacing = await trigger.evaluate(node => {
+        const bar = node.closest('.order-list-controls').getBoundingClientRect();
         const box = node.getBoundingClientRect();
-        const labels = [...node.querySelectorAll('[data-order-source]')].map(label => label.getBoundingClientRect());
-        return { top: Math.min(...labels.map(label => label.top)) - box.top,
-          bottom: box.bottom - Math.max(...labels.map(label => label.bottom)) };
+        return { top: box.top - bar.top, bottom: bar.bottom - box.bottom };
       });
       assert(spacing.top >= 8 && spacing.bottom >= 8);
       await page.goto(origin + '/#/orders/gpt/recharge-sync');

@@ -1,3 +1,4 @@
+import { selectMailboxFilter } from './helpers/mailbox-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -204,9 +205,9 @@ test('在线工具启动列表及原有工具操作、布局和草稿兼容', { 
       const table = drawer.locator('.online-tool-mail-list');
       await table.getByText('layout-23@example.test', { exact: true }).waitFor();
       if (width === 1440 && theme === 'light') await screenshot('mailbox-pool-desktop');
-      await page.locator('#ops-mailbox-filter-provider').selectOption('apple');
+      await selectMailboxFilter(page, 'provider', 'apple');
       await drawer.getByText('没有匹配的邮箱', { exact: true }).waitFor();
-      await page.locator('#ops-mailbox-filter-provider').selectOption('');
+      await selectMailboxFilter(page, 'provider', '');
       const mailboxPager = drawer.locator('[data-pagination="operations-mailbox-pool"]');
       await mailboxPager.getByRole('button', { name: '下一页', exact: true }).click();
       await table.getByText('layout-3@example.test', { exact: true }).waitFor();

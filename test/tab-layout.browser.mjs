@@ -21,7 +21,7 @@ const snapshot = () => {
     const style = getComputedStyle(nav);
     return {
       label: nav.getAttribute('aria-label') || nav.className,
-      row: row.className, height: rect.height, navHeight: navRect.height,
+      row: row.className, compactHeader: row.matches('.content-toolbar'), height: rect.height, navHeight: navRect.height,
       topGap: first ? rect.top - container.getBoundingClientRect().top - parseFloat(getComputedStyle(container).borderTopWidth) : null,
       lineInset: first ? container.clientWidth - rect.width : null,
       border: parseFloat(style.borderBottomWidth), rowBorder: parseFloat(getComputedStyle(row).borderBottomWidth),
@@ -143,7 +143,7 @@ try {
       for (const bar of record.bars) {
         assert(bar.topGap === null || bar.topGap <= 1, '页签上方重复留白: ' + message);
         assert(bar.lineInset === null || Math.abs(bar.lineInset) <= 1, '分隔线未覆盖整个页签行: ' + message);
-        const minimumHeight = record.width <= 900 && bar.row === 'content-toolbar' ? 52 : 60;
+        const minimumHeight = record.width <= 900 && bar.compactHeader ? 52 : 60;
         assert(bar.tabs.every(tab => tab.height >= minimumHeight && Math.abs(tab.centerOffset) <= 2), '页签高度或文字居中不符: ' + message);
         assert(bar.tabs.every(tab => tab.font === '14px' && tab.shadow === 'none'), '页签皮肤不一致: ' + message);
         // A borderless wrapper containing only tabs still lets the tabs own their separator.

@@ -1,3 +1,4 @@
+import { clickMailboxCommand } from './helpers/mailbox-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import test from 'node:test';
@@ -110,7 +111,7 @@ test('邮箱池行操作使用右侧抽屉，查询、授权、状态、查询�
   assert.equal(await pool.getByRole('searchbox', { name: '搜索邮箱池' }).inputValue(), 'drawer-');
   assert.equal(await pool.locator('.mailbox-account').count(), listBefore);
   assert.equal(await page.locator('#ops-mailbox-query-panel #ops-managed-query-code').inputValue(), '');
-  await pool.getByRole('button', { name: '邮箱查询', exact: true }).click();
+  await clickMailboxCommand(page, '邮箱查询');
   await drawer.locator('#ops-managed-query-code').fill('MBX-SYNTHETIC-MANUAL');
   await drawer.getByRole('button', { name: '查询邮件', exact: true }).click();
   const mailResults = drawer.locator('#ops-managed-query-results');
@@ -228,7 +229,7 @@ test('邮箱池行操作使用右侧抽屉，查询、授权、状态、查询�
       await page.locator('#main[data-layout-route="customers/list"]').waitFor();
       await page.goto(origin + '/#/plugins/mailboxes');
     }
-    await pool.getByRole('button', { name: '邮箱查询', exact: true }).click();
+    await clickMailboxCommand(page, '邮箱查询');
     await drawer.locator('#ops-managed-query-code').fill('MBX-SYNTHETIC-NEW-QUERY');
     const returned = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname === '/api/local/tools/mailbox-pool');
     releaseRotation();
@@ -314,7 +315,7 @@ test('首次绑定、服务商教程、批量导入及设置抽屉保留输入�
   const email = drawer.locator('#ops-managed-email');
   const credentialHelp = drawer.locator('.field').filter({ has: page.locator('#ops-managed-app-password') }).locator('.title-help');
   async function bind() {
-    await pool.locator('[data-action="ops-mailbox-pool-add"]').click();
+    await clickMailboxCommand(page, '绑定邮箱');
     await drawer.locator('[data-mailbox-operation="create"]').waitFor();
     assert.equal(await pool.locator('#ops-managed-pool-form').count(), 0);
   }

@@ -1,3 +1,4 @@
+import { clickInventoryCommand, selectInventoryView } from './helpers/inventory-toolbar.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
@@ -187,7 +188,7 @@ try {
       assert.equal(document.mailboxes.find(row => row.id === 'relay-page-0').usageLinks.length, 1);
       for (const type of ['google', 'microsoft']) {
         await page.evaluate(type => { location.hash = '#/mailboxes/' + type; }, type);
-        await page.locator('[data-action="inventory-tab"][data-tab="used"]').click();
+        await selectInventoryView(page, 'used');
         await page.locator(`[data-action="inventory-more"][data-id="${type}-used"]:visible`).click();
         await page.locator(`[data-action="inventory-mailbox-platform"][data-id="${type}-used"]:visible`).click();
         await drawer.locator('#inventory-platform-product').selectOption(type === 'google' ? 'gpt' : 'grok');
@@ -205,7 +206,7 @@ try {
       version++;
       await page.goto(origin + '/#/mailboxes/google');
       await page.reload();
-      await page.locator('[data-action="inventory-tab"][data-tab="claimed"]').click();
+      await selectInventoryView(page, 'claimed');
       await page.locator('[data-action="inventory-more"][data-id="new-registration"]:visible').click();
       await page.getByRole('menuitem', { name: '登记注册结果', exact: true }).click();
       assert.equal(await drawer.locator('#inventory-registration-product').inputValue(), 'gemini');
@@ -243,7 +244,7 @@ try {
       assert.equal(document.batches.at(-1).items[0].status, 'pending');
 
       await page.goto(origin + '/#/mailboxes/google');
-      await page.locator('[data-action="inventory-tab"][data-tab="claimed"]').click();
+      await selectInventoryView(page, 'claimed');
       await page.locator('[data-action="inventory-more"][data-id="new-registration"]:visible').click();
       await page.getByRole('menuitem', { name: '登记注册结果', exact: true }).click();
       assert.equal(await drawer.locator('#inventory-registration-product').inputValue(), 'gemini');
@@ -266,7 +267,7 @@ try {
       await drawer.locator('button[form="inventory-asset-form"][type="submit"]').click();
       await drawer.getByText(duplicateMessage, { exact: true }).waitFor();
       await drawer.locator('[data-action="inventory-close"]').click();
-      await page.locator('#main [data-action="inventory-import"]').click();
+      await clickInventoryCommand(page, 'inventory-import');
       await drawer.locator('#inventory-import-content').fill('邮箱,账号登录方式\nrelay-known@example.test,邮箱登录');
       await drawer.getByRole('button', { name: '预览资料', exact: true }).click();
       await drawer.locator('#inventory-import-results').getByText(duplicateMessage, { exact: true }).waitFor();
