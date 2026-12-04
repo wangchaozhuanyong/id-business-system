@@ -15,6 +15,7 @@ import event_gateway
 import event_prerequisites
 import inspect_event_checkpoint
 import readonly_diagnostics
+import recover_event_checkpoint
 import remote
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -236,6 +237,139 @@ class EventReleaseTests(unittest.TestCase):
         self.assertIn("recharge-events.checkpoint.json", rendered)
         self.assertIn('grep -E "task-123"', rendered)
         self.assertNotIn("__INSPECT_CHECKPOINT_B64__", rendered)
+
+    def test_checkpoint_recovery_scanner_identifies_activation_lock_ddl_and_redacts_unexpected_queries(self):
+        schema = recover_event_checkpoint.DATABASE.encode("ascii")
+        saved = {
+            "source": "src-uuid",
+            "database": recover_event_checkpoint.DATABASE,
+            "snapshotDone": True,
+            "position": {"file": "binlog.000006", "position": 37976340},
+        }
+        metadata = ("src-uuid", recover_event_checkpoint.DATABASE, "ROW", "FULL", "FULL", 1)
+        logs = {"binlog.000006": 40000000, "binlog.000007": 1200}
+        activation_ddl = SimpleNamespace(
+            schema=schema,
+            error_code=0,
+            ddl_xid=101,
+            query=(
+                "CREATE TABLE IF NOT EXISTS activation_account_locks (\n"
+                "  account_key VARCHAR(255) NOT NULL PRIMARY KEY,\n"
+                "  job_key VARCHAR(64) NOT NULL,\n"
+                "  acquired_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,\n"
+                "  expires_at TIMESTAMP NOT NULL,\n"
+                "  KEY idx_activation_account_lock_expiry (expires_at)\n"
+                ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+            ),
+            packet=SimpleNamespace(log_pos=37976967),
+        )
+        bootstrap_repeat = SimpleNamespace(
+            schema=schema,
+            error_code=0,
+            query="CREATE TABLE IF NOT EXISTS ip_bans (ip VARCHAR(64) PRIMARY KEY) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4",
+            packet=SimpleNamespace(log_pos=37977985),
+        )
+        begin_evt = SimpleNamespace(schema=schema, error_code=0, query="BEGIN", packet=SimpleNamespace(log_pos=37978100))
+        rotate_evt = SimpleNamespace(next_binlog="binlog.000007")
+        fake_reader = SimpleNamespace(log_file="binlog.000006")
+
+        def iter_clean():
+            yield activation_ddl
+            yield bootstrap_repeat
+            yield begin_evt
+            fake_reader.log_file = "binlog.000007"
+            yield rotate_evt
+
+        report = recover_event_checkpoint.inspect_stream(saved, metadata, logs, iter_clean(), reader=fake_reader)
+        self.assertEqual(report["status"], "ready_to_advance_activation_lock_ddl")
+        self.assertEqual(report["targetPosition"], {"file": "binlog.000006", "position": 37976967})
+        self.assertEqual(report["bootstrapRepeatCount"], 1)
+        self.assertEqual(report["beginCount"], 1)
+        self.assertEqual(report["rotationsCount"], 1)
+        self.assertEqual(report["unexpectedCount"], 0)
+        self.assertTrue(report["reachedHeadFile"])
+
+        bad_ddl = SimpleNamespace(
+            schema=schema,
+            error_code=0,
+            ddl_xid=202,
+            query="ALTER TABLE task_logs ADD COLUMN secret_private_col TEXT",
+            packet=SimpleNamespace(log_pos=37979000),
+        )
+        fake_reader2 = SimpleNamespace(log_file="binlog.000006")
+        bad_report = recover_event_checkpoint.inspect_stream(
+            saved, metadata, logs, [activation_ddl, bad_ddl], reader=fake_reader2
+        )
+        self.assertEqual(bad_report["status"], "unexpected_queries_require_review")
+        self.assertEqual(bad_report["unexpectedCount"], 1)
+        self.assertEqual(bad_report["unexpectedQueries"][0]["knownTable"], "task_logs")
+        self.assertTrue(bad_report["unexpectedQueries"][0]["hasDdlXid"])
+        self.assertNotIn("secret_private_col", json.dumps(bad_report))
+
+    def test_checkpoint_host_apply_archives_original_preserves_mode_and_refuses_dirty_state(self):
+        runtime = ROOT / ".runtime"
+        runtime.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=runtime) as directory:
+            root = Path(directory)
+            cp = root / "recharge-events.checkpoint.json"
+            backups = root / "backups"
+            initial = {
+                "source": "src-uuid",
+                "database": recover_event_checkpoint.DATABASE,
+                "position": {"file": "binlog.000006", "position": 37976340},
+                "snapshotDone": True,
+            }
+            cp.write_bytes(json.dumps(initial, separators=(",", ":")).encode("utf-8"))
+            cp.chmod(0o600)
+
+            dirty = {"status": "unexpected_queries_require_review"}
+            refused = recover_event_checkpoint.host_apply(
+                checkpoint_path=cp, backup_dir=backups, inspect_fn=lambda: dirty, active_cdc_fn=lambda: 0
+            )
+            self.assertFalse(refused["applied"])
+            self.assertEqual(json.loads(cp.read_text()), initial)
+
+            ready = {
+                "status": "ready_to_advance_activation_lock_ddl",
+                "sourceMatches": True,
+                "databaseMatches": True,
+                "rowMetadataMatches": True,
+                "snapshotAcknowledged": True,
+                "checkpoint": {"file": "binlog.000006", "position": 37976340},
+                "activationLockEvent": {"file": "binlog.000006", "endPosition": 37976967, "hasDdlXid": True},
+                "targetPosition": {"file": "binlog.000006", "position": 37976967},
+                "unexpectedCount": 0,
+            }
+            clean = {
+                "status": "already_clean_no_blocking_ddl",
+                "checkpoint": {"file": "binlog.000006", "position": 37976967},
+                "unexpectedCount": 0,
+            }
+            calls = iter([ready, clean])
+            result = recover_event_checkpoint.host_apply(
+                checkpoint_path=cp,
+                backup_dir=backups,
+                inspect_fn=lambda: next(calls),
+                active_cdc_fn=lambda: 0,
+                stamp="fixture",
+            )
+            self.assertTrue(result["applied"])
+            self.assertTrue(result["verifiedClean"])
+            archived = Path(result["archive"])
+            self.assertEqual(json.loads(archived.read_text()), initial)
+            self.assertEqual(archived.stat().st_mode & 0o777, 0o600)
+            updated = json.loads(cp.read_text())
+            self.assertEqual(updated["position"], {"file": "binlog.000006", "position": 37976967})
+            self.assertTrue(updated["snapshotDone"])
+            self.assertEqual(cp.stat().st_mode & 0o777, 0o600)
+
+    def test_checkpoint_recovery_shell_renders_self(self):
+        inspect_sh = recover_event_checkpoint.render_shell("inspect")
+        apply_sh = recover_event_checkpoint.render_shell("apply")
+        self.assertNotIn("__SELF_B64__", inspect_sh)
+        self.assertNotIn("__SELF_B64__", apply_sh)
+        self.assertIn("--in-app-inspect", inspect_sh)
+        self.assertIn("--host-apply", apply_sh)
 
 
 if __name__ == '__main__':

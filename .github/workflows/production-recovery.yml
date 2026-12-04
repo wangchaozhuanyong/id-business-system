@@ -4,9 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       sha:
-        description: 失败的原生发布 SHA（用于关闭 gate 并恢复受理标记）
-        required: true
+        description: 失败的原生发布 SHA（关闭 gate 并恢复受理标记时填写；CDC 恢复动作留空）
+        required: false
+        default: ''
         type: string
+      cdc_checkpoint_action:
+        description: 可选 CDC 断点只读巡检或精确推进（none / inspect / advance-activation-lock-ddl）
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - inspect
+          - advance-activation-lock-ddl
 
 permissions:
   contents: read
@@ -37,7 +47,31 @@ jobs:
               {"Effect":"Allow","Action":"ssm:SendCommand","Resource":["arn:aws:ssm:ap-northeast-1::document/AWS-RunShellScript","arn:aws:ec2:ap-northeast-1:098208446664:instance/i-0838cebf64f0e2a89"]},
               {"Effect":"Allow","Action":["ssm:GetCommandInvocation","ssm:ListCommands"],"Resource":"*"}
             ]}
-      - name: Restore gate, admission marker, adapter and worker
+      - name: Restore gate, admission marker, adapter and worker or recover CDC checkpoint
         env:
           SHA: ${{ inputs.sha }}
-        run: python3 -B deploy/website/recover_core_release.py "$SHA"
+          CDC_CHECKPOINT_ACTION: ${{ inputs.cdc_checkpoint_action }}
+        run: |
+          case "${CDC_CHECKPOINT_ACTION:-none}" in
+            none|'')
+              python3 -B deploy/website/recover_core_release.py "$SHA"
+              ;;
+            inspect)
+              if [ -n "${SHA:-}" ]; then
+                echo "sha must be empty when cdc_checkpoint_action=inspect" >&2
+                exit 2
+              fi
+              python3 -B deploy/website/recover_event_checkpoint.py --inspect
+              ;;
+            advance-activation-lock-ddl)
+              if [ -n "${SHA:-}" ]; then
+                echo "sha must be empty when cdc_checkpoint_action=advance-activation-lock-ddl" >&2
+                exit 2
+              fi
+              python3 -B deploy/website/recover_event_checkpoint.py --apply
+              ;;
+            *)
+              echo "unsupported cdc_checkpoint_action: $CDC_CHECKPOINT_ACTION" >&2
+              exit 2
+              ;;
+          esac
