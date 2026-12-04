@@ -1,6 +1,7 @@
 """Read-only production diagnostics over SSM. Never writes business data or restarts anything."""
 import base64
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -37,6 +38,14 @@ echo '=== CHROMIUM PROBE ==='
 docker exec id-business-independent-recharge-native sh -c 'ls -1 /root/.cache/ms-playwright 2>/dev/null || ls -1 /ms-playwright 2>/dev/null || echo no-playwright-dir' 2>&1 | tail -8
 echo '=== ADAPTER LOG TAIL ==='
 docker logs --tail 80 id-business-independent-recharge 2>&1 | tail -60
+echo '=== APP EVENT SUBSCRIBER LOGS ==='
+docker logs --since 12h id-business-independent-app 2>&1 | grep -E 'recharge_event_subscriber|order-sync' | tail -40
+echo '=== EVENT CHECKPOINT FILE ==='
+ls -la /opt/id-business-independent/formal/data/recharge-events.checkpoint.json 2>&1
+echo '=== EVENT CHECKPOINT INSPECT ==='
+systemd-creds decrypt --name=independent-recharge-events /opt/id-business-independent/formal/private/independent-recharge-events.cred - 2>/dev/null \
+  | docker exec -i -e PYTHONPATH=/external-events-runtime id-business-independent-app \
+    python3 -B -c "$(printf '%s' '__INSPECT_CHECKPOINT_B64__' | base64 -d)" --in-app 2>&1
 echo '=== DISK ==='
 df -h /opt /var
 """
@@ -46,13 +55,20 @@ def aws(*args, timeout=30):
     return subprocess.run(["aws", *args], capture_output=True, text=True, timeout=timeout)
 
 
+def render_shell(task=""):
+    checkpoint_inspector = base64.b64encode(
+        Path(__file__).with_name("inspect_event_checkpoint.py").read_bytes()
+    ).decode("ascii")
+    return SHELL.replace("__TASK_FILTER__", task).replace("__INSPECT_CHECKPOINT_B64__", checkpoint_inspector)
+
+
 def main():
     instance = sys.argv[1] if len(sys.argv) > 1 else INSTANCE
     task = sys.argv[2] if len(sys.argv) > 2 else ""
     if task and not re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", task):
         print("invalid task pattern", file=sys.stderr)
         return 2
-    shell = SHELL.replace("__TASK_FILTER__", task)
+    shell = render_shell(task)
     encoded = base64.b64encode(shell.encode("utf-8")).decode("ascii")
     sent = aws("ssm", "send-command", "--instance-ids", instance,
                "--document-name", "AWS-RunShellScript",
