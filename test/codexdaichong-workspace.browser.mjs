@@ -13,11 +13,9 @@ const mount = '/integrations/codexdaichong';
 const pageNames = [
   ['dashboard', '概览中心'],
   ['config', '系统配置'],
-  ['proxies', '代理池'],
   ['tax_addresses', '免税地址'],
   ['checkout_debug', '支付链接调试'],
   ['cards', '银行卡池'],
-  ['cdks', 'CDK 管理'],
   ['sessions', 'Session 管理'],
   ['cancel_renewal', '续费管理'],
   ['logs', '任务管理'],
@@ -198,7 +196,7 @@ test(
     await page.locator('#local-auth-email').fill(user.email);
     await page.locator('#local-auth-password').fill(user.password);
     await page.getByRole('button', { name: '登录', exact: true }).click();
-    const iframe = '.recharge-integration__content iframe:not([hidden])';
+    const iframe = '#main > [data-page-region]:not([hidden]) .recharge-integration__content iframe:not([hidden])';
     const frame = page.frameLocator(iframe);
     const nav = page.getByRole('navigation', { name: 'ChatGPT 充值功能' });
     const select = (name) => nav.getByRole('button', { name, exact: true }).click();
@@ -236,6 +234,16 @@ test(
     await frame.getByRole('link', { name: '发票助手' }).click();
     await frame.locator('body[data-recharge-view="subscription"]').waitFor();
 
+    assert.equal(await nav.getByRole('button', { name: '代理池', exact: true }).count(), 0);
+    await page.goto(origin + '/#/online-recharge/proxies');
+    await frame.locator('#proxies.active #proxy_pool_body').waitFor();
+    await page.goto(origin + '/#/online-recharge/cdks');
+    const codes = frame.locator('#cdks.active #cdk_body');
+    await codes.getByText(cdk, { exact: true }).waitFor();
+    await codes.getByText('<img src=x onerror=window.testInjected=1>', { exact: true }).waitFor();
+    assert.equal(await codes.locator('img[src="x"]').count(), 0);
+    await page.goto(origin + '/#/online-recharge/chatgpt');
+    assert.equal(await nav.getByRole('button', { name: 'CDK 管理', exact: true }).count(), 0);
     for (const [id, name] of pageNames) {
       if (id === 'cards') {
         assert.equal(await nav.getByRole('button', { name, exact: true }).count(), 0);
@@ -247,14 +255,6 @@ test(
         await select(name);
       }
       await frame.locator('#' + id + '.active').waitFor();
-      if (id === 'cdks') {
-        await frame.locator('#cdk_body').getByText(cdk, { exact: true }).waitFor();
-        await frame
-          .locator('#cdk_body')
-          .getByText('<img src=x onerror=window.testInjected=1>', { exact: true })
-          .waitFor();
-        assert.equal(await frame.locator('#cdk_body img[src="x"]').count(), 0);
-      }
       if (id === 'cards') {
         await frame.locator('#card_pool_list_body').getByText('演示持卡人').waitFor();
         await page.getByRole('link', { name: 'ChatGPT 充值', exact: true }).click();

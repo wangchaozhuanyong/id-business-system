@@ -189,6 +189,9 @@ export async function startCodexdaichongDemoSite(
     }
     if (!['GET', 'HEAD'].includes(req.method))
       return json(res, { success: false, message: '演示站不执行此操作' }, 403);
+    // The demo pool has one unassigned card, legacy matching, and no reuse limit.
+    if (path === '/api/workspace/stock') return json(res, { success: true,
+      plans: ['plus', 'pro100', 'pro200', 'pro500'].map(plan => ({ plan, availableCards: 1, remainingUses: null })) });
     if (path === '/api/public/runtime')
       return json(res, {
         success: true,
@@ -225,7 +228,8 @@ export async function startCodexdaichongDemoSite(
       );
     if (path === root + 'cards')
       return json(res, { planPolicy: { version: 0, strict: false },
-        cards: [{ id: 1, last4: '0007', card_holder: '虚构演示持卡人', allowed_plans: null }] });
+        cards: [{ id: 1, last4: '0007', card_holder: '虚构演示持卡人', is_active: 1, usage_count: 0,
+          status: '正常', cooldown_until: null, allowed_plans: null }] });
     const tasks = [...jobs.values()].map(readJob);
     if (path === root + 'task-logs')
       return json(res, {

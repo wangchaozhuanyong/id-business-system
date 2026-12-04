@@ -8,11 +8,9 @@ import { toggleDesignTheme } from './helpers/offline-design.mjs';
 const adminViews = [
   ['概览中心', '#dashboard', '#stat_total'],
   ['系统配置', '#config', '#orbitcard_base_url', '[onclick="saveAllConfigs()"]'],
-  ['代理池', '#proxies', '#proxy_pool_body', '[onclick="testAllSavedProxies()"]'],
   ['免税地址', '#tax_addresses', '#address_empty_hint', '#btn_generate_us_addresses'],
   ['支付链接调试', '#checkout_debug', '#checkout_session_input', '#checkout_generate_btn'],
   ['银行卡池', '#cards', '#card_pool_list_body', '[onclick="toggleCardPoolImportBox()"]'],
-  ['CDK 管理', '#cdks', '#cdk_body', '[onclick="generateCDKs(this)"]'],
   ['Session 管理', '#sessions', '#session_body'],
   ['续费管理', '#cancel_renewal', '#cancel_renewal_session', '#cancel_renewal_btn'],
   ['任务管理', '#logs', '#log_body'],
@@ -74,7 +72,7 @@ test('local demo workspace, retry, refresh failure and restart', { timeout: 45_0
   );
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
-  const frame = page.frameLocator('.recharge-integration__content iframe:not([hidden])');
+  const frame = page.frameLocator('#main > [data-page-region]:not([hidden]) .recharge-integration__content iframe:not([hidden])');
   await page.addInitScript(() => {
     if (window.parent !== window) return;
     window.rechargeLockEvents = [];
@@ -161,6 +159,29 @@ test('local demo workspace, retry, refresh failure and restart', { timeout: 45_0
       { width, view }
     );
   };
+  const verifyProxyPage = async width => {
+    assert.equal(await nav.getByRole('button', { name: '代理池', exact: true }).count(), 0);
+    await page.goto(host.url + '#/online-recharge/proxies');
+    await verifyAdminLayout('#proxies', width);
+    await frame.locator('#proxy_pool_body').waitFor();
+    await frame.getByRole('button', { name: '批量检测活跃', exact: true, disabled: true }).waitFor();
+    await page.goto(host.url + '#/online-recharge/chatgpt');
+    await nav.waitFor();
+  };
+  const verifyCdkPage = async width => {
+    assert.equal(await nav.getByRole('button', { name: 'CDK 管理', exact: true }).count(), 0);
+    await page.goto(host.url + '#/online-recharge/cdks');
+    await verifyAdminLayout('#cdks', width);
+    await frame.locator('#cdk_body').getByText(cdk, { exact: true }).waitFor();
+    await frame.locator('#cdk_search:enabled').waitFor();
+    await frame.locator('.cdk-copy[aria-disabled="true"]').filter({ hasText: cdk }).waitFor();
+    await frame.getByRole('button', { name: '生成', exact: true, disabled: true }).waitFor();
+    const statusFilter = frame.locator('[data-filter="cdk"]');
+    await statusFilter.locator('.filter-trigger').click();
+    await statusFilter.getByRole('button', { name: '未使用', exact: true }).click();
+    await page.goto(host.url + '#/online-recharge/chatgpt');
+    await nav.waitFor();
+  };
 
   await page.goto(host.url + '#/recharge/start');
   const addresses = page.locator('#bit-addresses-host');
@@ -200,7 +221,8 @@ test('local demo workspace, retry, refresh failure and restart', { timeout: 45_0
   await page.setViewportSize({ width: 1280, height: 850 });
 
   await page.goto(host.url + '#/workspace/recharge');
-  await frame.locator('#tokenInput:disabled').waitFor();
+  await frame.locator('#tokenInput[readonly]').waitFor();
+  assert(await frame.locator('#startBtn').isDisabled());
   assert.equal(await frame.locator('.workspace-recharge-heading h1').isVisible(), false);
   assert.equal(
     await frame.getByText('验码后自动匹配套餐，请核对账号再提交。', { exact: true }).count(),
@@ -374,6 +396,8 @@ test('local demo workspace, retry, refresh failure and restart', { timeout: 45_0
   await invoiceHelp.locator('.title-description').waitFor();
   await frame.locator('#billingLink[aria-disabled="true"]').waitFor({ state: 'attached' });
 
+  await verifyProxyPage(1280);
+  await verifyCdkPage(1280);
   for (const [name, view, content, disabled] of adminViews) {
     await select(name);
     await verifyAdminLayout(view, 1280);
@@ -388,23 +412,6 @@ test('local demo workspace, retry, refresh failure and restart', { timeout: 45_0
         .waitFor();
     if (name === '银行卡池') {
       await frame.locator(content).getByText('虚构演示持卡人').waitFor();
-    }
-    if (name === 'CDK 管理') {
-      await frame.locator(content).getByText(cdk, { exact: true }).waitFor();
-      await frame.locator('#cdk_search:enabled').waitFor();
-      await frame.locator('.cdk-copy[aria-disabled="true"]').filter({ hasText: cdk }).waitFor();
-      await verifyToolbarRow(
-        '#cdks .panel-header',
-        '.panel-title, input, select, .btn, .filter-trigger'
-      );
-      await frame
-        .locator('#cdks .table-toolbar-filters')
-        .getByRole('button', { name: '全部状态' })
-        .click();
-      await frame
-        .locator('#cdks .table-toolbar-filters')
-        .getByRole('button', { name: '未使用', exact: true })
-        .click();
     }
     if (name === 'Session 管理') {
       await verifyToolbarRow('#sessions .panel-header', '.panel-title, input, button');
@@ -443,6 +450,8 @@ test('local demo workspace, retry, refresh failure and restart', { timeout: 45_0
   await page.setViewportSize({ width: 390, height: 844 });
   await toggleDesignTheme(page);
   await frame.locator('html[data-id-theme="dark"]').waitFor({ state: 'attached' });
+  await verifyProxyPage(390);
+  await verifyCdkPage(390);
   for (const [name, view] of adminViews) {
     await select(name);
     await verifyAdminLayout(view, 390);

@@ -5,7 +5,10 @@ import { isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { CODEXDAICHONG_REVISION } from './prepare.mjs';
+import { setupRedemptionWorkspace } from './workspace-redemption.mjs';
+import { createRedemptionPresentation } from './redemption-presentation.mjs';
 import { workspaceGuide, workspaceIcon } from './workspace-guide.mjs';
+import { renewalManagementPanel, setupRenewalManagement } from './renewal-management.mjs';
 import { normalizeRechargeProxyInput } from './proxy-input.mjs';
 import { proxyTypeLabels } from '../bitbrowser/proxy-types.mjs';
 import { RECHARGE_STAGE_LABELS, RECHARGE_STEP_LABELS } from './progress-presentation.mjs';
@@ -62,6 +65,65 @@ function localUrls(source) {
       '${protocol}//${window.location.host}`',
       '${protocol}//${window.location.host}' + prefix + '/socket`'
     );
+}
+
+// Shared by the admin client and the renewal form embedded in the redemption workspace.
+async function fetchWithAccountSecurity(url, options, isCurrent = () => !options.signal?.aborted, checkHostLogin) {
+  const send = () => fetch(url, { ...options, credentials: 'same-origin' });
+  let response = await send();
+  if (response.status === 403 && options.method && !['GET', 'HEAD'].includes(options.method)) {
+    const detail = await response.clone().json().catch(() => null);
+    if (detail?.code === 'SECURITY_CONFIRMATION_REQUIRED' && isCurrent()) {
+      const confirmed = await window.parent.IDAccountSecurity?.verify();
+      if (confirmed && isCurrent()) response = await send();
+    }
+  }
+  if (response.status === 401 && !(checkHostLogin && await checkHostLogin())) {
+    window.idRechargeReport('session-expired');
+    throw new Error('统一登录已失效');
+  }
+  return response;
+}
+
+// A 401 from the subscription provider can refer to the pasted account, independently of the operator.
+async function renewalHostLoginActive() {
+  const sessionUrl = new URL('api/local/auth/session', window.location.origin);
+  const response = await fetch(sessionUrl, {
+    credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
+  }).catch(() => null);
+  if (response?.status !== 401) {
+    const session = response?.ok ? await response.json().catch(() => null) : null;
+    if (typeof session?.configured !== 'boolean') throw new Error('暂时无法核对后台登录状态，请稍后重试。');
+    if (session.actor?.id) return true;
+  }
+  window.idRechargeRenewalManagement?.setAccess(false, '后台登录已失效，请重新登录后办理。');
+  return false;
+}
+
+function renewalPanelScript(adminJs) {
+  const start = adminJs.indexOf('async function requestCancelAutoRenew(');
+  const end = adminJs.indexOf('function applyRenewalStatusFromResult(', start);
+  if (start < 0 || end < 0) throw new Error('上游界面缺少续费管理请求');
+  // Use the pinned client's two existing requests, including their receipt and payload contracts.
+  const requests = adminJs.slice(start, end);
+  return `<script>(() => {
+    ${fetchWithAccountSecurity.toString()}
+    ${renewalHostLoginActive.toString()}
+    async function readJsonResponse(response) {
+      const data = await response.json().catch(() => null);
+      if (!data) return { ok: false, message: '续费服务未返回有效回执，请先核对账号的续费状态。' };
+      return { ok: true, data: { ...data, message: data.message || data.error } };
+    }
+    function submit(action, session, isCurrent) {
+      const authFetch = (url, options) => fetchWithAccountSecurity(url, options, isCurrent, renewalHostLoginActive);
+      ${requests}
+      return action === 'enable' ? requestEnableAutoRenew(session) : requestCancelAutoRenew(session);
+    }
+    (${setupRenewalManagement.toString()})({
+      cancel: (session, isCurrent) => submit('cancel', session, isCurrent),
+      enable: (session, isCurrent) => submit('enable', session, isCurrent)
+    });
+  })();</script>`;
 }
 
 function adaptAdminPagination(source) {
@@ -266,8 +328,7 @@ function adaptRemoteAdminPagination(source) {
   `);
 }
 
-// The host mounts a dedicated card-pool document. Other admin documents still
-// initialize the full console and can navigate freely between its sections.
+// Only the dedicated card-pool document reads individual card sections here.
 function adaptHostedCardPool(source) {
   source = replaceOne(source, "            if (pId === 'cards') {",
     "            if (pId === 'cards' && !hostedCardPool) {");
@@ -926,19 +987,14 @@ function adaptAdminScript(source, routingScript) {
     'function redirectToLogin()',
     'async function loadAdminSecurityStatus()',
     `
+        const hostModule = window.frameElement?.closest('[data-recharge-module]')?.dataset.rechargeModule;
+        const hostedProxyPool = hostModule === 'proxies';
+        const hostedManagementView = hostedProxyPool || hostModule === 'cdks' ? hostModule : null;
+        ${fetchWithAccountSecurity.toString()}
         async function authFetch(url, options = {}) {
-            const request = () => fetch(url, { ...options, credentials: 'same-origin' });
-            let response = await request();
-            if (response.status === 403 && options.method && !['GET', 'HEAD'].includes(options.method)) {
-                const detail = await response.clone().json().catch(() => null);
-                if (detail?.code === 'SECURITY_CONFIRMATION_REQUIRED' && !options.signal?.aborted) {
-                    const confirmed = await window.parent.IDAccountSecurity?.verify();
-                    if (confirmed && !options.signal?.aborted) response = await request();
-                }
-            }
-            if (response.status === 401) {
-                window.idRechargeReport('session-expired');
-                throw new Error('统一登录已失效');
+            const response = await fetchWithAccountSecurity(url, options);
+            if (hostedManagementView && response.status === 403 && (!options.method || options.method === 'GET')) {
+                window.idRechargeReport(hostedProxyPool ? 'proxy-access-denied' : 'management-access-denied');
             }
             return response;
         }
@@ -971,6 +1027,26 @@ function adaptAdminScript(source, routingScript) {
   source = replaceOne(source,
     '                    await loadCdkList();\n                } catch (cdkError)',
     "                    if (document.getElementById('cdks')?.classList.contains('active')) await loadCdkList();\n                } catch (cdkError)");
+  source = replaceOne(source, "if (pId === 'cdks') {", "if (pId === 'cdks' && hostedManagementView !== 'cdks') {");
+  source = replaceOne(source, 'async function loadData(isInitial = false) {',
+    "async function loadData(isInitial = false) {\n            if (hostedManagementView === 'cdks') return loadCdkList();");
+  source = replaceOne(source, "async function loadCdkList() {\n            const cdkRes = await authFetch('/api/admin/cdks');",
+    `let cdkReadVersion = 0;
+        let cdkListLoaded = false;
+        async function loadCdkList(signal) {
+            const version = ++cdkReadVersion;
+            const cdkRes = await authFetch('/api/admin/cdks', { signal, cache: 'no-store' });`);
+  source = replaceOne(source, 'throw new Error(cdkData?.message || `加载 CDK 失败（${cdkRes.status}）`);',
+    'throw Object.assign(new Error(cdkData?.message || `加载 CDK 失败（${cdkRes.status}）`), { status: cdkRes.status });');
+  source = replaceOne(source, '            cdkPool = Array.isArray(cdkData)',
+    '            if (version !== cdkReadVersion || signal?.aborted) return;\n            cdkListLoaded = true;\n            cdkPool = Array.isArray(cdkData)');
+  source = replaceOne(source, "            renderPagination('cdk_pagination', 'cdk', pageData.total);",
+    `            if (cdkListLoaded && !pageData.total) {
+                const cell = tbody.insertRow().insertCell();
+                cell.colSpan = 8;
+                cell.textContent = cdkPool.length ? '没有符合条件的激活码' : '暂无激活码';
+            }
+            renderPagination('cdk_pagination', 'cdk', pageData.total);`);
   source = replaceSection(
     source,
     'async function ensureAdminSession()',
@@ -995,6 +1071,13 @@ function adaptAdminScript(source, routingScript) {
             }
             try {
                 await ensureAdminSession();
+                if (hostedManagementView) {
+                    window.idRechargeSelect(hostedManagementView);
+                    if (hostedManagementView === 'cdks') await loadCdkList();
+                    lucide.createIcons();
+                    window.idRechargeReport('ready');
+                    return;
+                }
                 if (document.documentElement.hasAttribute('data-recharge-telegram')) {
                     const statusUrl = new URL('api/local/system-monitoring?tab=legacy', location.origin);
                     const status = await authFetch(statusUrl, { cache: 'no-store' });
@@ -1457,11 +1540,14 @@ function adaptRedeemHtml(source) {
     ],
     [
       'function showStatus(message, type) {',
-      'function showStatus(message, type, queryMarkup = false) {'
+      'function showStatus(message, type, queryMarkup = false, target = statusMsg) {'
     ],
     [
-      'statusMsg.innerHTML = message;',
-      'if (queryMarkup) statusMsg.innerHTML = message;\n            else statusMsg.textContent = message;'
+      "statusMsg.innerHTML = message;\n            statusMsg.className = `status-message ${type === 'success' ? 'status-success' : 'status-error'}`;\n            statusMsg.style.display = 'block';",
+      `if (queryMarkup) target.innerHTML = message;
+            else target.textContent = message;
+            target.className = 'status-message ' + (type === 'success' ? 'status-success' : 'status-error');
+            target.style.display = 'block';`
     ],
     [
       "showStatus(resultHtml, isUsed ? 'error' : 'success');",
@@ -1545,7 +1631,7 @@ function adaptRedeemSubmission(source, workspace) {
                 queryInput.value = cdk;
                 message += ' 该兑换码有待核对的提交，请先查询。';
             }
-            showStatus(message, 'error');
+            ${workspace ? "showStatus(message, 'error', false, document.getElementById('workspaceCodeFeedback'));" : "showStatus(message, 'error');"}
         }
         function beginSubmissionRecord() {
             if (!verifiedCdkKey) return false;
@@ -1680,7 +1766,7 @@ function adaptRechargeProgress(source, workspace) {
     [
       "setProgress(3, '正在恢复任务进度...');",
       workspace
-        ? "window.idRechargeWorkspaceLog?.receipt('兑换码关联一笔进行中的任务，正在恢复读取。');\n                        applyTaskState({ status: 'running' }, false);"
+        ? "showExistingTaskAccount();\n                        window.idRechargeWorkspaceLog?.receipt('兑换码关联一笔进行中的任务，正在恢复读取。');\n                        applyTaskState({ status: 'running' }, false);"
         : "applyTaskState({ status: 'running' });"
     ],
     ["                        showStatus(data.data?.message || '检测到当前 CDK 正在开通中，正在恢复任务进度...', 'success');", ''],
@@ -1716,14 +1802,18 @@ function adaptRechargeProgress(source, workspace) {
         '                    const taskSummary = queryTaskSummary(data.data);'
     ],
     [
+      '<div class="query-row"><span>CDK 类型</span><strong>自助激活码</strong></div>',
+      '<div class="query-row"><span>兑换码状态</span><strong class="status-${statusClass}">${escapeHtml(statusText)}</strong></div>'
+    ],
+    [
       '<div class="query-row"><span>当前状态</span><strong class="status-${statusClass}">${escapeHtml(statusText)}</strong></div>',
-      '<div class="query-row"><span>兑换码状态</span><strong class="status-${statusClass}">${escapeHtml(statusText)}</strong></div>\n' +
-        '                            ${taskSummary ? `<div class="query-row"><span>开通进度</span><strong data-recharge-query-stage>${escapeHtml(taskSummary)}</strong></div>` : \'\'}'
+      '${taskSummary ? `<div class="query-row"><span>开通进度</span><strong data-recharge-query-stage>${escapeHtml(taskSummary)}</strong></div>` : \'\'}\n' +
+        '                            <div class="query-row"><span>兑换码类型</span><strong>自助激活码</strong></div>'
     ],
     [
       "                    showStatus(resultHtml, isUsed ? 'error' : 'success', true);",
       "                    showStatus(resultHtml, isUsed ? 'error' : 'success', true);\n" +
-        "                    const stageNode = statusMsg.querySelector('[data-recharge-query-stage]');\n" +
+        "                    const stageNode = queryStatusMsg.querySelector('[data-recharge-query-stage]');\n" +
         "                    if (stageNode) void lookupQueryTaskSummary(data.data).then((label) => {\n" +
         "                        if (stageNode.isConnected && queryInput.value.trim() === cdk) stageNode.textContent = label;\n" +
         "                    });"
@@ -1747,7 +1837,33 @@ function adaptRechargeProgress(source, workspace) {
         let taskCompleted = false;
         let taskStatusPollTimer = null;
         let taskStatusRequest = null;
-        ${workspace ? "window.idRechargeRefreshTask = () => pollTaskStatus(activeJobKey);" : ''}
+        ${workspace ? `let lastTaskSignature, quietReads = 0, lastReadAt = 0;
+        window.idRechargeRefreshTask = () => pollTaskStatus(activeJobKey);
+        window.idWorkspaceVisibilityChanged = () => {
+            if (!workspaceUi.visible()) {
+                document.dispatchEvent(new Event('workspace-hidden'));
+                clearTaskStatusPolling();
+                return;
+            }
+            void workspaceUi.refreshStock();
+            if (activeJobKey && !taskCompleted) void pollTaskStatus(activeJobKey);
+        };
+        window.idWorkspaceDataChanged = scopes => {
+            if (scopes.some(scope => ['recharge-card-plans', 'tenant-cards', 'card-types'].includes(scope)))
+                workspaceUi.invalidateStock();
+            if (!activeJobKey || taskCompleted || !workspaceUi.visible() || taskStatusRequest ||
+                !scopes.some(scope => ['recharge-activity', 'commerce', 'recharge-codes'].includes(scope))) return;
+            clearTaskStatusPolling();
+            taskStatusPollTimer = setTimeout(() => pollTaskStatus(activeJobKey), Math.max(0, 1500 - (Date.now() - lastReadAt)));
+        };
+        document.addEventListener('DOMContentLoaded', window.idWorkspaceVisibilityChanged);
+        document.addEventListener('visibilitychange', window.idWorkspaceVisibilityChanged);
+        window.addEventListener('pageshow', event => { if (event.persisted) window.idWorkspaceVisibilityChanged(); });
+        window.addEventListener('pagehide', () => {
+            clearTaskStatusPolling();
+            tokenInput.value = '';
+            if (!activationLocked) { resetRedeemFlow(); }
+        });` : ''}
 
         function stageLabel(stage) {
             return Object.hasOwn(openingStages, stage) ? openingStages[stage] : '处理中';
@@ -1799,6 +1915,7 @@ function adaptRechargeProgress(source, workspace) {
 
         async function pollTaskStatus(jobKey) {
             if (!jobKey || taskCompleted || activeJobKey !== jobKey || taskStatusRequest?.jobKey === jobKey) return;
+            ${workspace ? 'if (!workspaceUi.visible()) return; lastReadAt = Date.now();' : ''}
             const request = { jobKey };
             taskStatusRequest = request;
             clearTaskStatusPolling();
@@ -1806,19 +1923,24 @@ function adaptRechargeProgress(source, workspace) {
             try {
                 const data = await readRechargeTask(jobKey${workspace ? ', true' : ''});
                 if (activeJobKey === jobKey && taskStatusRequest === request) {
-                    ${workspace ? 'window.idRechargeWorkspaceLog?.connected(data.stepsAvailable);' : ''}
+                    ${workspace ? `const tail = data.steps?.at(-1);
+                    const signature = JSON.stringify([data.status, data.stage, data.progress, data.stepsAvailable, tail?.id, tail?.at, tail?.stage]);
+                    quietReads = signature === lastTaskSignature ? Math.min(quietReads + 1, 4) : 0;
+                    lastTaskSignature = signature;
+                    nextReadDelay = [1500, 3000, 6000, 10000, 15000][quietReads];
+                    window.idRechargeWorkspaceLog?.connected(data.stepsAvailable);` : ''}
                     applyTaskState(data);
                 }
             } catch {
                 if (activeJobKey === jobKey && taskStatusRequest === request && !taskCompleted) {
                     setProgressHint('正在重新连接，已保留上次进度。');
-                    ${workspace ? 'window.idRechargeWorkspaceLog?.disconnected(); nextReadDelay = 3000;' : ''}
+                    ${workspace ? 'window.idRechargeWorkspaceLog?.disconnected(); quietReads = Math.min(quietReads + 1, 4); nextReadDelay = Math.min(15000, 3000 * quietReads);' : ''}
                 }
             } finally {
                 if (taskStatusRequest === request) {
                     taskStatusRequest = null;
                     ${workspace ? 'window.idRechargeWorkspaceLog?.refreshing(false);' : ''}
-                    if (activeJobKey === jobKey && !taskCompleted)
+                    if (activeJobKey === jobKey && !taskCompleted${workspace ? ' && workspaceUi.visible()' : ''})
                         taskStatusPollTimer = setTimeout(() => pollTaskStatus(jobKey), ${workspace ? 'nextReadDelay' : '5000'});
                 }
             }
@@ -1827,7 +1949,7 @@ function adaptRechargeProgress(source, workspace) {
         function startTaskStatusPolling(jobKey) {
             clearTaskStatusPolling();
             activeJobKey = jobKey;
-            ${workspace ? "window.idRechargeWorkspaceLog?.state('running');" : ''}
+            ${workspace ? "lastTaskSignature = undefined; quietReads = 0; window.idRechargeWorkspaceLog?.state('running');" : ''}
             pollTaskStatus(jobKey);
         }
 
@@ -1868,7 +1990,8 @@ function adaptRechargeProgress(source, workspace) {
             setProgressHint(renewalUnconfirmed ? '自动续订取消状态未确认，请到目标账号账单页核对。' : '');
             ${workspace ? `window.idRechargeWorkspaceLog?.receipt(result.title + '。' + result.label, result.tone, data.terminalAt);
             if (renewalUnconfirmed) window.idRechargeWorkspaceLog?.receipt('自动续订取消状态未确认，请到目标账号账单页核对。', 'review');
-            window.idRechargeWorkspaceLog?.state('finished');` : ''}
+            window.idRechargeWorkspaceLog?.state('finished');
+            if (succeeded) workspaceUi.showResult(data, verifiedCdk, verifiedPlan.hidden ? '' : plan.textContent);` : ''}
             updateFlowUI(2, result.flow);
             setButtonText(startBtn, result.button);
             toggleLoading(startBtn, false);
@@ -1904,12 +2027,57 @@ function adaptRechargeProgress(source, workspace) {
 }
 
 function adaptRedeemQueries(source) {
+  source = replaceSection(source, '<div id="querySection" style="display: none;">', '<section id="singleQueryPanel">', `
+            <div id="querySection" class="recharge-query-editor" style="display: none;">
+              <header class="recharge-query-heading">
+                <div class="recharge-query-title">
+                  <h2 id="recharge-query-title">查询充值结果</h2>
+                  <p>输入兑换码，查看对应的套餐、使用状态和开通进度。批量查询每次最多支持 100 个兑换码。</p>
+                </div>
+                <div class="query-mode-nav" role="tablist" aria-label="兑换码查询方式">
+                  <button type="button" class="query-mode-btn active" data-query-mode="single" id="singleQueryTab" role="tab" aria-controls="singleQueryPanel" aria-selected="true">单个查询</button>
+                  <button type="button" class="query-mode-btn" data-query-mode="batch" id="batchQueryTab" role="tab" aria-controls="batchQueryPanel" aria-selected="false" tabindex="-1">批量查询</button>
+                </div>
+              </header>`);
+  source = replaceOne(source, '<section id="singleQueryPanel">', '<section id="singleQueryPanel" role="tabpanel" aria-labelledby="singleQueryTab">');
+  source = replaceOne(source, '<section id="batchQueryPanel"', '<section id="batchQueryPanel" role="tabpanel" aria-labelledby="batchQueryTab"');
+  source = replaceOne(source, 'for="queryInput">输入卡密查询状态', 'for="queryInput">兑换码');
+  source = replaceOne(source, 'placeholder="请输入要查询的激活码"', 'placeholder="请输入需要查询的兑换码"');
+  source = replaceOne(source, 'for="batchQueryInput">批量输入卡密', 'for="batchQueryInput">批量兑换码');
+  source = replaceOne(source, '每行输入一个卡密，也支持用空格、逗号或分号分隔', '每行输入一个兑换码，也支持用空格、逗号或分号分隔');
+  const batchResultsEnd = '<div id="batchQueryResults" class="batch-query-results" style="display: none;"></div>\n                </section>';
+  source = replaceOne(source, batchResultsEnd, batchResultsEnd + '\n                <div id="queryStatusMessage" class="status-message" role="status" aria-live="polite" style="display: none;"></div>');
+  const columns = [
+    ['兑换码', '<div class="batch-query-row">\n                    <code>'],
+    ['状态', '<div class="batch-query-state">'],
+    ['套餐', '<span class="batch-query-plan">'],
+    ['充值账号', '<span class="batch-query-account">'],
+    ['使用时间', '<span class="batch-query-time">']
+  ];
+  for (const [label, tag] of columns) {
+    source = replaceOne(source, tag, tag.slice(0, -1) + ' role="cell" data-label="' + label + '">');
+  }
+  source = replaceOne(source, '<div class="batch-query-row">', '<div class="batch-query-row" role="row">');
+  source = replaceOne(source, '<div class="batch-query-summary">${escapeHtml(summaryText)}</div>${results.map',
+    '<div class="batch-query-summary" role="status">${escapeHtml(summaryText)}</div>' +
+    '<div role="table" aria-label="批量查询结果"><div class="batch-query-columns" role="row">' +
+    columns.map(([label]) => '<span role="columnheader">' + label + '</span>').join('') + '</div>${results.map');
+  source = replaceOne(source, "</div>`).join('')}`;\n            batchQueryResults.style.display",
+    "</div>`).join('')}</div>`;\n            batchQueryResults.style.display");
   const replacements = [
+    ["if (status === '已使用' || status === '未找到') return 'used';",
+      "if (status === '已使用') return 'used';\n            if (status === '未找到') return 'missing';"],
     ["                document.querySelectorAll('.tab-btn').forEach", "                cancelRechargeQuery();\n                document.querySelectorAll('.tab-btn').forEach"],
-    ["                setQueryMode(button.dataset.queryMode || 'single');",
+    ["                setQueryMode(button.dataset.queryMode || 'single');\n                statusMsg.style.display = 'none';",
       "                cancelRechargeQuery();\n                setQueryMode(button.dataset.queryMode || 'single');"],
+    ["            const isBatch = mode === 'batch';", "            queryStatusMsg.style.display = 'none';\n            const isBatch = mode === 'batch';"],
+    ["button.setAttribute('aria-selected', active ? 'true' : 'false');", "button.setAttribute('aria-selected', active ? 'true' : 'false');\n                button.tabIndex = active ? 0 : -1;"],
     ["            if (!activationLocked) resetRedeemFlow();", "            cancelRechargeQuery();\n            if (!activationLocked) resetRedeemFlow();"],
+    ["        const queryModeButtons =", "        const queryStatusMsg = document.getElementById('queryStatusMessage');\n        const queryModeButtons ="],
     ["        batchQueryBtn?.addEventListener('click'", `        let activeRechargeQuery;
+        function showQueryStatus(message, type, markup = false) {
+            showStatus(message, type, markup, queryStatusMsg);
+        }
         function cancelRechargeQuery() {
             if (!activeRechargeQuery) return;
             const { controller, button } = activeRechargeQuery;
@@ -1922,7 +2090,7 @@ function adaptRedeemQueries(source) {
             const request = { button, controller: new AbortController() };
             activeRechargeQuery = request;
             toggleLoading(button, true);
-            statusMsg.style.display = 'none';
+            queryStatusMsg.style.display = 'none';
             return request;
         }
         function canRenderRechargeQuery(request) {
@@ -1930,10 +2098,24 @@ function adaptRedeemQueries(source) {
         }
         for (const input of [queryInput, batchQueryInput]) input?.addEventListener('input', () => {
             cancelRechargeQuery();
-            if (querySection.checkVisibility()) statusMsg.style.display = 'none';
+            queryStatusMsg.style.display = 'none';
             if (input === batchQueryInput) batchQueryResults.style.display = 'none';
         });
+        queryInput.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' || event.isComposing || queryBtn.disabled) return;
+            event.preventDefault();
+            queryBtn.click();
+        });
+        querySection.querySelector('[role="tablist"]').addEventListener('keydown', event => {
+            const index = queryModeButtons.indexOf(event.target);
+            if (index < 0 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? queryModeButtons.length - 1 : 1 - index;
+            queryModeButtons[next].click();
+            queryModeButtons[next].focus();
+        });
         window.addEventListener('pagehide', cancelRechargeQuery);
+        window.idRechargeCancelQuery = cancelRechargeQuery;
 
         batchQueryBtn?.addEventListener('click'`],
     ["            toggleLoading(batchQueryBtn, true);\n            statusMsg.style.display = 'none';",
@@ -1941,9 +2123,14 @@ function adaptRedeemQueries(source) {
     ["fetch('/api/cdk/query-batch', {\n                    method: 'POST',",
       "fetch('/api/cdk/query-batch', {\n                    signal: request.controller.signal,\n                    method: 'POST',"],
     ["                if (!data.success) return showStatus(data.message || '批量查询失败', 'error');",
-      "                if (!canRenderRechargeQuery(request)) return;\n                if (!data.success) return showStatus(data.message || '批量查询失败', 'error');"],
+      "                if (!canRenderRechargeQuery(request)) return;\n                if (!data.success) return showQueryStatus(data.message || '批量查询失败', 'error');"],
     ["                showStatus('网络请求失败', 'error');\n            } finally {\n                toggleLoading(batchQueryBtn, false);",
-      "                if (canRenderRechargeQuery(request)) showStatus('网络请求失败', 'error');\n            } finally {\n                if (activeRechargeQuery === request) toggleLoading(batchQueryBtn, false);"],
+      "                if (canRenderRechargeQuery(request)) showQueryStatus('网络请求失败', 'error');\n            } finally {\n                if (activeRechargeQuery === request) toggleLoading(batchQueryBtn, false);"],
+    ["return showStatus('请输入要查询的卡密，每行一个', 'error');", "return showQueryStatus('请输入要查询的兑换码，每行一个', 'error');"],
+    ["return showStatus('一次最多查询 100 个卡密', 'error');", "return showQueryStatus('一次最多查询 100 个兑换码', 'error');"],
+    ["return showStatus('请输入激活码', 'error');", "return showQueryStatus('请输入兑换码', 'error');"],
+    ["showStatus(data.message, 'error');\n                }\n            } catch (error) {\n                showStatus('查询失败', 'error');",
+      "showQueryStatus(data.message || '未能查询此兑换码', 'error');\n                }\n            } catch (error) {\n                showStatus('查询失败', 'error');"],
     ["            toggleLoading(queryBtn, true);\n            statusMsg.style.display = 'none';",
       "            const request = beginRechargeQuery(queryBtn);"],
     ['fetch(`/api/cdk/query?cdk=${encodeURIComponent(cdk)}`)',
@@ -1956,11 +2143,11 @@ function adaptRedeemQueries(source) {
                     if (!canRenderRechargeQuery(request)) return;`],
     ["                    showStatus(resultHtml, isUsed ? 'error' : 'success', true);", `                    const reviewNote = reviewBlocked
                         ? '<p>上次提交仍待核对，请联系客服确认，勿重复提交。</p>' : '';
-                    showStatus(resultHtml + reviewNote, isUsed || reviewBlocked ? 'error' : 'success', true);`],
+                    showQueryStatus(resultHtml + reviewNote, reviewBlocked ? 'error' : 'success', true);`],
     ["if (stageNode.isConnected && queryInput.value.trim() === cdk) stageNode.textContent = label;",
       "if (canRenderRechargeQuery(request) && stageNode.isConnected) stageNode.textContent = label;"],
     ["                showStatus('查询失败', 'error');\n            } finally {\n                toggleLoading(queryBtn, false);",
-      "                if (canRenderRechargeQuery(request)) showStatus('查询失败', 'error');\n            } finally {\n                if (activeRechargeQuery === request) toggleLoading(queryBtn, false);"]
+      "                if (canRenderRechargeQuery(request)) showQueryStatus('查询失败', 'error');\n            } finally {\n                if (activeRechargeQuery === request) toggleLoading(queryBtn, false);"]
   ];
   for (const [anchor, replacement] of replacements) source = replaceOne(source, anchor, replacement);
   return source;
@@ -1972,6 +2159,11 @@ function adaptWorkspaceRecharge(source) {
   if (progressStart < 0 || progressEnd < 0) throw new Error('上游界面缺少充值进度区');
   // Move the native progress and verification nodes together so the same task drives both.
   const taskProgress = source.slice(progressStart, progressEnd);
+  const receiptRows = (rows) => rows.map(([label, field]) =>
+    `<div><dt>${label}</dt><dd data-receipt-field="${field}">—</dd></div>`).join('');
+  const receiptSummary = receiptRows([
+    ['订单编号', 'orderNo'], ['目标账号', 'account'], ['充值套餐', 'plan'], ['结果确认时间', 'confirmedAt']
+  ]);
   source = replaceOne(source, taskProgress, '');
   source = replaceSection(
     source,
@@ -1984,10 +2176,11 @@ function adaptWorkspaceRecharge(source) {
         <nav class="tab-nav tabs" aria-label="兑换开通功能">
           <button type="button" class="tab-btn tab active" data-tab="redeem" aria-pressed="true" aria-controls="redeemSection">自助充值</button>
           <button type="button" class="tab-btn tab" data-tab="query" aria-pressed="false" aria-controls="querySection">兑换码查询</button>
+          <button type="button" class="tab-btn tab" data-tab="renewal" aria-pressed="false" aria-controls="workspaceRenewal" hidden>续费管理</button>
           <button type="button" class="tab-btn tab" data-tab="guide" aria-pressed="false" aria-controls="workspaceGuide">使用说明</button>
         </nav>
         <div class="workspace-recharge-heading-actions">
-          <a class="btn-secondary" href="/subscription" target="_blank" rel="noopener">${workspaceIcon('receipt')}发票助手</a>
+          <a class="btn-secondary" href="/subscription" target="_blank" rel="noopener" aria-label="发票助手" title="发票助手">${workspaceIcon('receipt')}<span>发票助手</span></a>
         </div>
       </header>
       <div class="workspace-recharge-body">
@@ -2001,35 +2194,51 @@ function adaptWorkspaceRecharge(source) {
     '<div id="step1">',
     '<div id="querySection"',
     `
+  <section class="workspace-stock" aria-labelledby="workspace-stock-title">
+    <div class="workspace-stock-heading">
+      <div class="title-with-help">
+        <h2 id="workspace-stock-title">套餐库存</h2>
+        <details class="title-help">
+          <summary aria-label="查看套餐库存说明">ⓘ</summary>
+          <div class="title-description" role="note">按套餐统计当前可用卡及其复用上限内的剩余次数。同一张卡可支持多个套餐，各栏不可相加。实际扣款取决于发卡方。</div>
+        </details>
+      </div>
+      <div class="workspace-customer-link" role="group" aria-label="客户充值链接">
+        <button type="button" class="btn-secondary" id="workspaceCopyCustomerLink" aria-label="复制客户充值链接"><span role="status">复制客户<span class="workspace-customer-link-qualifier">充值</span>链接</span></button>
+        <a class="btn-secondary" id="workspaceCustomerLink" href="/recharge/redeem" target="_blank" rel="noopener noreferrer" aria-label="预览客户充值页（新标签页）">预览</a>
+      </div>
+    </div>
+    <input type="url" id="workspaceManualCustomerLink" aria-label="手动复制客户充值链接" readonly hidden>
+    <ul id="workspaceStockList" class="workspace-stock-list" aria-live="polite"><li>正在读取库存…</li></ul>
+  </section>
   <div class="workspace-recharge-form">
-    <section id="step1" class="workspace-recharge-step" aria-labelledby="workspace-code-title">
-      <h2 id="workspace-code-title"><span>01</span> 验证兑换码</h2>
+    <section id="step1" class="workspace-recharge-step workspace-code-ticket" aria-labelledby="workspace-code-title">
+      <div class="workspace-ticket-art" aria-hidden="true"><i></i></div>
+      <h2 id="workspace-code-title">验证兑换码</h2>
       <p class="field-hint">实际充值套餐以兑换码绑定结果为准。</p>
       <div class="workspace-recharge-field">
         <label for="cdkInput">兑换码</label>
         <div class="workspace-code-controls">
-          <input type="text" id="cdkInput" placeholder="请输入兑换码" maxlength="32" autocomplete="off" spellcheck="false">
+          <input type="text" id="cdkInput" placeholder="在此输入或粘贴兑换码" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="workspaceCodeFeedback">
           <div class="workspace-code-actions">
             <div class="workspace-clipboard-actions" data-workspace-clipboard="cdkInput">
-              <button type="button" class="btn-secondary" data-paste aria-label="粘贴兑换码">粘贴</button>
               <button type="button" class="btn-secondary" data-clear aria-label="清空兑换码" disabled>清空</button>
             </div>
-            <button type="button" id="redeemBtn" class="btn-primary"><span class="btn-text">验证兑换码</span><span class="loader"></span></button>
+            <button type="button" id="redeemBtn" class="btn-primary"><span class="btn-text">粘贴验证</span>${workspaceIcon('arrow-right')}<span class="loader"></span></button>
             <button type="button" id="backToStep1" class="btn-secondary" hidden>更换兑换码</button>
           </div>
           <p id="workspaceVerifiedPlan" class="workspace-recharge-verified" role="status" hidden></p>
           <p class="field-hint workspace-clipboard-status" id="cdkInputClipboardStatus" role="status"></p>
+          <p class="status-message" id="workspaceCodeFeedback" role="status"></p>
         </div>
       </div>
     </section>
-    <fieldset id="step2" class="workspace-recharge-step" disabled>
-      <legend class="workspace-recharge-legend">填写账号并提交</legend>
-      <h2 id="workspace-account-title"><span>02</span> 填写账号并提交</h2>
+    <section id="step2" class="workspace-recharge-step" aria-labelledby="workspace-account-title">
+      <h2 id="workspace-account-title">${workspaceIcon('shield-check')}<label for="tokenInput" id="workspaceAccountHeadingText">账号资料（JSON）</label></h2>
       <p class="field-hint">账号资料仅用于本次充值，请勿转发。<a class="workspace-guide-link" href="#workspaceGuide" data-workspace-tab="guide">如何获取账号资料？</a></p>
       <div class="workspace-recharge-field workspace-recharge-field--account">
-        <label for="tokenInput">账号资料（JSON）</label>
         <div class="workspace-recharge-account">
-          <textarea id="tokenInput" placeholder="请粘贴完整账号资料" rows="4" autocomplete="off" spellcheck="false" aria-describedby="workspaceAccountHint"></textarea>
+          <textarea id="tokenInput" placeholder="在此粘贴完整的账号 JSON" rows="4" autocomplete="off" spellcheck="false" aria-describedby="workspaceAccountHint"></textarea>
           <div class="workspace-clipboard-actions" data-workspace-clipboard="tokenInput">
             <button type="button" class="btn-secondary" data-paste aria-label="粘贴账号资料">粘贴</button>
             <button type="button" class="btn-secondary" data-clear aria-label="清空账号资料" disabled>清空</button>
@@ -2040,12 +2249,13 @@ function adaptWorkspaceRecharge(source) {
       </div>
       <div class="workspace-recharge-footer">
         <dl class="workspace-recharge-summary">
-          <div><dt>目标账号</dt><dd id="workspaceAccount">填写后显示</dd></div>
+          <div class="workspace-account-summary"><dt>目标账号</dt><dd><span id="workspaceAccount">填写后显示</span> <button type="button" id="workspaceCopyEmail" class="workspace-copy-email" aria-label="复制目标账号邮箱" hidden>复制</button></dd></div>
+          <div><dt>当前会员</dt><dd id="workspaceMembership">填写后显示</dd></div>
           <div><dt>充值套餐</dt><dd id="workspacePlan">验码后确认</dd></div>
         </dl>
         <button type="button" id="startBtn" class="btn-primary" disabled><span class="btn-text">充值提交</span><span class="loader"></span></button>
       </div>
-    </fieldset>
+    </section>
   </div>
   <aside class="workspace-recharge-progress" aria-labelledby="workspace-progress-title">
     <div class="workspace-progress-heading">
@@ -2053,10 +2263,14 @@ function adaptWorkspaceRecharge(source) {
       <p id="workspace-progress-help" hidden>提交后，这里会显示当前处理阶段和结果。</p>
       <span id="flowStatusBadge" class="flow-badge pending" role="status">待开始</span>
     </div>
-    <section class="workspace-log" aria-labelledby="workspace-log-title">
+    <nav class="workspace-result-nav" aria-label="充值进度视图">
+      <button type="button" id="workspaceLogTab" aria-pressed="true" aria-controls="workspaceLogPanel">实时步骤</button>
+      <button type="button" id="workspaceResultTab" aria-pressed="false" aria-controls="workspaceResultPanel" disabled>充值结果</button>
+    </nav>
+    <section id="workspaceLogPanel" class="workspace-log" aria-labelledby="workspace-log-title">
       <div class="workspace-log-toolbar">
         <h3 id="workspace-log-title">实时操作记录</h3>
-        <p id="workspace-log-help">显示本页收到的任务状态和原服务实际记录的执行事件。执行事件用记录时间，页面操作和状态回执用本页时间，均为北京时间。运行时每 1.5 秒尝试更新，向上滚动可暂停跟随。</p>
+        <p id="workspace-log-help">执行步骤使用原任务的记录时间，页面操作使用本页时间，均为北京时间。向上滚动可暂停跟随。</p>
         <div class="workspace-log-actions">
           <label class="workspace-log-follow"><input id="workspaceLogFollow" type="checkbox" checked>自动滚动</label>
           <button type="button" id="workspaceLogRefresh" class="btn-secondary" disabled>刷新</button>
@@ -2067,7 +2281,13 @@ function adaptWorkspaceRecharge(source) {
       </div>
       ${taskProgress}
       <div id="workspaceLogViewport" class="workspace-log-viewport" tabindex="0" role="region" aria-label="本次充值运行日志">
-        <p id="workspaceLogEmpty" class="workspace-log-empty">验证兑换码后，这里会记录本次操作。</p>
+        <div id="workspaceLogEmpty" class="workspace-log-empty">
+          <ol class="workspace-flow-outline" aria-label="充值流程">
+            <li aria-current="step"><span>验证兑换码</span><small>等待输入</small></li>
+            <li><span>核对目标账号</span></li>
+            <li><span>提交并查看结果</span></li>
+          </ol>
+        </div>
         <ol id="workspaceLogEntries" class="workspace-log-entries" role="log" aria-label="本次操作记录" aria-live="polite" aria-relevant="additions"></ol>
       </div>
       <div class="workspace-log-footer">
@@ -2075,24 +2295,46 @@ function adaptWorkspaceRecharge(source) {
         <button type="button" id="workspaceLogLatest" class="btn-secondary" hidden>回到最新</button>
       </div>
     </section>
+    <section id="workspaceResultPanel" class="workspace-result" aria-labelledby="workspace-result-title" hidden>
+      <div class="workspace-result-heading">
+        <span class="workspace-result-check" aria-hidden="true">✓</span>
+        <h3 id="workspace-result-title">充值成功</h3>
+      </div>
+      <dl class="workspace-receipt-data">${receiptSummary}</dl>
+      <p class="workspace-receipt-renewal" data-receipt-renewal hidden></p>
+      <div class="workspace-result-actions">
+        <button type="button" id="workspaceReceiptOpen" class="btn-primary" aria-haspopup="dialog">查看充值详情</button>
+        <button type="button" data-copy-receipt class="btn-secondary">复制订单信息</button>
+        <button type="button" id="workspaceResultReset" class="btn-secondary">返回填写</button>
+      </div>
+      <p data-receipt-feedback role="status"></p>
+    </section>
   </aside>
+  <dialog class="workspace-receipt-dialog" id="workspaceReceiptDialog" aria-labelledby="workspace-receipt-title">
+    <header><h2 id="workspace-receipt-title">充值详情</h2><button type="button" id="workspaceReceiptClose" class="btn-secondary" autofocus>关闭</button></header>
+    <div class="workspace-receipt-body">
+      <div class="workspace-receipt-completion"><span class="workspace-result-check" aria-hidden="true">✓</span><strong>充值成功</strong><span>100%</span></div>
+      <progress value="100" max="100" aria-label="充值完成进度"></progress>
+      <dl class="workspace-receipt-data">${receiptSummary}${receiptRows([['当前状态', 'status']])}</dl>
+      <p class="workspace-receipt-renewal" data-receipt-renewal hidden></p>
+      <details class="workspace-receipt-more">
+        <summary>兑换码及支付卡尾号</summary>
+        <dl class="workspace-receipt-data">${receiptRows([['兑换码尾号', 'cardTail'], ['支付卡尾号', 'paymentTail'], ['充值方式', 'method'], ['页面参考号（非订单号）', 'reference']])}</dl>
+      </details>
+    </div>
+    <footer>
+      <p data-receipt-feedback role="status"></p>
+      <button type="button" data-copy-receipt class="btn-primary">复制订单信息</button>
+    </footer>
+  </dialog>
 </div>
   `
   );
-  source = replaceOne(source, '<div id="querySection" style="display: none;">', `
-    <div id="querySection" style="display: none;">
-      <div class="workspace-query-heading">
-        <h2 id="workspace-query-title">${workspaceIcon('search')}查询充值结果</h2>
-        <p>输入原兑换码，查看套餐与充值进度。</p>
-      </div>`);
-  source = replaceOne(source, 'for="queryInput">输入卡密查询状态', 'for="queryInput">兑换码');
-  source = replaceOne(source, 'placeholder="请输入要查询的激活码"', 'placeholder="请输入需要查询的兑换码"');
-  source = replaceOne(source, 'for="batchQueryInput">批量输入卡密', 'for="batchQueryInput">批量兑换码');
   source = replaceSection(
     source,
     '        </main>\n\n        <details class="faq-panel">',
     '    </div>\n\n    <script>',
-    `</div>${workspaceGuide}</div></main>`
+    `</div><section id="workspaceRenewal" aria-label="续费管理" hidden>${renewalManagementPanel}</section>${workspaceGuide}</div></main>`
   );
   return adaptWorkspaceRechargeScript(source);
 }
@@ -2107,22 +2349,31 @@ function adaptWorkspaceRechargeScript(source) {
     `
         let currentOperation = 'redeem';
         let verifiedCdk = '';
-        const account = document.getElementById('workspaceAccount');
         const accountHint = document.getElementById('workspaceAccountHint');
         const plan = document.getElementById('workspacePlan');
         const verifiedPlan = document.getElementById('workspaceVerifiedPlan');
+        const workspaceUi = (${setupRedemptionWorkspace.toString()})({
+            labels: ${JSON.stringify(cardPlanLabels)}, presentation: (${createRedemptionPresentation.toString()})(${JSON.stringify(cardPlanLabels)}),
+            readTask: readRechargeTask, decodeClaims: decodeJwtPart,
+            reset: () => resetRedeemFlow()
+        });
         function setWorkspaceVerified(verified) {
+            document.getElementById('workspace-code-title').textContent = verified ? '兑换码已验证' : '验证兑换码';
             cdkInput.readOnly = verified;
             redeemBtn.hidden = verified;
             backToStep1.hidden = !verified;
-            step2.disabled = !verified;
             syncRechargeAccountLock();
         }
         function updateConfirmation() {
             const result = validateSessionInput(tokenInput.value, { silent: true });
-            account.textContent = result.valid && result.email ? result.email : '填写后显示';
+            workspaceUi.showAccount(parseSessionJsonInput(tokenInput.value), result.valid ? result.email : '');
             accountHint.textContent = tokenInput.value.trim() && !result.valid ? result.message : '';
             startBtn.disabled = !verifiedCdk || !result.valid || submissionLocked();
+        }
+        function showExistingTaskAccount() {
+            tokenInput.value = '';
+            accountHint.textContent = '';
+            workspaceUi.showAccount(null, '', '未取得');
         }
   `
   );
@@ -2137,11 +2388,16 @@ function adaptWorkspaceRechargeScript(source) {
                 for (const tabButton of tabButtons)
                     tabButton.setAttribute('aria-pressed', String(tabButton === btn));
                 const tab = btn.dataset.tab;
+                queueMicrotask(() => window.idWorkspaceVisibilityChanged?.());
                 const showGuide = tab === 'guide';
+                const showRenewal = tab === 'renewal';
+                const renewalPanel = document.getElementById('workspaceRenewal');
+                if (!renewalPanel.hidden && !showRenewal) window.idRechargeRenewalManagement?.clear();
+                renewalPanel.hidden = !showRenewal;
                 document.getElementById('workspaceGuide').hidden = !showGuide;
-                document.getElementById('workspaceOperation').hidden = showGuide;
+                document.getElementById('workspaceOperation').hidden = showGuide || showRenewal;
                 flowStatusBadge.hidden = tab !== 'redeem';
-                if (showGuide || tab === currentOperation) return;
+                if (showGuide || showRenewal || tab === currentOperation) return;
                 currentOperation = tab;
   `
   );
@@ -2159,21 +2415,48 @@ function adaptWorkspaceRechargeScript(source) {
     "redeemBtn.addEventListener('click'",
     `
         tokenInput.addEventListener('input', updateConfirmation);
+        const codeFeedback = document.getElementById('workspaceCodeFeedback');
+        function clearCodeFeedback() {
+            codeFeedback.textContent = '';
+            codeFeedback.style.display = 'none';
+        }
+        cdkInput.addEventListener('input', clearCodeFeedback);
         cdkInput.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' && !redeemBtn.hidden) redeemBtn.click();
+            if (event.key === 'Enter' && !event.isComposing && !redeemBtn.disabled && !redeemBtn.hidden) {
+                event.preventDefault();
+                cdkInput.dispatchEvent(new Event('workspace-verify'));
+            }
         });
   `
+  );
+  replace(
+    "redeemBtn.addEventListener('click', async () => {",
+    "cdkInput.addEventListener('workspace-verify', async () => {\n            if (redeemBtn.disabled || cdkInput.readOnly || redeemBtn.hidden) return;"
   );
   replace(
     '            toggleLoading(redeemBtn, true);',
     `
             redeemBtn.disabled = true;
             cdkInput.readOnly = true;
+            clearCodeFeedback();
             window.idRechargeWorkspaceLog?.reset();
             window.idRechargeWorkspaceLog?.state('verifying');
             window.idRechargeWorkspaceLog?.record('开始验证兑换码。');
             toggleLoading(redeemBtn, true);
   `
+  );
+  replace(
+    "            resetRedeemFlow();\n        });\n\n        let socket = null;",
+    `            const draft = submissionLocked() ? '' : tokenInput.value;
+            resetRedeemFlow();
+            if (draft) {
+                tokenInput.value = draft;
+                tokenInput.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            cdkInput.focus();
+        });
+
+        let socket = null;`
   );
   replace(
     '                    verifiedCdk = cdk;',
@@ -2203,6 +2486,7 @@ function adaptWorkspaceRechargeScript(source) {
                     updateFlowUI(2, needsSubmissionReview() ? 'manual' : 'cdk_ok');
                     updateConfirmation();
                     if (needsSubmissionReview()) {
+                        showExistingTaskAccount();
                         queryInput.value = verifiedCdk;
                         setButtonText(startBtn, '待核对');
                         showStatus('该兑换码有待核对的提交，请先查询。', 'error');
@@ -2239,8 +2523,10 @@ function adaptWorkspaceRechargeScript(source) {
             startBtn.disabled = true;
             setButtonText(startBtn, START_DEFAULT_TEXT);
             setWorkspaceVerified(false);
-            account.textContent = '填写后显示';
+            workspaceUi.showAccount(null, '');
+            workspaceUi.clearResult();
             accountHint.textContent = '';
+            clearCodeFeedback();
             plan.textContent = '验码后确认';
             verifiedPlan.hidden = true;
             verifiedPlan.textContent = '';
@@ -2363,7 +2649,7 @@ function adaptSubscriptionPage(source) {
   return source;
 }
 
-function adaptHtml(source, kind) {
+function adaptHtml(source, kind, renewalScript) {
   if (kind === 'redeem' || kind === 'workspace') source = adaptRedeemHtml(source);
   if (kind === 'workspace') source = adaptWorkspaceRecharge(source);
   if (kind === 'redeem' || kind === 'workspace') {
@@ -2574,6 +2860,30 @@ function adaptHtml(source, kind) {
     source = replaceOne(source, '<p id="card_pool_import_result" style=',
       '<p id="card_pool_import_result" role="status" style=');
     source = replaceOne(source, '<h2 class="panel-title">银行卡列表</h2>', cardPlanToolbar);
+    source = replaceOne(source, '<div id="cdk_import_box" class="import-box">', `
+                <div class="cdk-tools">
+                    <div class="table-toolbar-filters" role="group" aria-label="激活码查询">
+                        <div class="cdk-tool-field"><label for="cdk_search">搜索激活码</label></div>
+                        <div class="cdk-tool-field"><label id="cdk_status_label" for="cdk_status_trigger">状态筛选</label></div>
+                        <div class="cdk-tool-field"><label id="cdk_filter_plan_label" for="cdk_filter_plan_trigger">套餐筛选</label></div>
+                    </div>
+                    <div class="cdk-generate" role="group" aria-label="生成激活码">
+                        <div class="cdk-tool-field"><label for="cdk_plan_type">生成套餐</label></div>
+                        <div class="cdk-tool-field"><label for="cdk_count">数量</label></div>
+                    </div>
+                </div>
+                <div id="cdk_import_box" class="import-box">`);
+    for (const [filter, prefix] of [['cdk', 'cdk_status'], ['cdk_plan_type_filter', 'cdk_filter_plan']]) {
+      const action = `onclick="toggleFilterMenu('${filter}')"`;
+      source = replaceOne(source, `<button class="filter-trigger" ${action}><span>`,
+        `<button id="${prefix}_trigger" class="filter-trigger" ${action} aria-labelledby="${prefix}_label ${prefix}_value"><span id="${prefix}_value">`);
+    }
+    source = replaceOne(source, '<div class="import-box-title">批量导入激活码</div>',
+      '<label for="cdk_import_text" class="import-box-title">批量导入激活码</label>');
+    source = replaceOne(source, '<button class="btn btn-success" onclick="batchDeleteCDKs()">',
+      '<button class="btn btn-danger" onclick="batchDeleteCDKs()">');
+    source = replaceOne(source, '<button class="btn btn-primary" onclick="loadCdkList().then(',
+      '<button class="btn btn-secondary" onclick="loadCdkList().then(');
     source = replaceOne(
       source,
       '<div class="table-container">\n                    <table class="admin-action-table card-pool-table">',
@@ -2587,15 +2897,24 @@ function adaptHtml(source, kind) {
       '优先检测标注国家与套餐一致的启用代理，再检测待标注旧代理。实测出口匹配才会创建任务。');
     const proxyTypes = Object.entries(proxyTypeLabels).map(([value, label]) =>
       '<option value="' + value + '">' + label + '</option>').join('');
-    source = replaceOne(source, '<textarea id="proxy_add_input"',
-      '<div class="proxy-import-fields"><div class="form-group embedded-field proxy-country-field">' +
+    source = replaceOne(source,
+      '<textarea id="proxy_add_input" rows="6" class="asset-input" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; min-height: 130px; resize: vertical;"',
+      '<div class="proxy-import-layout"><div class="proxy-import-fields"><div class="proxy-import-field">' +
         '<label for="proxy_add_country">代理国家 <span class="proxy-country-required" aria-hidden="true">*</span></label>' +
         '<select id="proxy_add_country" class="asset-input" required disabled aria-describedby="proxy_add_hint">' +
-        '<option value="">正在读取国家选项…</option></select></div>' +
-        '<div class="form-group embedded-field proxy-type-field">' +
+        '<option value="">正在读取国家选项…</option></select></div><div class="proxy-import-field">' +
         '<label for="proxy_add_type">代理类型 <span class="proxy-country-required" aria-hidden="true">*</span></label>' +
         '<select id="proxy_add_type" class="asset-input" required disabled aria-describedby="proxy_add_hint">' +
-        '<option value="">请选择代理类型</option>' + proxyTypes + '</select></div></div>\n                <textarea id="proxy_add_input"');
+        '<option value="">请选择代理类型</option>' + proxyTypes + '</select></div></div>' +
+        '<div class="proxy-import-field proxy-import-batch"><label for="proxy_add_input">批量代理地址</label>' +
+        '<textarea id="proxy_add_input" rows="4" class="asset-input" aria-describedby="proxy_add_hint" autocomplete="off" spellcheck="false"');
+    source = replaceOne(source,
+      '<div style="display:flex; gap:12px; margin-top: 14px; flex-wrap: wrap; align-items: center;">\n' +
+        '                    <button type="button" class="btn btn-primary" onclick="saveProxyPool()">',
+      '</div></div><div class="proxy-import-actions">\n' +
+        '                    <button type="button" class="btn btn-primary" onclick="saveProxyPool()">');
+    source = replaceOne(source, '<span id="proxy_add_hint" style="font-size: 13px; color: var(--text-dim);">',
+      '<span id="proxy_add_hint" role="status">');
     source = replaceOne(source, `onclick="document.getElementById('proxy_add_input').value=''"`, 'onclick="clearProxyPoolEditor()"');
     source = replaceOne(source,
       '<div class="table-container">\n                    <table class="admin-action-table proxy-pool-table">',
@@ -2668,14 +2987,11 @@ function adaptHtml(source, kind) {
       '<div class="embedded-control-row embedded-control-row--spaced">\n' +
         '                    <button class="btn btn-primary" onclick="startCheckoutDebug()"'
     );
-    source = replaceOne(
-      source,
-      '<div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 16px;">\n' +
-        '                    <button type="button" class="btn btn-danger" id="cancel_renewal_btn"',
-      '<div class="embedded-control-row embedded-control-row--spaced">\n' +
-        '                    <button type="button" class="btn btn-danger" id="cancel_renewal_btn"'
-    );
+    source = replaceSection(source,
+      '<div class="panel">\n                <h2 class="panel-title">Session</h2>',
+      '<div id="logs" class="page-view">', renewalManagementPanel + '\n        </div>\n');
   }
+  if (kind === 'admin' || kind === 'workspace') source = replaceOne(source, '</body>', renewalScript + '\n</body>');
   source = source.replace(
     '</head>',
     '<link rel="stylesheet" href="' +
@@ -2725,6 +3041,7 @@ async function buildCodexdaichongAssets() {
     readFile(new URL('../../../frontend/tabs.css', import.meta.url), 'utf8')
   ]);
   const assets = new Map();
+  const renewalScript = renewalPanelScript(adminJs);
   for (const [path, source, kind] of [
     ['/redeem', redeem, 'redeem'],
     ['/workspace', redeem, 'workspace'],
@@ -2735,7 +3052,7 @@ async function buildCodexdaichongAssets() {
     const html = kind === 'admin' ? replaceOne(source,
       '粘贴一条或多条代理 URL（一行一条），点保存后立即写入代理池并在下方列表显示。', proxyHelp)
       .replace('socks5://user:pass@host:port\n', 'socks5://host:port:user:pass\nhost:port:user:pass\n') : source;
-    const body = adaptHtml(html, kind);
+    const body = adaptHtml(html, kind, renewalScript);
     assets.set(path, {
       body,
       type: media.html,

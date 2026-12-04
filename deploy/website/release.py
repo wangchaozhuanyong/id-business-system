@@ -24,6 +24,8 @@ from remote import (ACTION_PASSWORD_PRESENTATION_FILES, ASSET_METADATA_REPAIR_BA
                     TABLE_ACTIONS_STYLESHEET, TASK_HISTORY_PRESENTATION_FILES,
                     WORKSPACE_PROGRESS_PRESENTATION_FILES, MOBILE_LAYOUT_PRESENTATION_FILES,
                     PAYMENT_MODE_PRESENTATION_FILES,
+                    RENEWAL_MANAGEMENT_SOURCE, RECHARGE_PERIPHERAL_UI_ADDED_FILES, RECHARGE_PERIPHERAL_UI_CORE_FILES,
+                    RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES,
                     PRESENTATION_MOUNT_ERRORS, asset_bundle_summary, is_payment_approval_recovery,
                     PAYMENT_APPROVAL_RECOVERY_ADAPTER, PAYMENT_APPROVAL_RECOVERY_SITE)
 
@@ -64,13 +66,16 @@ MOBILE_LAYOUT_MANIFEST = "mobile-layout-20261128.json"
 MOBILE_LAYOUT_MANIFEST_PATH = f"deploy/website/{MOBILE_LAYOUT_MANIFEST}"
 PAYMENT_MODE_MANIFEST = "payment-mode-ui-20261130.json"
 PAYMENT_MODE_MANIFEST_PATH = f"deploy/website/{PAYMENT_MODE_MANIFEST}"
+RECHARGE_PERIPHERAL_UI_MANIFEST = "recharge-peripheral-ui-20261204.json"
+RECHARGE_PERIPHERAL_UI_MANIFEST_PATH = f"deploy/website/{RECHARGE_PERIPHERAL_UI_MANIFEST}"
 CORE_PATHS = ("deploy/recharge-core", "deploy/caddy", "modules/recharge/codexdaichong", "package.json",
               PROXY_TYPE_CATALOG, TASK_HISTORY_MANIFEST_PATH, ADMIN_WORKSPACE_MANIFEST_PATH,
               SUBSCRIPTION_INVOICE_MANIFEST_PATH, ACTION_PASSWORD_MANIFEST_PATH, CARD_NUMBER_MANIFEST_PATH,
               CARD_FIRST_PAINT_MANIFEST_PATH, CARD_LIST_TOOLBAR_MANIFEST_PATH,
               RECHARGE_REDEMPTION_CARD_IMPORT_MANIFEST_PATH, ORBITCARD_LAYOUT_MANIFEST_PATH,
               CARD_POOL_LIMIT_MANIFEST_PATH, CARD_POOL_TOGGLE_MANIFEST_PATH,
-              CARD_REUSE_LIMITS_MANIFEST_PATH, MOBILE_LAYOUT_MANIFEST_PATH, PAYMENT_MODE_MANIFEST_PATH)
+              CARD_REUSE_LIMITS_MANIFEST_PATH, MOBILE_LAYOUT_MANIFEST_PATH, PAYMENT_MODE_MANIFEST_PATH,
+              RECHARGE_PERIPHERAL_UI_MANIFEST_PATH)
 ADAPTER_SCOPE = {
     "modules/recharge/codexdaichong/gateway.mjs", "modules/recharge/codexdaichong/local-gateway.mjs",
     "modules/recharge/codexdaichong/native-adapter.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
@@ -566,6 +571,10 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
         return "rechargeRedemptionCardImportPresentation", require_presentation_approval(
             base, sha, RECHARGE_REDEMPTION_CARD_IMPORT_MANIFEST, RECHARGE_REDEMPTION_CARD_IMPORT_FILES,
             added_files=(CARD_IMPORT_PREVIEW_SOURCE,))
+    elif changed == {*RECHARGE_PERIPHERAL_UI_CORE_FILES, RECHARGE_PERIPHERAL_UI_MANIFEST_PATH}:
+        return "rechargePeripheralUiPresentation", require_presentation_approval(
+            base, sha, RECHARGE_PERIPHERAL_UI_MANIFEST, RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES,
+            added_files=RECHARGE_PERIPHERAL_UI_ADDED_FILES)
     elif changed == set(CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES):
         return "checkoutDiagnosticPresentation", require_presentation_approval(
             base, sha, "checkout-diagnostic-20261114.json", CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES)
@@ -899,7 +908,8 @@ def main(sample_backup_resources=False):
         presentation_scope, presentation = require_website_scope(base, sha, include_adapter, include_core,
             partner_api=partner_api, native_publication=before.get("nativePublication"),
             manual_workspace=manual_workspace) or (None, None)
-    if presentation_scope == "rechargeRedemptionCardImportPresentation" and (retry_receipt or customer_progress):
+    if presentation_scope in ("rechargeRedemptionCardImportPresentation", "rechargePeripheralUiPresentation") and (
+            retry_receipt or customer_progress):
         raise RuntimeError("recharge_presentation_requires_plain_website")
     deferred_native = None
     deployed_native = None
@@ -1022,7 +1032,10 @@ def main(sample_backup_resources=False):
     files += ('server/recharge-events.mjs', 'server/apple-relay/mail-updates.mjs',
               'server/apple-relay/local-service.mjs', 'server/order-recharge-client.mjs', 'modules/external-events/recharge_cdc.py',
               'modules/external-events/committed-jobs.mjs', 'modules/external-events/vendure-mail.mjs',
-              'modules/external-events/requirements.txt')
+              'modules/external-events/requirements.txt',
+              'frontend/recharge-customer/index.html', 'frontend/recharge-customer/customer.js',
+              'frontend/recharge-customer/customer.css', 'server/recharge-customer-read.mjs',
+              'modules/recharge/codexdaichong/redemption-presentation.mjs', 'frontend/pagination.js')
     if presentation_scope:
         files += PRESENTATION_SCOPES[presentation_scope][0]
     if presentation_scope == "cardNumberPresentation":
@@ -1050,6 +1063,8 @@ def main(sample_backup_resources=False):
     if presentation_scope == "rechargeRedemptionCardImportPresentation":
         files += (RECHARGE_REDEMPTION_CARD_IMPORT_MANIFEST_PATH, "frontend/order-operations.js",
                   "frontend/recharge-partners.mjs")
+    if presentation_scope == "rechargePeripheralUiPresentation":
+        files += (RECHARGE_PERIPHERAL_UI_MANIFEST_PATH,)
     if presentation_scope == "rechargeAdminWorkspacePresentation":
         files += ("frontend/finance-collection.js", "server/finance/collection-route.mjs", "server/card-management.mjs",
                   "deploy/website/check-business-action.mjs")

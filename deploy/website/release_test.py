@@ -1287,6 +1287,54 @@ class WebsiteReleaseTests(unittest.TestCase):
     @patch("release.require_presentation_approval")
     @patch("release.require_ancestor")
     @patch("release.git")
+    def test_recharge_peripheral_ui_release_accepts_only_its_exact_website_scope(self, git, ancestor, approval):
+        files = remote.RECHARGE_PERIPHERAL_UI_CORE_FILES
+        manifest = release.RECHARGE_PERIPHERAL_UI_MANIFEST_PATH
+        protected = (*files, manifest)
+        git.return_value = "\n".join(protected)
+        self.assertEqual(release.require_website_scope(BASE, TARGET),
+                         ("rechargePeripheralUiPresentation", approval.return_value))
+        approval.assert_called_once_with(BASE, TARGET, release.RECHARGE_PERIPHERAL_UI_MANIFEST,
+                                         remote.RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES,
+                                         added_files=remote.RECHARGE_PERIPHERAL_UI_ADDED_FILES)
+        self.assertIn(manifest, git.call_args.args)
+        for flag in ("include_adapter", "include_core", "partner_api"):
+            with self.assertRaises(RuntimeError):
+                release.require_website_scope(BASE, TARGET, **{flag: True})
+        for changed in (files, protected[1:], (*protected, "modules/recharge/codexdaichong/native-adapter.mjs")):
+            git.return_value = "\n".join(changed)
+            with self.assertRaisesRegex(RuntimeError, "recharge_core_or_runtime_changed"):
+                release.require_website_scope(BASE, TARGET)
+        self.assertEqual(approval.call_count, 1)
+
+    def test_recharge_peripheral_ui_release_checks_mounted_bundle_and_six_routes(self):
+        before, after = "a" * 64, "b" * 64
+        scope = "rechargePeripheralUiPresentation"
+        files, routes = remote.PRESENTATION_SCOPES[scope]
+        approval = {"baseWebsiteSha": BASE, "beforeAssetsSha256": before, "assetsSha256": after}
+        baseline = {"assetsSha256": before, "mountedAssets": {"available": True, "sha256": before},
+                    "components": {"app": {"revision": BASE}}}
+        plan = {"before": baseline, scope: approval, "files": dict.fromkeys(files, "c" * 64)}
+        self.assertEqual(remote.require_asset_digest(plan, after), scope)
+        with self.assertRaisesRegex(remote.ReleaseError, "recharge_presentation_mount_mismatch"):
+            remote.require_asset_digest(plan | {"before": baseline | {"mountedAssets": {}}}, after)
+        for changed in (plan | {scope: approval | {"baseWebsiteSha": TARGET}}, plan | {"files": {}},
+                        *(plan | {name: True} for name in ("rechargePartnerApi", "customerProgress", "vendureRetryReceipt"))):
+            with self.assertRaisesRegex(remote.ReleaseError, "recharge_presentation_approval_mismatch"):
+                remote.require_asset_digest(changed, after)
+        self.assertEqual(routes, {"/redeem", "/workspace", "/admin", "/admin.js", "/shell.js", "/shell.css"})
+        original = {route: {"body": "old"} for route in routes | {"/subscription"}}
+        updated = original | {route: {"body": "new"} for route in routes}
+        bundle = lambda assets: Mock(read_bytes=lambda:
+            json.dumps({"revision": remote.PINNED_UPSTREAM, "assets": assets}).encode())
+        remote.verify_presentation_bundle(bundle(original), bundle(updated), routes)
+        for modified in (updated | {"/subscription": {"body": "new"}}, updated | {"/redeem": original["/redeem"]}):
+            with self.assertRaisesRegex(remote.ReleaseError, "recharge_presentation_bundle_scope_mismatch"):
+                remote.verify_presentation_bundle(bundle(original), bundle(modified), routes)
+
+    @patch("release.require_presentation_approval")
+    @patch("release.require_ancestor")
+    @patch("release.git")
     def test_card_list_toolbar_release_requires_exact_sources_and_manifest(self, git, ancestor, approval):
         files = remote.CARD_LIST_TOOLBAR_PRESENTATION_FILES
         manifest = release.CARD_LIST_TOOLBAR_MANIFEST_PATH

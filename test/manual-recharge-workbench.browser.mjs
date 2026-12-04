@@ -306,12 +306,10 @@ test(
           footer.locator('.pagination-count'), footer.getByLabel('每页条数'), footer.getByRole('button', { name: '历史登记' })
         ].map(node => node.boundingBox()));
         const centerY = box => box.y + box.height / 2;
-        if (width > 390) {
-          assert(footerControls.every(box => box && Math.abs(centerY(box) - centerY(footerControls[0])) <= 1),
-            '单页记录的总数、每页条数及历史登记应同排 ' + JSON.stringify(footerControls));
-          assert(footerControls.slice(1).every((box, i) => box.x >= footerControls[i].x + footerControls[i].width),
-            '底栏控件应完整分隔');
-        }
+        assert(footerControls.every(box => box && Math.abs(centerY(box) - centerY(footerControls[0])) <= 1),
+          '单页记录的总数、每页条数及历史登记应同排 ' + JSON.stringify(footerControls));
+        assert(footerControls.slice(1).every((box, i) => box.x >= footerControls[i].x + footerControls[i].width),
+          '底栏控件应完整分隔');
         await el('mr-json').fill('{bad');
         await el('mr-auth-message').getByText('JSON 格式无效，请粘贴完整内容。').waitFor();
         await p.evaluate(() =>

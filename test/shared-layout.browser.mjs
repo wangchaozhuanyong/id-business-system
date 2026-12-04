@@ -543,10 +543,17 @@ test('shared layouts preserve alignment, readable controls and stable navigation
       await theme(false);
       await go('online-recharge/chatgpt');
       await select('query');
-      fit(await measure('[data-recharge-query] .recharge-card'), 600);
+      const queryCard = frame().locator('#querySection.recharge-query-editor');
+      const trailingGap = await queryCard.evaluate(card => {
+        const single = card.querySelector('#singleQueryPanel');
+        return card.getBoundingClientRect().bottom - single.getBoundingClientRect().bottom -
+          parseFloat(getComputedStyle(card).paddingBottom);
+      });
+      assert(trailingGap >= 0 && trailingGap <= 2, '查询卡底部应跟随当前输入区，不拉伸至视口底部');
       await frame().getByRole('tab', { name: '批量查询', exact: true }).click();
       const batch = await measure('#batchQueryInput');
-      assert(Math.abs(batch.gap) <= 2 && batch.height >= 400 && !batch.overflow, JSON.stringify(batch));
+      assert(batch.height >= 96 && batch.height <= 160 && !batch.overflow, JSON.stringify(batch));
+      assert.equal(await frame().locator('#batchQueryInput').evaluate(input => getComputedStyle(input).resize), 'vertical');
       await frame().getByRole('tab', { name: '单个查询', exact: true }).click();
 
       await select('checkout_debug');
@@ -608,9 +615,13 @@ test('shared layouts preserve alignment, readable controls and stable navigation
       await page.setViewportSize(desktop);
       await theme(false);
 
+      await select('cancel_renewal');
+      const renewalInput = await measure('#cancel_renewal_session');
+      assert(renewalInput.height >= 96 && renewalInput.height <= 192 && !renewalInput.overflow,
+        '续费资料输入框初始保留多行输入空间：' + JSON.stringify(renewalInput));
+      assert.equal(await frame().locator('#cancel_renewal_session').evaluate(input => getComputedStyle(input).resize), 'vertical');
       for (const [view, selector, minimum] of [
         ['dashboard', '#dashboard.active', 700],
-        ['cancel_renewal', '#cancel_renewal.active #cancel_renewal_session', 550],
         ['runtime_logs', '#runtime_logs.active .runtime-log-pre-wrap', 650]
       ]) {
         await select(view);

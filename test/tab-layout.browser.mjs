@@ -27,6 +27,10 @@ const snapshot = () => {
       border: parseFloat(style.borderBottomWidth), rowBorder: parseFloat(getComputedStyle(row).borderBottomWidth),
       separateRow: row !== nav,
       hasActions: [...row.querySelectorAll('button,input,select,summary')].some(node => !nav.contains(node)),
+      ...(row.matches('.workspace-recharge-heading') ? { headerFits: [...row.querySelectorAll('button,a')].filter(visible).every(node => {
+        const bounds = node.getBoundingClientRect();
+        return bounds.left >= rect.left - 1 && bounds.right <= Math.min(rect.right, innerWidth) + 1;
+      }) } : {}),
       underlineGap: rect.bottom - navRect.bottom,
       tabs: [...nav.querySelectorAll(':scope > .tab, :scope > .tab-btn')].filter(visible).map(tab => {
         const walker = document.createTreeWalker(tab, NodeFilter.SHOW_TEXT);
@@ -146,6 +150,7 @@ try {
         const minimumHeight = record.width <= 900 && bar.compactHeader ? 52 : 60;
         assert(bar.tabs.every(tab => tab.height >= minimumHeight && Math.abs(tab.centerOffset) <= 2), '页签高度或文字居中不符: ' + message);
         assert(bar.tabs.every(tab => tab.font === '14px' && tab.shadow === 'none'), '页签皮肤不一致: ' + message);
+        if (bar.headerFits !== undefined) assert(bar.headerFits, '兑换开通页签或操作超出可视边界: ' + message);
         // A borderless wrapper containing only tabs still lets the tabs own their separator.
         if (bar.separateRow && (bar.hasActions || bar.rowBorder > 0))
           assert(bar.border === 0, '页签和操作行重复分隔线: ' + message);

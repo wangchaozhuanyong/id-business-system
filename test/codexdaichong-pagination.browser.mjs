@@ -112,11 +112,13 @@ async function openFixture(browser, t, view, { embedded = false, rechargePartner
       });
     return route.fallback();
   });
-  if (embedded) {
+  if (embedded && view === 'cdks') {
+    await page.goto(origin + '/#/online-recharge/cdks');
+  } else if (embedded) {
     await page.goto(origin + '/#/online-recharge/chatgpt');
     await page
       .getByRole('navigation', { name: 'ChatGPT 充值功能' })
-      .getByRole('button', { name: view === 'logs' ? '任务管理' : 'CDK 管理' })
+      .getByRole('button', { name: '任务管理' })
       .tap();
   } else {
     await page.goto(base + '/admin?view=' + view);
@@ -199,7 +201,7 @@ test(
         });
         const frameGeometry = async (key, total, expectedHeight) => {
           const result = await page.waitForFunction(({ key, total, expectedHeight }) => {
-            const frame = document.querySelector('.recharge-integration__content iframe:not([hidden])');
+            const frame = document.querySelector('#main > [data-page-region]:not([hidden]) .recharge-integration__content iframe:not([hidden])');
             const doc = frame?.contentDocument;
             const pager = doc?.querySelector(`nav[data-pagination="recharge-${key}"]`);
             if (!pager?.getClientRects().length || Number(pager.dataset.total) !== total) return false;
@@ -223,6 +225,7 @@ test(
         const original = await frameGeometry('cdk', cdks.length);
         await page.setViewportSize({ width: 1440, height: 1080 });
         const taller = await frameGeometry('cdk', cdks.length, original.tableHeight + 180);
+        await page.goto(origin + '/#/online-recharge/chatgpt');
         await page.getByRole('navigation', { name: 'ChatGPT 充值功能' }).getByRole('button', { name: '免税地址' }).click();
         const addresses = await frameGeometry('address', 22);
         for (const geometry of [taller, addresses]) {

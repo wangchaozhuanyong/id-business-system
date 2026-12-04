@@ -1,4 +1,4 @@
-const labels = Object.freeze({ plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500' });
+import { redemptionPlanLabels as labels } from './redemption-presentation.mjs';
 const choices = Object.entries(labels).map(([value, label]) =>
   '<label class="card-plan-choice"><input type="checkbox" value="' + value + '"><span>' + label + '</span></label>').join('');
 

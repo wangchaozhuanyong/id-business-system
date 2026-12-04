@@ -707,11 +707,9 @@
     ['query', '查询状态', 'redeem?tab=query'],
     ['dashboard', '概览中心'],
     ['config', '系统配置'],
-    ['proxies', '代理池'],
     ['tax_addresses', '免税地址'],
     ['checkout_debug', '支付链接调试'],
     ['cards', '银行卡池'],
-    ['cdks', 'CDK 管理'],
     ['sessions', 'Session 管理'],
     ['cancel_renewal', '续费管理'],
     ['logs', '任务管理'],
@@ -719,7 +717,7 @@
   ];
   const loginLogsRoute = 'settings/login-logs';
   const rechargeLoginLogsView = ['admin_login_logs', '充值登录日志与 IP 封禁'];
-  const rechargeRestrictedViews = new Set(['config', 'checkout_debug', 'cdks', 'sessions']);
+  const rechargeRestrictedViews = new Set(['config', 'checkout_debug', 'sessions']);
   const canOpenRechargeView = id => !localData?.authRequired ||
     (id !== 'cards' && id !== 'runtime_logs' && (state.actor?.role === 'super' || !rechargeRestrictedViews.has(id)));
   let loginLogTab = 'system';
@@ -728,6 +726,10 @@
   const manualRechargeRoute = 'recharge/start';
   const manualRechargeView = ['manual-recharge', '站内手动充值', '/integrations/native-workbench/prototype?embedded=1'];
   const onlineRechargeRoute = 'online-recharge/chatgpt';
+  const rechargeManagementPages = new Map([
+    ['online-recharge/proxies', { view: ['proxies', '代理池'], description: '管理线上代充的代理线路，查看实测出口、延迟和活跃状态。' }],
+    ['online-recharge/cdks', { view: ['cdks', 'CDK 管理'], description: '复制激活码时，系统会同时将其标记为已出库。' }]
+  ]);
   const rechargeCardsRoute = 'staff/finance/cards';
   const onlineRechargeMount = '/integrations/codexdaichong/';
   let activeOnlineView = 'query';
@@ -944,11 +946,13 @@
   function rechargeLoadingState(module) {
     if (module === 'manual') return api.loadingState('正在加载手动充值工作台…', { rows: 3 });
     if (module === 'cards') return api.loadingState('正在读取银行卡…', { rows: 3 });
+    if (module === 'cdks') return api.loadingState('正在读取激活码…', { rows: 3 });
+    if (module === 'proxies') return api.loadingState('正在加载代理池…', { rows: 3 });
     if (module === 'online') return api.loadingState('正在加载充值页面…', { rows: 3 });
     return '';
   }
-  function renderRechargeRegion(module, toolbar = '') {
-    return `<section class="panel recharge-integration" data-recharge-module="${module}">
+  function renderRechargeRegion(module, toolbar = '', managementTitle = '') {
+    return `<section class="panel recharge-integration" data-recharge-module="${module}"${managementTitle ? ` data-recharge-management="${esc(managementTitle)}"` : ''}>
         ${toolbar}
         <div class="recharge-integration__view design-async-region" aria-busy="true">
           <div class="recharge-integration__content">${rechargeLoadingState(module)}</div>
@@ -979,7 +983,9 @@
   }
   function showUnavailableIntegration(view, status, keepContent = false) {
     finishIntegrationLoad(view);
-    const manual = view.closest('[data-recharge-module]')?.dataset.rechargeModule === 'manual';
+    const panel = view.closest('[data-recharge-module]');
+    const managementTitle = panel?.dataset.rechargeManagement;
+    const manual = panel?.dataset.rechargeModule === 'manual';
     if (!manual && status !== 403) onlineAdmin = undefined;
     const auth = window.IDLocalAuth;
     const needsSetup = status === 401 && auth?.getState().status === 'unconfigured';
@@ -988,7 +994,7 @@
         ? (needsSetup ? '请先设置本机管理员密码' : '需要系统登录')
         : status === 403
           ? '当前账号没有充值权限'
-          : manual ? '手动充值工作台未能加载' : 'ChatGPT 充值服务未就绪';
+          : manual ? '手动充值工作台未能加载' : managementTitle ? managementTitle + '未能加载' : 'ChatGPT 充值服务未就绪';
     if (keepContent && status !== 401 && status !== 403) {
       const progress = view.querySelector('.design-region-progress');
       progress.textContent = `${title}，已保留当前内容。`;
@@ -1003,12 +1009,12 @@
           : manual ? '请重新加载页面。' : '本机尚未连接独立充值服务。完成统一账号与服务配置后，可在这里使用。';
     const action = status === 401 && auth
       ? button(needsSetup ? '我已设置密码，去登录' : '去登录', 'ops-integrated-login', 'primary')
-      : [workspaceRechargeRoute, loginLogsRoute, manualRechargeRoute].includes(state.route) && status !== 401 && status !== 403
+      : (managementTitle || [workspaceRechargeRoute, loginLogsRoute, manualRechargeRoute].includes(state.route)) && status !== 401 && status !== 403
         ? button(manual ? '重新加载' : '重新检查服务', 'ops-integrated-refresh')
         : state.route === rechargeCardsRoute && status !== 401 && status !== 403
           ? button('重新检查服务', 'staff-card-pool-refresh')
           : '';
-    updateRechargeDescription('');
+    if (integrationRoot().contains(view)) updateRechargeDescription('');
     view.dataset.unavailable = String(status);
     view.querySelector('.recharge-integration__content').innerHTML =
       empty(title, detail) +
@@ -1125,6 +1131,14 @@
       });
       return;
     }
+    if (view.closest('[data-recharge-management]') &&
+        (message.type === 'session-expired' || message.type === 'management-access-denied' || message.type === 'proxy-access-denied')) {
+      // The upstream service and the host have separate sessions. Only the host
+      // session endpoint can establish that the operator needs to sign in again.
+      if (message.type === 'session-expired') void window.IDLocalAuth?.refresh?.().catch(() => {});
+      showUnavailableIntegration(view, message.type === 'session-expired' ? 503 : 403);
+      return;
+    }
     if (event.data.type === 'ready' && request?.frame === frame) {
       if (preserveLockedRecharge(view)) return;
       revealRechargeFrame(view, frame, request, event.data.height, event.data.description);
@@ -1189,49 +1203,50 @@
       return { status: 503, access: null };
     }
   }
+  function restoreRechargeFrame(view, cachedFrame, selected) {
+    finishIntegrationLoad(view);
+    for (const frame of view.querySelectorAll('iframe')) {
+      if (frame !== cachedFrame && !frame.hidden) setFrameVisible(frame, false);
+      frame.hidden = frame !== cachedFrame;
+    }
+    cachedFrame.title = selected[1];
+    if (cachedFrame.dataset.view !== selected[0]) {
+      cachedFrame.dataset.view = selected[0];
+      cachedFrame.contentWindow?.postMessage(
+        { source: 'id-recharge-shell', type: 'select-view', view: selected[0] }, window.location.origin
+      );
+    }
+    sendIntegrationTheme(cachedFrame);
+    setFrameVisible(cachedFrame, true);
+    resizeRechargeFrame(cachedFrame, Number(cachedFrame.dataset.measuredHeight));
+    updateRechargeDescription(cachedFrame.dataset.description || '');
+    api.restorePendingPageScroll();
+  }
   async function loadIntegratedRecharge({ refresh = false } = {}) {
     const manual = state.route === manualRechargeRoute;
     const workspace = state.route === workspaceRechargeRoute;
     const loginLogs = state.route === loginLogsRoute;
     const cards = state.route === rechargeCardsRoute;
-    const module = manual ? 'manual' : workspace ? 'workspace' : loginLogs ? 'login-logs' : cards ? 'cards' : 'online';
+    const management = rechargeManagementPages.get(state.route);
+    const module = manual ? 'manual' : workspace ? 'workspace' : loginLogs ? 'login-logs' : cards ? 'cards' : management?.view[0] || 'online';
     const panel = integrationRoot().querySelector(`[data-recharge-module="${module}"]`);
     const view = panel?.querySelector('.recharge-integration__view');
     if (!view) return;
     const selected = manual ? manualRechargeView : workspace ? workspaceRechargeView :
-      loginLogs ? rechargeLoginLogsView : onlineRechargeViews.find(([id]) => id === (cards ? 'cards' : activeOnlineView));
+      loginLogs ? rechargeLoginLogsView : management ? management.view :
+      onlineRechargeViews.find(([id]) => id === (cards ? 'cards' : activeOnlineView));
     const group = manual ? 'manual' : workspace ? 'workspace' : selected[2] ? 'public' : 'admin';
     const existingFrame = view.querySelector('iframe:not([hidden])');
     const key = `${module}:${group}:${selected[0]}`;
     const pending = currentIntegrationRequest.get(view);
     if (!refresh && pending?.key === key && !pending.controller.signal.aborted) return;
 
-    if (!refresh) {
-      if (view.dataset.unavailable === '401' || view.dataset.unavailable === '403') return;
-      const cachedFrame = view.querySelector(`iframe[data-view-group="${group}"][data-bridge-ready="true"]`);
-      if (
-        cachedFrame &&
-        (group === 'manual' || group === 'public' || group === 'workspace' || onlineAdmin === true)
-      ) {
-        finishIntegrationLoad(view);
-        for (const frame of view.querySelectorAll('iframe')) {
-          if (frame !== cachedFrame && !frame.hidden) setFrameVisible(frame, false);
-          frame.hidden = frame !== cachedFrame;
-        }
-        cachedFrame.title = selected[1];
-        if (cachedFrame.dataset.view !== selected[0]) {
-          cachedFrame.dataset.view = selected[0];
-          cachedFrame.contentWindow?.postMessage(
-            { source: 'id-recharge-shell', type: 'select-view', view: selected[0] }, window.location.origin
-          );
-        }
-        sendIntegrationTheme(cachedFrame);
-        setFrameVisible(cachedFrame, true);
-        resizeRechargeFrame(cachedFrame, Number(cachedFrame.dataset.measuredHeight));
-        updateRechargeDescription(cachedFrame.dataset.description || '');
-        api.restorePendingPageScroll();
-        return;
-      }
+    if (!refresh && !management && ['401', '403'].includes(view.dataset.unavailable)) return;
+    const cachedFrame = (!refresh || management) && view.querySelector(`iframe[data-view-group="${group}"][data-bridge-ready="true"]`);
+    const openingManagement = management && !existingFrame;
+    if (!openingManagement && cachedFrame && (group !== 'admin' || onlineAdmin === true)) {
+      restoreRechargeFrame(view, cachedFrame, selected);
+      return;
     }
 
     finishIntegrationLoad(view);
@@ -1240,8 +1255,8 @@
     currentIntegrationRequest.set(view, request);
     const active = () => panel.isConnected && currentIntegrationRequest.get(view) === request;
     const progress = view.querySelector('.design-region-progress');
-    const needsAccessCheck = !manual && (refresh || onlineAdmin === undefined);
-    if (!existingFrame && view.dataset.unavailable && (cards || module === 'online')) {
+    const needsAccessCheck = !manual && (refresh || onlineAdmin === undefined || openingManagement);
+    if (!existingFrame && view.dataset.unavailable && (cards || management || module === 'online')) {
       view.querySelector('.recharge-integration__content').innerHTML = rechargeLoadingState(module);
     }
     request.read = api.beginRegionRead(view, progress, {
@@ -1250,10 +1265,25 @@
     });
 
     if (needsAccessCheck) {
-      const { status, access } = await checkRechargeAccess(controller.signal);
+      let { status, access } = await checkRechargeAccess(controller.signal);
+      if (active() && access?.admin && module === 'cdks' && cachedFrame) {
+        // The shared status endpoint also admits regular admins. Only the CDK
+        // endpoint can authorize showing the saved codes in this document again.
+        try { await cachedFrame.contentWindow.loadCdkList(controller.signal); }
+        catch (error) {
+          status = error.status || 503;
+          access = null;
+        }
+      }
       if (!active() || preserveLockedRecharge(view)) return;
       if (access?.ready !== true) {
         onlineAdmin = undefined;
+        if (openingManagement && cachedFrame && status >= 500) {
+          finishIntegrationLoad(view);
+          progress.innerHTML = esc(selected[1] + '暂时无法连接，待提交内容已保留。') + button('重新检查服务', 'ops-integrated-refresh');
+          progress.hidden = false;
+          return;
+        }
         showUnavailableIntegration(view, status, Boolean(existingFrame));
         return;
       }
@@ -1272,12 +1302,19 @@
       delete view.dataset.unavailable;
       return;
     }
+    if (management && cachedFrame?.isConnected) {
+      restoreRechargeFrame(view, cachedFrame, selected);
+      return;
+    }
     const frame = document.createElement('iframe');
     request.frame = frame;
     frame.className = 'recharge-integration__frame';
     frame.title = selected[1];
     frame.dataset.viewGroup = group;
     frame.dataset.view = selected[0];
+    if (workspace || group === 'admin') {
+      frame.dataset.renewalRole = onlineAdmin ? (state.actor?.role || (!localData?.authRequired ? 'admin' : '')) : '';
+    }
     frame.referrerPolicy = 'no-referrer';
     frame.hidden = true;
     frame.src = manual ? selected[2] : onlineRechargeMount + (selected[2] || 'admin?view=' + selected[0]);
@@ -4112,6 +4149,11 @@
     if (route === manualRechargeRoute) return renderManualRecharge();
     if (route === workspaceRechargeRoute) return renderIntegratedRecharge(true);
     if (route === onlineRechargeRoute) return renderIntegratedRecharge();
+    const management = rechargeManagementPages.get(route);
+    if (management) {
+      const [module, title] = management.view;
+      return header(title, management.description) + renderRechargeRegion(module, '', title);
+    }
     if (route === 'settings/accounts') return renderStaff();
     if (route === 'settings/mail-types') return renderMailboxTypes();
     if (route === 'settings/costs') return renderDropdownSettings();
@@ -4407,7 +4449,7 @@
     } else if (action === 'ops-integrated-login') {
       window.location.reload();
     } else if (action === 'ops-integrated-refresh') {
-      if ([onlineRechargeRoute, rechargeCardsRoute, workspaceRechargeRoute, loginLogsRoute, manualRechargeRoute].includes(state.route)) {
+      if (rechargeManagementPages.has(state.route) || [onlineRechargeRoute, rechargeCardsRoute, workspaceRechargeRoute, loginLogsRoute, manualRechargeRoute].includes(state.route)) {
         if (blockRechargeNavigation()) return true;
         void loadIntegratedRecharge({ refresh: true });
       }
@@ -4900,6 +4942,12 @@
     refreshAudit: () => loadAudit(activeAuditView(), { fresh: true }),
     async refreshLiveReads(scopes) {
       const jobs = [];
+      if (scopes.includes('recharge-codes') && state.route === 'online-recharge/cdks') {
+        const view = integrationRoot().querySelector('[data-recharge-module="cdks"] .recharge-integration__view');
+        const frame = view?.querySelector('iframe[data-bridge-ready="true"]:not([hidden])');
+        if (frame) jobs.push(frame.contentWindow.loadCdkList());
+        else if (view?.getAttribute('aria-busy') === 'true') jobs.push(false);
+      }
       if (scopes.includes('audit')) {
         const view = activeAuditView();
         for (const [key, list] of Object.entries(auditViews)) if (key !== view) list.dirty = true;
@@ -4916,7 +4964,7 @@
   };
   window.IDDesignModules.push({
     id: 'operations',
-    retainPage: (route) => [manualRechargeRoute, workspaceRechargeRoute, onlineRechargeRoute].includes(route),
+    retainPage: (route) => rechargeManagementPages.has(route) || [manualRechargeRoute, workspaceRechargeRoute, onlineRechargeRoute].includes(route),
     deactivate(region) {
       if (region?.querySelector('#manual-workspace, .manual-history-layout')) {
         api.modules.manualRecharge?.unmount();
@@ -4952,7 +5000,7 @@
         'settings/costs',
         loginLogsRoute,
         'settings/audit'
-      ].includes(route) || route === 'staff/authenticator' || Object.hasOwn(pluginPages, route),
+      ].includes(route) || rechargeManagementPages.has(route) || route === 'staff/authenticator' || Object.hasOwn(pluginPages, route),
     afterRender() {
       if (state.route === 'staff/authenticator') { openTotp(); return; }
       const settingsTabs = $('.dropdown-settings [role="tablist"]');
