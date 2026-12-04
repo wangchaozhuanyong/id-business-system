@@ -140,7 +140,7 @@
       `<div class="customer-query-page"><section class="panel"><form id="customer-query-search" class="customer-query-search">
       <div class="customer-query-search-label"><label for="customer-query-input">客户资料</label>${A.titleInfo('客户资料查询', '按客户姓名或微信查询。唯一匹配直接显示档案；多位匹配时先选择客户。', 'customer-query-help')}</div>
       <div class="customer-query-search-row"><div class="search-field">${A.icon('search')}
-      <input id="customer-query-input" type="search" aria-label="客户姓名或微信" aria-describedby="customer-query-input-notice" maxlength="160" placeholder="输入姓名或微信" value="${E(state.input)}"></div>
+      <input id="customer-query-input" data-auto-search type="search" aria-label="客户姓名或微信" aria-describedby="customer-query-input-notice" maxlength="160" placeholder="输入姓名或微信" value="${E(state.input)}"></div>
       <div class="customer-query-search-actions"><button class="button primary" type="submit">查询</button>${button('粘贴查询', 'customer-query-paste', '', 'copy')}${
         state.query || state.input ? button('重新查询', 'customer-query-reset') : ''}</div></div>
       <p id="customer-query-input-notice" class="field-error" role="status" hidden></p></form></section>
@@ -264,14 +264,14 @@
     const notice = document.getElementById('customer-query-input-notice');
     if (notice) { notice.textContent = message; notice.hidden = !message; }
   }
-  function submitQuery(value) {
+  function submitQuery(value, { rawInput = null, preserveFocus = false } = {}) {
     const state = view(), query = value.trim();
     if (!query || query.length > 160) {
       inputNotice(query ? '客户姓名或微信最多 160 字。' : '请输入客户姓名或微信。');
       document.getElementById('customer-query-input')?.focus();
       return;
     }
-    state.input = query;
+    state.input = rawInput ?? query;
     state.query = query;
     state.customerId = '';
     state.expanded = { accounts: true, orders: false, records: false };
@@ -279,16 +279,19 @@
     searchSnapshot = undefined;
     measureNextSearch = true;
     changeSelection();
+    if (preserveFocus) document.getElementById('customer-query-input')?.focus({ preventScroll: true });
   }
   function pasteQuery(node) {
-    const token = sequence, input = view().input;
-    const current = () => active() && node.isConnected && sequence === token && view().input === input;
+    const token = sequence, input = document.getElementById('customer-query-input')?.value ?? view().input;
+    const current = () => active() && node.isConnected && sequence === token &&
+      (document.getElementById('customer-query-input')?.value ?? view().input) === input;
     return A.withActionFeedback(node, async () => {
       try {
         if (!navigator.clipboard?.readText) throw new Error('clipboard unavailable');
         const value = await navigator.clipboard.readText();
         if (!current()) return;
         if (!value.trim()) { inputNotice('剪贴板为空，请复制客户姓名或微信后重试。'); return false; }
+        window.IDSearchInput?.discardPage(route, 'customer-query-input');
         submitQuery(value);
       } catch {
         if (current()) {
@@ -334,13 +337,34 @@
     },
     onInput(node) {
       if (node.id !== 'customer-query-input') return false;
-      view().input = node.value;
+      const state = view(), query = node.value.trim();
+      const focused = document.activeElement === node;
+      const start = node.selectionStart, end = node.selectionEnd;
+      state.input = node.value;
       inputNotice('');
+      if (!query) {
+        if (!state.query && !state.customerId && !searchSnapshot) return true;
+        state.query = state.customerId = '';
+        searchSnapshot = undefined;
+        changeSelection();
+      } else if (query.length > 160) {
+        inputNotice('客户姓名或微信最多 160 字。');
+        return true;
+      } else if (query !== state.query || state.customerId) {
+        submitQuery(node.value, { rawInput: node.value });
+      }
+      if (focused) {
+        const next = document.getElementById('customer-query-input');
+        next?.focus({ preventScroll: true });
+        if (typeof start === 'number') next?.setSelectionRange(start, end);
+      }
       return true;
     },
     onSubmit(form) {
       if (form.id === 'customer-query-search') {
-        submitQuery(view().input);
+        const value = form.querySelector('#customer-query-input')?.value ?? view().input;
+        window.IDSearchInput?.discardPage(route, 'customer-query-input');
+        submitQuery(value);
         return true;
       }
       if (form.id !== 'customer-query-product-form') return false;
@@ -354,6 +378,7 @@
       if (action === 'customer-query-retry') void read(true, '', true);
       else if (action === 'customer-query-paste') void pasteQuery(node);
       else if (action === 'customer-query-reset') {
+        window.IDSearchInput?.discardPage(route, 'customer-query-input');
         state.input = state.query = state.customerId = '';
         searchSnapshot = undefined;
         changeSelection();

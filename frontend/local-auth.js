@@ -802,7 +802,7 @@
       : empty('未找到员工', '可调整关键词或新增员工。');
     return (
       title +
-      `${region}${tabs}<div class="toolbar"><div class="toolbar-left"><div class="search-field">${api.icon('search')}<input id="ops-list-search" type="search" aria-label="搜索员工" value="${esc(view.query || '')}" placeholder="搜索姓名或邮箱" /></div></div><div class="toolbar-right">${button('刷新', 'ops-local-staff-reload')}${button('新增员工', 'ops-local-staff-add', 'primary', 'plus')}</div></div><div class="inline-notice warning" data-employee-error role="status" ${staff.error ? '' : 'hidden'}>${staff.error ? `${esc(staff.error)} 已保留上次员工列表。` : ''}</div>${list}</section>`
+      `${region}${tabs}<div class="toolbar"><div class="toolbar-left"><div class="search-field">${api.icon('search')}<input data-auto-search id="ops-list-search" type="search" aria-label="搜索员工" value="${esc(view.query || '')}" placeholder="搜索姓名或邮箱" /></div></div><div class="toolbar-right">${button('刷新', 'ops-local-staff-reload')}${button('新增员工', 'ops-local-staff-add', 'primary', 'plus')}</div></div><div class="inline-notice warning" data-employee-error role="status" ${staff.error ? '' : 'hidden'}>${staff.error ? `${esc(staff.error)} 已保留上次员工列表。` : ''}</div>${list}</section>`
     );
   }
 

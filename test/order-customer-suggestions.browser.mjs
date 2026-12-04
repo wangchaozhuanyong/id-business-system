@@ -438,8 +438,8 @@ test('核对同一客户时可采用档案、继续填写或明确更新档案',
       assert.equal(await customerId.inputValue(), '');
       await assertEntered();
 
-      const layout = await status.evaluate(panel => {
-        const nodes = ['commerce-order-customer-choose', 'commerce-order-customer-continue']
+      const layout = await status.evaluate((panel, isMobile) => {
+        const nodes = ['commerce-order-customer-choose', 'commerce-order-customer-choose-update', 'commerce-order-customer-continue']
           .map(action => panel.querySelector('[data-action="' + action + '"]'));
         const panelBox = panel.getBoundingClientRect();
         const within = nodes.every(node => {
@@ -450,11 +450,39 @@ test('核对同一客户时可采用档案、继续填写或明确更新档案',
             box.left >= 0 && box.right <= innerWidth &&
             [...range.getClientRects()].every(rect => rect.left >= box.left - 1 && rect.right <= box.right + 1);
         });
-        const [primary, secondary] = nodes.map(node => node.getBoundingClientRect());
-        return { within, order: primary.top < secondary.top - 1 || primary.left < secondary.left,
+        const [primary, updateBtn, secondary] = nodes.map(node => node.getBoundingClientRect());
+        const body = panel.querySelector('.order-customer-candidate-body').getBoundingClientRect();
+        const actions = panel.querySelector('.order-customer-review-actions').getBoundingClientRect();
+        const leftRight = isMobile ? body.bottom <= actions.top + 1
+          : body.right <= actions.left + 1 && Math.abs(primary.left - updateBtn.left) <= 1 && Math.abs(primary.right - secondary.right) <= 1;
+        const formBg = getComputedStyle(panel.closest('.form-panel')).backgroundColor;
+        const statusStyle = getComputedStyle(panel);
+        const cardStyle = getComputedStyle(panel.querySelector('.order-customer-candidate'));
+        const secondaryStyle = getComputedStyle(nodes[1]);
+        const distinctColors = statusStyle.backgroundColor !== formBg &&
+          cardStyle.backgroundColor !== statusStyle.backgroundColor &&
+          secondaryStyle.backgroundColor !== cardStyle.backgroundColor;
+        return { within, leftRight, distinctColors, order: primary.top < secondary.top - 1 || primary.left < secondary.left,
           viewportFits: document.documentElement.scrollWidth <= innerWidth };
-      });
-      assert.deepEqual(layout, { within: true, order: true, viewportFits: true }, '按钮与文案都不被裁切');
+      }, mobile);
+      assert.deepEqual(layout, { within: true, leftRight: true, distinctColors: true, order: true, viewportFits: true }, '左右分栏、色阶区分与按钮对齐');
+      if (!mobile) {
+        await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+        const darkDistinct = await status.evaluate(panel => {
+          const formBg = getComputedStyle(panel.closest('.form-panel')).backgroundColor;
+          const statusStyle = getComputedStyle(panel);
+          const cardStyle = getComputedStyle(panel.querySelector('.order-customer-candidate'));
+          const secondaryStyle = getComputedStyle(panel.querySelector('[data-action="commerce-order-customer-choose-update"]'));
+          return {
+            frameDiffersFromForm: statusStyle.backgroundColor !== formBg,
+            cardDiffersFromFrame: cardStyle.backgroundColor !== statusStyle.backgroundColor,
+            buttonDiffersFromCard: secondaryStyle.backgroundColor !== cardStyle.backgroundColor,
+            borderVisible: statusStyle.borderTopColor !== statusStyle.backgroundColor
+          };
+        });
+        assert.deepEqual(darkDistinct, { frameDiffersFromForm: true, cardDiffersFromFrame: true, buttonDiffersFromCard: true, borderVisible: true });
+        await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
+      }
       assert.match(await useCustomer.getAttribute('class'), /\bprimary\b/);
 
       await click(continueFilling);

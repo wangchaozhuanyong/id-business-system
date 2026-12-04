@@ -393,12 +393,11 @@ test(
           assert(await el('mr-address-search').isVisible(), '地址页签下直接显示搜索框');
           assert(await el('mr-search-toggle').isHidden());
         }
-        await el('mr-address-search').fill('Oregon');
         const searched = p.waitForRequest(req => {
           const url = new URL(req.url());
           return url.pathname === '/api/local/bitbrowser-addresses' && url.searchParams.get('keyword') === 'Oregon';
         });
-        await el('mr-address-search').press('Enter');
+        await el('mr-address-search').fill('Oregon');
         await searched;
         await el('mr-window-tab').click();
         await p.getByRole('button', { name: '历史登记' }).click();

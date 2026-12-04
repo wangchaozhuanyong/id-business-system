@@ -73,8 +73,7 @@
             ${button('删除已使用', 'bit-address-delete-used', 'danger', '', 'hidden disabled')}
           </div>` : `<form id="bit-address-filters" class="toolbar bit-address-filters" aria-label="地址查询" novalidate>
             <div class="toolbar-left">
-              <div class="search-field">${A.icon('search')}${input('bit-address-keyword', draft.keyword, 'aria-label="搜索街道地址" placeholder="搜索街道地址" maxlength="80"')}</div>
-              <button class="button" type="submit">查询</button>
+              <div class="search-field">${A.icon('search')}${input('bit-address-keyword', draft.keyword, 'data-auto-search type="search" aria-label="搜索街道地址" placeholder="搜索街道地址" maxlength="80"')}</div>
             </div>
             <div class="toolbar-right">
               ${button('列设置', 'bit-address-columns', '', 'columns', 'aria-expanded="false" aria-controls="bit-address-columns"')}
@@ -630,7 +629,10 @@
     },
     onSubmit(form) {
       if (form.id === 'bit-address-filters') {
-        Object.assign(filters, { keyword: draft.keyword.trim(), page: 1 });
+        const keyword = $('#bit-address-keyword', form)?.value ?? draft.keyword;
+        window.IDSearchInput?.discardPage(A.state.route, 'bit-address-keyword');
+        draft.keyword = keyword;
+        Object.assign(filters, { keyword: keyword.trim(), page: 1 });
         void refresh();
       } else if (form.id === 'bit-address-generate') {
         generateAddresses(form);
@@ -650,8 +652,11 @@
       if (node.id === 'bit-address-generate-count') {
         draft.generationCount = node.value;
         A.setError('bit-address-generate-count', '');
-      } else if (node.id === 'bit-address-keyword') draft.keyword = node.value;
-      else return false;
+      } else if (node.id === 'bit-address-keyword') {
+        draft.keyword = node.value;
+        Object.assign(filters, { keyword: node.value.trim(), page: 1 });
+        void refresh();
+      } else return false;
       return true;
     }
   });

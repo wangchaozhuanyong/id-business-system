@@ -108,9 +108,14 @@
           const restore = focused?.closest('.monitor-navigation, #system-monitor-query-form');
           const id = restore ? focused.id : '';
           const searchText = id === 'system-monitor-search' ? focused.value : null;
+          const start = searchText !== null ? focused.selectionStart : null;
+          const end = searchText !== null ? focused.selectionEnd : null;
           A.render();
           const control = id ? document.getElementById(id) : null;
-          if (searchText !== null && control) control.value = searchText;
+          if (searchText !== null && control) {
+            control.value = searchText;
+            if (typeof start === 'number') control.setSelectionRange(start, end);
+          }
           control?.focus({ preventScroll: true });
         }
       }
@@ -195,7 +200,7 @@
     return `<form id="system-monitor-query-form" class="toolbar system-monitor-query" role="search">
       <div class="system-monitor-query-heading"><div class="section-title-row"><h2>${isDelivery ? '投递记录' : '告警记录'}</h2>${A.titleInfo(isDelivery ? '投递记录' : '告警记录', help, 'system-monitor-list-help')}</div><div data-page-actions></div></div>
       <div class="system-monitor-filters">
-        <label class="system-monitor-search"><span class="sr-only">搜索${isDelivery ? '通知' : '告警'}</span><input id="system-monitor-search" type="search" maxlength="100" placeholder="${isDelivery ? '搜索通知、接收人或编号' : '搜索告警、事件编号或任务尾号'}" value="${e(selection.q || '')}"/></label>
+        <label class="system-monitor-search"><span class="sr-only">搜索${isDelivery ? '通知' : '告警'}</span><input id="system-monitor-search" data-auto-search type="search" maxlength="100" placeholder="${isDelivery ? '搜索通知、接收人或编号' : '搜索告警、事件编号或任务尾号'}" value="${e(selection.q || '')}"/></label>
         ${dates.render({ id: 'system-monitor-period', label: '时间范围', value: selection.period,
           from: selection.from, to: selection.to, all: true, compact: true, onSelect({ preset, from, to }) {
             if (queryTab() !== tab) return;
@@ -203,7 +208,7 @@
           } })}
         <label>状态<select id="system-monitor-filter">${A.options([['', '全部状态'], ...statuses], selection.status)}</select></label>
         ${isDelivery ? '' : `<label>级别<select id="system-monitor-priority">${A.options([['', '全部级别'], ['P0', 'P0 · 紧急'], ['P1', 'P1 · 重要'], ['P2', 'P2 · 一般']], selection.priority || '')}</select></label>`}
-        <div class="system-monitor-filter-actions"><button type="submit" class="button primary">查询</button>${A.button('重置', 'system-monitor-reset')}</div>
+        <div class="system-monitor-filter-actions">${A.button('重置', 'system-monitor-reset')}</div>
       </div></form>` +
       '<div data-monitor-list-frame><div class="system-monitor-list" data-pagination-table>' + A.table(columns, data.items, '', tableName, { title: empty, description: guidance }) +
       `<div class="system-monitor-mobile panel-body" data-pagination-rows tabindex="0" role="region" aria-label="${tableName}">${cards}</div></div>` +
@@ -455,6 +460,7 @@
     if (action === 'system-monitor-refresh') void load(true);
     if (action === 'system-monitor-reset') {
       const tab = queryTab();
+      window.IDSearchInput?.discardPage(A.state.route, 'system-monitor-search');
       A.state.drafts.set(listViewKey + tab, listDefaults(list(tab).pageSize));
       A.render(); void load();
     }
@@ -535,12 +541,19 @@
   function queryList(form, timeSelection) {
     if (!form) return;
     const tab = queryTab();
+    window.IDSearchInput?.discardPage(A.state.route, 'system-monitor-search');
     A.state.drafts.set(listViewKey + tab, { ...list(tab), ...timeSelection, page: 1,
       q: form.querySelector('#system-monitor-search').value.trim(),
       status: form.querySelector('#system-monitor-filter').value,
       priority: form.querySelector('#system-monitor-priority')?.value || '' });
     if (timeSelection) A.render();
     void load();
+  }
+
+  function onInput(node) {
+    if (node.id !== 'system-monitor-search') return false;
+    queryList(node.form);
+    return true;
   }
 
   async function onSubmit(form) {
@@ -596,7 +609,7 @@
   });
   window.IDDesignModules.push({
     id: namespace, matches: route => ['monitor', settingsRoute].includes(route), sharedBusinessData: false,
-    render, onClick, onChange, onSubmit,
+    render, onClick, onChange, onInput, onSubmit,
     afterRender({ routeChanged } = {}) {
       bindRead(queryTab());
       if (!settingsPage() && monitorView() === 'checks') A.modules.siteManagement?.mountResources?.();
