@@ -370,21 +370,33 @@ def _run_in_app_inspect_from_host():
         return json.loads(run.stdout.decode("utf-8"))
 
 
+def count_active_cdc_pids(proc_root=Path("/proc"), self_pid=None):
+    current_pid = str(os.getpid() if self_pid is None else self_pid)
+    pids = []
+    for path in Path(proc_root).glob("[0-9]*/cmdline"):
+        if path.parent.name == current_pid:
+            continue
+        try:
+            args = path.read_bytes().split(b"\x00")
+            if any(arg == b"recharge_cdc.py" or arg.endswith(b"/recharge_cdc.py") for arg in args):
+                pids.append(path.parent.name)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            pass
+    return len(pids)
+
+
 def _active_cdc_pids_in_app():
-    script = (
-        "from pathlib import Path\n"
-        "pids = []\n"
-        "for path in Path('/proc').glob('[0-9]*/cmdline'):\n"
-        "    try:\n"
-        "        data = path.read_bytes()\n"
-        "        if b'recharge_cdc.py' in data:\n"
-        "            pids.append(path.parent.name)\n"
-        "    except (FileNotFoundError, ProcessLookupError, PermissionError):\n"
-        "        pass\n"
-        "print(len(pids))\n"
-    )
     out = subprocess.check_output(
-        ["docker", "exec", APP_CONTAINER, "python3", "-B", "-c", script],
+        [
+            "docker",
+            "exec",
+            APP_CONTAINER,
+            "python3",
+            "-B",
+            "-c",
+            Path(__file__).read_text(),
+            "--in-app-active-cdc",
+        ],
         text=True,
         timeout=15,
     ).strip()
@@ -570,6 +582,9 @@ def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode == "--in-app-inspect":
         print(json.dumps(in_app_inspect()))
+        return 0
+    if mode == "--in-app-active-cdc":
+        print(count_active_cdc_pids())
         return 0
     if mode == "--host-apply":
         result = host_apply()

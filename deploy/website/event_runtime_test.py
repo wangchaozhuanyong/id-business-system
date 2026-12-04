@@ -371,6 +371,24 @@ class EventReleaseTests(unittest.TestCase):
         self.assertIn("--in-app-inspect", inspect_sh)
         self.assertIn("--host-apply", apply_sh)
 
+    def test_count_active_cdc_pids_matches_only_real_subscriber_argv_not_inline_scripts(self):
+        runtime = ROOT / ".runtime"
+        runtime.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=runtime) as directory:
+            proc = Path(directory)
+            for pid, cmdline in [
+                ("101", b"python3\x00-B\x00-c\x00print('recharge_cdc.py')\x00--in-app-active-cdc\x00"),
+                ("102", b"node\x00server.mjs\x00"),
+            ]:
+                (proc / pid).mkdir()
+                (proc / pid / "cmdline").write_bytes(cmdline)
+            self.assertEqual(recover_event_checkpoint.count_active_cdc_pids(proc_root=proc, self_pid=101), 0)
+            (proc / "205").mkdir()
+            (proc / "205" / "cmdline").write_bytes(
+                b"python3\x00-B\x00/app/modules/external-events/recharge_cdc.py\x00--config-fd\x00"
+            )
+            self.assertEqual(recover_event_checkpoint.count_active_cdc_pids(proc_root=proc, self_pid=101), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
