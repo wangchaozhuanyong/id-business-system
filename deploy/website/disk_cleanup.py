@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Production host disk breakdown, protected-reference scan, and safe baseline cleanup."""
+"""Production host disk breakdown, protected-reference scan, and manifest-gated cleanup."""
 
 import argparse
 import base64
@@ -35,20 +35,13 @@ DOCKER_DIR = Path("/var/lib/docker")
 MIN_RELEASE_FREE_BYTES = 12 * 1024**3
 LOCK_WAIT_SECONDS = 60
 MAX_READ_BYTES = 512 * 1024
+RECENT_COMPLETED_KEEP = 5
+VALID_AUDIT_SCOPES = ("summary", "images", "releases", "misc")
 
 SHA40 = re.compile(r"[a-f0-9]{40}")
+SHA256_HEX = re.compile(r"[a-f0-9]{64}")
 IMAGE_SHA = re.compile(r"sha256:[a-f0-9]{64}")
 UNIT_NAME = re.compile(r"id-(?:business-independent|manual)[a-zA-Z0-9_.@-]*\.service")
-
-
-def release_path_regex():
-    roots = "|".join(re.escape(str(path)) for path in (ROOT, MANUAL_STATE))
-    return re.compile(rf"(?:{roots})/releases/([a-f0-9]{{40}})(?:[/\s;}}\"']|$)")
-
-
-def script_path_regex():
-    root = re.escape(str(ROOT))
-    return re.compile(rf"({root}/(?:releases/[a-f0-9]{{40}}|formal/operations|formal/ops)/[^\s;{{}}'\"]+)")
 
 STATIC_PROTECTED_SHAS = {
     "7fd2aa2c0b68237a0454f7710023d6eee2c141d6": "baseline:payment_approval_recovery_site",
@@ -65,6 +58,16 @@ STATIC_PROTECTED_IMAGES = {
     "sha256:8ed5efc0b6b4190e62bebc8d798a728b0d52884129ff8463efaf4ee164c4cac9": "baseline:payment_approval_recovery_recharge",
     "sha256:eec2a83a677987807c627ba0708e0cea94a1e5b411341b63242c1d1554020506": "baseline:payment_approval_recovery_native",
 }
+
+
+def release_path_regex():
+    roots = "|".join(re.escape(str(path)) for path in (ROOT, MANUAL_STATE))
+    return re.compile(rf"(?:{roots})/releases/([a-f0-9]{{40}})(?:[/\s;}}\"']|$)")
+
+
+def script_path_regex():
+    root = re.escape(str(ROOT))
+    return re.compile(rf"({root}/(?:releases/[a-f0-9]{{40}}|formal/operations|formal/ops)/[^\s;{{}}'\"]+)")
 
 
 class AwsError(RuntimeError):
@@ -195,7 +198,7 @@ def _scan_text_refs(text, source_label, shas, images):
         images[image].add(source_label)
 
 
-def _extract_receipt_refs(sha, shas, images):
+def _extract_receipt_refs(sha, shas, images, tag_prefix="receipt"):
     receipt_path = ROOT / "releases" / sha / "operations/release.receipt.json"
     raw = read_safe_text(receipt_path, under=ROOT)
     if not raw:
@@ -206,7 +209,7 @@ def _extract_receipt_refs(sha, shas, images):
         return
     if not isinstance(data, dict):
         return
-    tag = f"receipt:{sha[:8]}"
+    tag = f"{tag_prefix}:{sha[:8]}"
     for key in ("previousWebsiteSha", "mainSha"):
         value = data.get(key)
         if isinstance(value, str) and SHA40.fullmatch(value):
@@ -350,9 +353,27 @@ def collect_protected_references():
             for image in IMAGE_SHA.findall(text):
                 images[image].add(label)
 
-    # 4. Expand rollback targets from active release receipts.
-    for active_sha in list(shas):
-        _extract_receipt_refs(active_sha, shas, images)
+    # 4. Expand 2 hops of rollback references from active release receipts.
+    for _ in range(2):
+        for active_sha in list(shas):
+            _extract_receipt_refs(active_sha, shas, images)
+
+    # 5. Protect the newest completed releases and their recorded images.
+    releases_dir = ROOT / "releases"
+    if releases_dir.is_dir() and not releases_dir.is_symlink():
+        completed = []
+        try:
+            for entry in releases_dir.iterdir():
+                if entry.is_dir() and not entry.is_symlink() and SHA40.fullmatch(entry.name):
+                    receipt = entry / "operations/release.receipt.json"
+                    if receipt.is_file() and not receipt.is_symlink():
+                        completed.append((receipt.lstat().st_mtime, entry.name))
+        except OSError:
+            completed = []
+        completed.sort(key=lambda pair: (-pair[0], pair[1]))
+        for _, recent_sha in completed[:RECENT_COMPLETED_KEEP]:
+            shas[recent_sha].add("recent_completed")
+            _extract_receipt_refs(recent_sha, shas, images, tag_prefix="recent_receipt")
 
     return {
         "shas": {k: sorted(v) for k, v in shas.items()},
@@ -370,6 +391,13 @@ def classify_release_reason(sha, protected_shas):
     if prefix in STATIC_PROTECTED_PREFIXES:
         reasons.append(STATIC_PROTECTED_PREFIXES[prefix])
     return sorted(set(reasons))
+
+
+def compact_repo_tag(repo_tag, max_len=74):
+    shortened = SHA40.sub(lambda m: m.group(0)[:12] + "..", repo_tag)
+    if len(shortened) <= max_len:
+        return shortened
+    return shortened[: max_len - 3] + "..."
 
 
 def collect_docker_images(protected_images):
@@ -415,6 +443,16 @@ def collect_docker_images(protected_images):
     return result
 
 
+def compute_unreferenced_image_manifest(docker_inv, protected_images):
+    ids = sorted({
+        item["id"]
+        for item in docker_inv["images"]
+        if item["status"] == "UNREFERENCED" and IMAGE_SHA.fullmatch(item["id"]) and item["id"] not in protected_images
+    })
+    digest = hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()
+    return ids, digest
+
+
 def collect_releases_inventory(protected_shas):
     releases_dir = ROOT / "releases"
     rows = []
@@ -432,11 +470,14 @@ def collect_releases_inventory(protected_shas):
         source_bytes = du_bytes(entry / "source") or 0
         manual_runtime_bytes = du_bytes(entry / "manual-runtime") or 0
         manual_image_tar_bytes = 0
+        manual_image_tars = []
         artifacts_dir = entry / "artifacts"
         if artifacts_dir.is_dir() and not artifacts_dir.is_symlink():
-            for tar_path in artifacts_dir.glob("independent-manual-image-*.tar.gz"):
+            for tar_path in sorted(artifacts_dir.glob("independent-manual-image-*.tar.gz")):
                 if tar_path.is_file() and not tar_path.is_symlink():
-                    manual_image_tar_bytes += tar_path.stat().st_size
+                    tar_size = tar_path.stat().st_size
+                    manual_image_tar_bytes += tar_size
+                    manual_image_tars.append((tar_path.name, tar_size))
         has_receipt = (entry / "operations/release.receipt.json").is_file()
         try:
             mtime = datetime.fromtimestamp(entry.lstat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%d")
@@ -449,6 +490,7 @@ def collect_releases_inventory(protected_shas):
             "nativeBuildBytes": native_build_bytes,
             "artifactsBytes": artifacts_bytes,
             "manualImageTarBytes": manual_image_tar_bytes,
+            "manualImageTars": manual_image_tars,
             "sourceBytes": source_bytes,
             "manualRuntimeBytes": manual_runtime_bytes,
             "hasReceipt": has_receipt,
@@ -458,6 +500,20 @@ def collect_releases_inventory(protected_shas):
         })
     rows.sort(key=lambda r: (-r["totalBytes"], r["sha"]))
     return rows
+
+
+def compute_release_staging_manifest(releases):
+    targets = []
+    for row in releases:
+        if row["protected"] or not row["hasReceipt"] or not SHA40.fullmatch(row["sha"]):
+            continue
+        if row["nativeBuildBytes"] > 0:
+            targets.append((f"{row['sha']}/native-build", row["nativeBuildBytes"]))
+        for name, size in row["manualImageTars"]:
+            targets.append((f"{row['sha']}/artifacts/{name}", size))
+    rel_paths = sorted(item[0] for item in targets)
+    digest = hashlib.sha256("\n".join(rel_paths).encode("utf-8")).hexdigest()
+    return targets, digest
 
 
 def collect_large_container_logs(limit=5, min_bytes=10 * 1024**2):
@@ -477,6 +533,47 @@ def collect_large_container_logs(limit=5, min_bytes=10 * 1024**2):
     return logs[:limit]
 
 
+def summarize_directory_metadata(directory, max_children=20):
+    if not directory.exists() or directory.is_symlink() or not directory.is_dir():
+        return {"exists": False}
+    total_bytes = du_bytes(directory) or 0
+    file_count = 0
+    oldest = None
+    newest = None
+    by_month = defaultdict(lambda: [0, 0])
+    try:
+        for current_root, _, files in os.walk(directory, followlinks=False):
+            for fname in files:
+                fpath = Path(current_root) / fname
+                try:
+                    if fpath.is_symlink():
+                        continue
+                    info = fpath.lstat()
+                except OSError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                file_count += 1
+                mtime = info.st_mtime
+                oldest = mtime if oldest is None else min(oldest, mtime)
+                newest = mtime if newest is None else max(newest, mtime)
+                month = datetime.fromtimestamp(mtime, tz=timezone.utc).strftime("%Y-%m")
+                by_month[month][0] += 1
+                by_month[month][1] += info.st_size
+    except OSError:
+        pass
+    children = du_children(directory, limit=max_children)
+    return {
+        "exists": True,
+        "totalBytes": total_bytes,
+        "files": file_count,
+        "oldest": datetime.fromtimestamp(oldest, tz=timezone.utc).strftime("%Y-%m-%d") if oldest is not None else "-",
+        "newest": datetime.fromtimestamp(newest, tz=timezone.utc).strftime("%Y-%m-%d") if newest is not None else "-",
+        "byMonth": sorted(by_month.items()),
+        "children": children,
+    }
+
+
 def disk_snapshot(path="/"):
     usage = shutil.disk_usage(path)
     df_proc = run_cmd(["df", "-h", str(path)], timeout=10)
@@ -492,18 +589,7 @@ def disk_snapshot(path="/"):
     }
 
 
-def render_report(report_only=False):
-    lines = []
-    before = disk_snapshot("/")
-    lines.append("=== BEFORE ===")
-    if before["dfLine"]:
-        lines.append(before["dfLine"])
-    gate_ok = "PASS" if before["freeBytes"] > MIN_RELEASE_FREE_BYTES else "BLOCKED"
-    lines.append(
-        f"root_free={format_bytes(before['freeBytes'])} ({before['freeBytes']} bytes), "
-        f"release_gate_12GiB={gate_ok}"
-    )
-
+def _append_summary_sections(lines, before, refs, docker_inv, releases):
     lines.append("--- top root dirs (same fs) ---")
     for path in (ROOT, DOCKER_DIR, MANUAL_STATE, VAR_LOG, Path("/usr"), TMP_DIR, Path("/root"), Path("/home")):
         size = du_bytes(path)
@@ -542,7 +628,6 @@ def render_report(report_only=False):
     lines.append("--- docker system df ---")
     lines.extend(before["dockerDf"].splitlines())
 
-    refs = collect_protected_references()
     lines.append("=== PROTECTED REFERENCES ===")
     if refs["warnings"]:
         lines.append("warnings: " + ", ".join(refs["warnings"]))
@@ -559,7 +644,6 @@ def render_report(report_only=False):
     for img in sorted(refs["images"]):
         lines.append(f"  {img[:19]}  [{', '.join(refs['images'][img])}]")
 
-    docker_inv = collect_docker_images(refs["images"])
     lines.append("=== DOCKER IMAGES INVENTORY ===")
     if docker_inv["warnings"]:
         lines.append("warnings: " + ", ".join(docker_inv["warnings"]))
@@ -576,9 +660,8 @@ def render_report(report_only=False):
             f"  [{item['status']}{note}] {item['sizeText']:>8} | {item['id'][:19]} | {item['repoTag']} | {item['created']}"
         )
     if len(docker_inv["images"]) > 30:
-        lines.append(f"  ... ({len(docker_inv['images']) - 30} more images omitted)")
+        lines.append(f"  ... ({len(docker_inv['images']) - 30} more images omitted; use audit_scope=images)")
 
-    releases = collect_releases_inventory(refs["shas"])
     lines.append("=== RELEASES INVENTORY ===")
     prot_rel = [r for r in releases if r["protected"]]
     cand_rel = [r for r in releases if not r["protected"]]
@@ -611,51 +694,257 @@ def render_report(report_only=False):
             f"src={format_bytes(row['sourceBytes'])}"
         )
     if len(releases) > len(shown):
-        lines.append(f"  ... ({len(releases) - len(shown)} smaller candidate releases omitted)")
+        lines.append(f"  ... ({len(releases) - len(shown)} smaller candidate releases omitted; use audit_scope=releases)")
 
+
+def _append_images_audit(lines, before, refs, docker_inv):
+    lines.append("--- docker system df ---")
+    lines.extend(before["dockerDf"].splitlines())
+    lines.append(f"=== PROTECTED IMAGES ({len(refs['images'])}) ===")
+    for img in sorted(refs["images"]):
+        lines.append(f"  {img[:19]}  [{', '.join(refs['images'][img])}]")
+    unreferenced_ids, manifest_sha = compute_unreferenced_image_manifest(docker_inv, refs["images"])
+    lines.append(f"=== ALL UNREFERENCED TAGGED IMAGES (unique_ids={len(unreferenced_ids)}) ===")
+    lines.append(f"unreferenced_images_manifest_sha256={manifest_sha}")
+    unreferenced_rows = [item for item in docker_inv["images"] if item["status"] == "UNREFERENCED"]
+    for item in unreferenced_rows:
+        short_id = item["id"].replace("sha256:", "")[:12]
+        lines.append(
+            f"  {short_id} | {item['sizeText']:>6} | {item['created'][:10]} | {compact_repo_tag(item['repoTag'], max_len=60)}"
+        )
+
+
+def _append_releases_audit(lines, refs, releases):
+    prot_rel = [r for r in releases if r["protected"]]
+    cand_completed = [r for r in releases if not r["protected"] and r["hasReceipt"]]
+    cand_incomplete = [r for r in releases if not r["protected"] and not r["hasReceipt"]]
+    staging_targets, staging_sha = compute_release_staging_manifest(releases)
+    staging_bytes = sum(size for _, size in staging_targets)
+    lines.append(f"=== PROTECTED RELEASES ({len(prot_rel)}) ===")
+    for r in prot_rel:
+        lines.append(
+            f"  {r['sha'][:12]} | {format_bytes(r['totalBytes']):>9} | {r['mtime']} | "
+            f"rcpt={'Y' if r['hasReceipt'] else 'N'} | [{','.join(r['reasons'])}]"
+        )
+    lines.append(
+        f"=== CANDIDATE COMPLETED RELEASES (rcpt=Y, count={len(cand_completed)}, "
+        f"total={format_bytes(sum(r['totalBytes'] for r in cand_completed))}, "
+        f"staging_reclaimable={format_bytes(staging_bytes)}) ==="
+    )
+    lines.append(f"release_staging_manifest_sha256={staging_sha}")
+    for r in cand_completed:
+        lines.append(
+            f"  {r['sha'][:12]} | {format_bytes(r['totalBytes']):>9} | {r['mtime']} | "
+            f"nb={format_bytes(r['nativeBuildBytes'])} mimg={format_bytes(r['manualImageTarBytes'])} src={format_bytes(r['sourceBytes'])}"
+        )
+    lines.append(
+        f"=== CANDIDATE INCOMPLETE/UNKNOWN RELEASES (rcpt=N, KEEP_FOR_REVIEW, count={len(cand_incomplete)}, "
+        f"total={format_bytes(sum(r['totalBytes'] for r in cand_incomplete))}) ==="
+    )
+    for r in cand_incomplete:
+        lines.append(
+            f"  {r['sha'][:12]} | {format_bytes(r['totalBytes']):>9} | {r['mtime']} | "
+            f"nb={format_bytes(r['nativeBuildBytes'])} mimg={format_bytes(r['manualImageTarBytes'])} src={format_bytes(r['sourceBytes'])}"
+        )
+
+
+def _append_misc_audit(lines):
+    targets = (
+        ("retired-website-releases", ROOT / "backups/retired-website-releases"),
+        ("audits", ROOT / "audits"),
+        ("rehearsal", ROOT / "rehearsal"),
+        ("debug_screenshots", FORMAL / "recharge-data/debug_screenshots"),
+        ("formal_root", FORMAL),
+    )
+    lines.append("=== MISC DIRECTORY METADATA (NO FILE CONTENTS READ) ===")
+    for label, path in targets:
+        info = summarize_directory_metadata(path, max_children=20)
+        if not info["exists"]:
+            lines.append(f"  [{label}] missing")
+            continue
+        lines.append(
+            f"  [{label}] total={format_bytes(info['totalBytes'])}, files={info['files']}, "
+            f"mtime={info['oldest']}..{info['newest']}"
+        )
+        if info["byMonth"]:
+            months = ", ".join(f"{m}:{cnt}({format_bytes(sz)})" for m, (cnt, sz) in info["byMonth"])
+            lines.append(f"    by_month: {months}")
+        for size, name in info["children"][:15]:
+            lines.append(f"    {format_bytes(size if size >= 0 else None):>10}  {name}")
+
+
+def execute_cleanups(
+    lines,
+    *,
+    report_only=False,
+    clean_build_cache=False,
+    remove_images_manifest="",
+    clean_staging_manifest="",
+    refs=None,
+    docker_inv=None,
+    releases=None,
+):
+    has_explicit_round2 = bool(clean_build_cache or remove_images_manifest or clean_staging_manifest)
+    if report_only and has_explicit_round2:
+        raise RuntimeError("report_only_conflicts_with_cleanup_inputs")
     if report_only:
         lines.append("=== SAFE CLEANUP SKIPPED (report_only=true) ===")
-        return "\n".join(lines)
+        return False
+
+    # Validate exact manifests BEFORE any deletion.
+    image_ids_to_delete = []
+    if remove_images_manifest:
+        if not SHA256_HEX.fullmatch(remove_images_manifest):
+            raise RuntimeError("invalid_image_manifest_sha256")
+        live_ids, live_digest = compute_unreferenced_image_manifest(docker_inv, refs["images"])
+        if live_digest != remove_images_manifest:
+            raise RuntimeError("image_manifest_changed_re_audit_required")
+        image_ids_to_delete = live_ids
+
+    staging_targets_to_delete = []
+    if clean_staging_manifest:
+        if not SHA256_HEX.fullmatch(clean_staging_manifest):
+            raise RuntimeError("invalid_staging_manifest_sha256")
+        live_targets, live_staging_digest = compute_release_staging_manifest(releases)
+        if live_staging_digest != clean_staging_manifest:
+            raise RuntimeError("staging_manifest_changed_re_audit_required")
+        staging_targets_to_delete = live_targets
 
     lines.append("=== SAFE CLEANUP ===")
-    try:
-        prune_proc = run_cmd(["docker", "image", "prune", "-f"], timeout=120)
-        lines.append(f"docker_image_prune_rc={prune_proc.returncode}")
-        for out_line in (prune_proc.stdout or "").splitlines()[-4:]:
-            lines.append("  " + out_line)
-        if prune_proc.returncode != 0 and prune_proc.stderr:
-            lines.append("  stderr: " + prune_proc.stderr.strip()[:300])
-    except (OSError, subprocess.SubprocessError) as error:
-        lines.append(f"docker_image_prune_error={type(error).__name__}")
+    prune_proc = run_cmd(["docker", "image", "prune", "-f"], timeout=120)
+    lines.append(f"docker_image_prune_rc={prune_proc.returncode}")
+    for out_line in (prune_proc.stdout or "").splitlines()[-3:]:
+        lines.append("  " + out_line)
 
-    try:
-        vac_proc = run_cmd(["journalctl", "--vacuum-time=7d"], timeout=60)
-        lines.append(f"journalctl_vacuum_rc={vac_proc.returncode}")
-        combined = ((vac_proc.stdout or "") + "\n" + (vac_proc.stderr or "")).strip().splitlines()
-        for out_line in combined[-4:]:
-            lines.append("  " + out_line)
-    except (OSError, subprocess.SubprocessError) as error:
-        lines.append(f"journalctl_vacuum_error={type(error).__name__}")
+    vac_proc = run_cmd(["journalctl", "--vacuum-time=7d"], timeout=60)
+    lines.append(f"journalctl_vacuum_rc={vac_proc.returncode}")
+    combined = ((vac_proc.stdout or "") + "\n" + (vac_proc.stderr or "")).strip().splitlines()
+    for out_line in combined[-3:]:
+        lines.append("  " + out_line)
 
-    after = disk_snapshot("/")
-    reclaimed = after["freeBytes"] - before["freeBytes"]
-    after_gate = "PASS" if after["freeBytes"] > MIN_RELEASE_FREE_BYTES else "BLOCKED"
-    lines.append("=== AFTER ===")
-    if after["dfLine"]:
-        lines.append(after["dfLine"])
+    if clean_build_cache:
+        cache_proc = run_cmd(["docker", "builder", "prune", "-af"], timeout=120)
+        lines.append(f"docker_builder_prune_rc={cache_proc.returncode}")
+        for out_line in (cache_proc.stdout or "").splitlines()[-3:]:
+            lines.append("  " + out_line)
+
+    if image_ids_to_delete:
+        removed = 0
+        failed = 0
+        for img_id in image_ids_to_delete:
+            if img_id in refs["images"]:
+                failed += 1
+                continue
+            rm_proc = run_cmd(["docker", "image", "rm", img_id], timeout=60)
+            if rm_proc.returncode == 0:
+                removed += 1
+            else:
+                failed += 1
+        lines.append(f"unreferenced_images_removed={removed} failed={failed} requested={len(image_ids_to_delete)}")
+
+    if staging_targets_to_delete:
+        removed_dirs = 0
+        removed_files = 0
+        expected_bytes = sum(sz for _, sz in staging_targets_to_delete)
+        releases_root = ROOT / "releases"
+        for rel_path, _ in staging_targets_to_delete:
+            target = releases_root / rel_path
+            if target.is_symlink() or not target.resolve().is_relative_to(releases_root.resolve()):
+                continue
+            if target.is_dir():
+                shutil.rmtree(target)
+                removed_dirs += 1
+            elif target.is_file():
+                target.unlink()
+                removed_files += 1
+        lines.append(
+            f"release_staging_cleaned dirs={removed_dirs} files={removed_files} expected_bytes={format_bytes(expected_bytes)}"
+        )
+
+    return True
+
+
+def render_report(
+    *,
+    report_only=False,
+    audit_scope="summary",
+    clean_build_cache=False,
+    remove_images_manifest="",
+    clean_staging_manifest="",
+):
+    if audit_scope not in VALID_AUDIT_SCOPES:
+        raise RuntimeError("invalid_audit_scope")
+    lines = []
+    before = disk_snapshot("/")
+    lines.append(f"=== BEFORE (audit_scope={audit_scope}) ===")
+    if before["dfLine"]:
+        lines.append(before["dfLine"])
+    gate_ok = "PASS" if before["freeBytes"] > MIN_RELEASE_FREE_BYTES else "BLOCKED"
     lines.append(
-        f"root_free={format_bytes(after['freeBytes'])} ({after['freeBytes']} bytes), "
-        f"delta={format_bytes(reclaimed, signed=True)}, release_gate_12GiB={after_gate}"
+        f"root_free={format_bytes(before['freeBytes'])} ({before['freeBytes']} bytes), "
+        f"release_gate_12GiB={gate_ok}"
     )
-    lines.append("--- docker system df ---")
-    lines.extend(after["dockerDf"].splitlines())
+
+    refs = collect_protected_references()
+    docker_inv = collect_docker_images(refs["images"]) if audit_scope in ("summary", "images") or remove_images_manifest else None
+    releases = collect_releases_inventory(refs["shas"]) if audit_scope in ("summary", "releases") or clean_staging_manifest else None
+
+    if audit_scope == "summary":
+        _append_summary_sections(lines, before, refs, docker_inv, releases)
+    elif audit_scope == "images":
+        _append_images_audit(lines, before, refs, docker_inv)
+    elif audit_scope == "releases":
+        _append_releases_audit(lines, refs, releases)
+    elif audit_scope == "misc":
+        _append_misc_audit(lines)
+
+    ran_cleanup = execute_cleanups(
+        lines,
+        report_only=report_only,
+        clean_build_cache=clean_build_cache,
+        remove_images_manifest=remove_images_manifest,
+        clean_staging_manifest=clean_staging_manifest,
+        refs=refs,
+        docker_inv=docker_inv,
+        releases=releases,
+    )
+    if ran_cleanup:
+        after = disk_snapshot("/")
+        reclaimed = after["freeBytes"] - before["freeBytes"]
+        after_gate = "PASS" if after["freeBytes"] > MIN_RELEASE_FREE_BYTES else "BLOCKED"
+        lines.append("=== AFTER ===")
+        if after["dfLine"]:
+            lines.append(after["dfLine"])
+        lines.append(
+            f"root_free={format_bytes(after['freeBytes'])} ({after['freeBytes']} bytes), "
+            f"delta={format_bytes(reclaimed, signed=True)}, release_gate_12GiB={after_gate}"
+        )
+        lines.append("--- docker system df ---")
+        lines.extend(after["dockerDf"].splitlines())
     return "\n".join(lines)
 
 
-def host_main(report_only=False):
+def host_main(
+    *,
+    report_only=False,
+    audit_scope="summary",
+    clean_build_cache=False,
+    remove_images_manifest="",
+    clean_staging_manifest="",
+):
+    has_writes = (not report_only) or bool(clean_build_cache or remove_images_manifest or clean_staging_manifest)
     try:
-        with acquire_release_lock(LOCK, exclusive=not report_only):
-            print(render_report(report_only=report_only), flush=True)
+        with acquire_release_lock(LOCK, exclusive=has_writes):
+            print(
+                render_report(
+                    report_only=report_only,
+                    audit_scope=audit_scope,
+                    clean_build_cache=clean_build_cache,
+                    remove_images_manifest=remove_images_manifest,
+                    clean_staging_manifest=clean_staging_manifest,
+                ),
+                flush=True,
+            )
         return 0
     except RuntimeError as error:
         print(str(error), file=sys.stderr, flush=True)
@@ -690,36 +979,74 @@ def recover_command(comment, started):
     raise RuntimeError("ssm_dispatch_unconfirmed_check_by_comment_before_retry")
 
 
-def host_command(report_only=False):
+def host_command(
+    *,
+    report_only=False,
+    audit_scope="summary",
+    clean_build_cache=False,
+    remove_images_manifest="",
+    clean_staging_manifest="",
+):
+    if audit_scope not in VALID_AUDIT_SCOPES:
+        raise ValueError("invalid_audit_scope")
+    if remove_images_manifest and not SHA256_HEX.fullmatch(remove_images_manifest):
+        raise ValueError("invalid_image_manifest_sha256")
+    if clean_staging_manifest and not SHA256_HEX.fullmatch(clean_staging_manifest):
+        raise ValueError("invalid_staging_manifest_sha256")
     source = Path(__file__).read_bytes()
     encoded = base64.b85encode(lzma.compress(source)).decode("ascii")
     checksum = hashlib.sha256(source).hexdigest()
-    extra_arg = ", '--report-only'" if report_only else ""
+    cmd_args = [sys.executable, "-B", "-", "--host-run", "--audit-scope", audit_scope]
+    # Note: inside the remote loader we emit literal strings cleanly.
+    extra = [repr("--host-run"), repr("--audit-scope"), repr(audit_scope)]
+    if report_only:
+        extra.append(repr("--report-only"))
+    if clean_build_cache:
+        extra.append(repr("--clean-build-cache"))
+    if remove_images_manifest:
+        extra.extend((repr("--remove-images-manifest"), repr(remove_images_manifest)))
+    if clean_staging_manifest:
+        extra.extend((repr("--clean-staging-manifest"), repr(clean_staging_manifest)))
+    del cmd_args
+    arg_list = ", ".join(extra)
     loader = (
         "import base64, hashlib, lzma, subprocess, sys\n"
         f"d = lzma.decompress(base64.b85decode({encoded!r}))\n"
         f"if hashlib.sha256(d).hexdigest() != {checksum!r}:\n"
         "    raise SystemExit('disk_cleanup_digest_mismatch')\n"
-        f"raise SystemExit(subprocess.run([sys.executable, '-B', '-', '--host-run'{extra_arg}], input=d).returncode)"
+        f"raise SystemExit(subprocess.run([sys.executable, '-B', '-', {arg_list}], input=d).returncode)"
     )
     return f"set -eu\npython3 -c {shlex.quote(loader)}\n"
 
 
-def dispatch_ssm(report_only=False):
+def dispatch_ssm(
+    *,
+    report_only=False,
+    audit_scope="summary",
+    clean_build_cache=False,
+    remove_images_manifest="",
+    clean_staging_manifest="",
+):
     run_id = os.environ.get("GITHUB_RUN_ID", "manual")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
     mode_label = "report-only" if report_only else "safe-cleanup"
-    comment = f"ID disk {mode_label} run {run_id}/{attempt}"
+    comment = f"ID disk {mode_label} {audit_scope} run {run_id}/{attempt}"
     started = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    command = host_command(report_only=report_only)
+    command = host_command(
+        report_only=report_only,
+        audit_scope=audit_scope,
+        clean_build_cache=clean_build_cache,
+        remove_images_manifest=remove_images_manifest,
+        clean_staging_manifest=clean_staging_manifest,
+    )
     try:
         sent = aws(
             "ssm", "send-command",
             "--instance-ids", INSTANCE,
             "--document-name", "AWS-RunShellScript",
-            "--timeout-seconds", "300",
+            "--timeout-seconds", "600",
             "--comment", comment,
-            "--parameters", json.dumps({"commands": [command], "executionTimeout": ["300"]}),
+            "--parameters", json.dumps({"commands": [command], "executionTimeout": ["600"]}),
             once=True,
         )
         command_id = sent["Command"]["CommandId"]
@@ -729,8 +1056,8 @@ def dispatch_ssm(report_only=False):
         command_id = recover_command(comment, started)
     except (subprocess.TimeoutExpired, json.JSONDecodeError):
         command_id = recover_command(comment, started)
-    print(f"SSM command ({mode_label}): {command_id}", flush=True)
-    for _ in range(65):
+    print(f"SSM command ({mode_label}/{audit_scope}): {command_id}", flush=True)
+    for _ in range(125):
         time.sleep(5)
         try:
             invocation = aws(
@@ -758,15 +1085,47 @@ def dispatch_ssm(report_only=False):
     return 1
 
 
+def _env_bool(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host-run", action="store_true", help="Execute directly on the production host.")
     parser.add_argument("--report-only", action="store_true", help="Collect read-only report without pruning.")
+    parser.add_argument("--audit-scope", default=None, choices=VALID_AUDIT_SCOPES)
+    parser.add_argument("--clean-build-cache", action="store_true")
+    parser.add_argument("--remove-images-manifest", default=None)
+    parser.add_argument("--clean-staging-manifest", default=None)
     args = parser.parse_args(argv)
-    report_only = args.report_only or os.environ.get("DISK_REPORT_ONLY", "").strip().lower() in ("1", "true", "yes")
+    report_only = args.report_only or _env_bool("DISK_REPORT_ONLY")
+    audit_scope = args.audit_scope or os.environ.get("DISK_AUDIT_SCOPE", "summary").strip() or "summary"
+    clean_build_cache = args.clean_build_cache or _env_bool("DISK_CLEAN_BUILD_CACHE")
+    remove_images_manifest = (
+        args.remove_images_manifest
+        if args.remove_images_manifest is not None
+        else os.environ.get("DISK_REMOVE_IMAGES_MANIFEST", "").strip()
+    )
+    clean_staging_manifest = (
+        args.clean_staging_manifest
+        if args.clean_staging_manifest is not None
+        else os.environ.get("DISK_CLEAN_STAGING_MANIFEST", "").strip()
+    )
     if args.host_run:
-        return host_main(report_only=report_only)
-    return dispatch_ssm(report_only=report_only)
+        return host_main(
+            report_only=report_only,
+            audit_scope=audit_scope,
+            clean_build_cache=clean_build_cache,
+            remove_images_manifest=remove_images_manifest,
+            clean_staging_manifest=clean_staging_manifest,
+        )
+    return dispatch_ssm(
+        report_only=report_only,
+        audit_scope=audit_scope,
+        clean_build_cache=clean_build_cache,
+        remove_images_manifest=remove_images_manifest,
+        clean_staging_manifest=clean_staging_manifest,
+    )
 
 
 if __name__ == "__main__":
