@@ -1,0 +1,10 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "1034a8626adb918eab84fc02f6e00b63d14c958e149016aa7091dea13a5cdcce",
+  "files": {
+    "pricing-checkout.js": {
+      "original": "0cc98539c90c0669eeaa0476a40a160fec78ffb5",
+      "approved": "c6d43bcd56094350d2fe5072b82be8ba532f92af"
+    }
+  }
+}
