@@ -7,8 +7,12 @@
 // whether the probe window should change.
 //
 //   node ip-canary.mjs --self-test
+//   node ip-canary.mjs --country PH --from-db --engine /app          # 容器内，直读线上池
 //   node ip-canary.mjs --country PH --proxies proxies.txt --engine /path/to/codexdaichong
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { createExitProbe, judgeExit } from './native-routing.mjs';
 
 const WINDOW = 5;
@@ -184,11 +188,45 @@ export function syntheticSamples(count, { seed = 20261204, country = 'PH' } = {}
   return samples;
 }
 
+// Read-only pool snapshot straight from the recharge database. It runs inside
+// the container, so a proxy credential never leaves it: the report carries only
+// pool ids, grades and exit countries.
+async function proxiesFromDatabase({ engine, country, limit }) {
+  const require = createRequire(join(engine, 'package.json'));
+  const mysql = require('mysql2/promise');
+  const missing = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'].filter(name => !process.env[name]);
+  if (missing.length) throw new Error('缺少数据库连接变量：' + missing.join(', '));
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT || 3306),
+    database: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    connectTimeout: 5000
+  });
+  try {
+    const sql = `SELECT p.id, p.proxy_url
+      FROM proxy_assets p
+      LEFT JOIN id_recharge_proxy_country_labels l ON l.proxy_id = p.id
+      WHERE p.is_active = 1 AND (l.country_code = ? OR l.country_code IS NULL)
+      ORDER BY p.sort_order ASC, p.id ASC` + (limit ? ' LIMIT ?' : '');
+    const [rows] = await connection.query(sql, limit ? [country, limit] : [country]);
+    return rows.map(row => ({
+      id: Number(row.id),
+      url: String(row.proxy_url).replace(/\{session\}/gi, () => randomUUID())
+    }));
+  } finally {
+    await connection.end();
+  }
+}
+
 async function runReal({ country, proxies, engine }) {
   const probe = createExitProbe(engine);
   const samples = [];
   const startedAt = Date.now();
-  for (const [index, url] of proxies.entries()) {
+  for (const [index, entry] of proxies.entries()) {
+    const url = typeof entry === 'string' ? entry : entry.url;
+    const id = typeof entry === 'string' ? index + 1 : entry.id;
     const probeStart = Date.now();
     let result = null;
     let endpoint = null;
@@ -211,7 +249,7 @@ async function runReal({ country, proxies, engine }) {
       } catch { sticky = false; }
     }
     const judged = judgeExit({ result, country, sticky: sticky !== false });
-    samples.push({ id: index + 1, grade: judged.grade, fails: judged.fails, endpoint, sticky,
+    samples.push({ id, grade: judged.grade, fails: judged.fails, endpoint, sticky,
       ms: Date.now() - probeStart });
   }
   return summarise(samples, { country, elapsedMs: Date.now() - startedAt });
@@ -228,16 +266,32 @@ async function main() {
   }
   const country = args.get('country') ?? 'PH';
   const engine = args.get('engine');
-  const proxyFile = args.get('proxies');
-  if (!engine || !proxyFile) {
-    console.error('真实模式需要 --engine <原版目录> 与 --proxies <文件>；离线自检用 --self-test。');
+  const limit = args.has('count') ? Number(args.get('count')) : null;
+  if (!engine) {
+    console.error('真实模式需要 --engine <原版目录>；代理来源用 --from-db 或 --proxies <文件>，离线自检用 --self-test。');
     process.exitCode = 2;
     return;
   }
-  const lines = (await readFile(proxyFile, 'utf8')).split(/\r?\n/)
-    .map(line => line.trim()).filter(line => line && !line.startsWith('#'));
-  const limit = Number(args.get('count') ?? lines.length);
-  const summary = await runReal({ country, proxies: lines.slice(0, limit), engine });
+  let proxies;
+  if (args.has('from-db')) {
+    proxies = await proxiesFromDatabase({ engine, country, limit });
+  } else {
+    const proxyFile = args.get('proxies');
+    if (!proxyFile) {
+      console.error('请用 --from-db 直接读取充值库的代理池，或 --proxies <文件> 指定列表。');
+      process.exitCode = 2;
+      return;
+    }
+    const lines = (await readFile(proxyFile, 'utf8')).split(/\r?\n/)
+      .map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+    proxies = limit ? lines.slice(0, limit) : lines;
+  }
+  if (!proxies.length) {
+    console.error('没有可测的启用线路，请核对 proxy_assets 的启用状态与国家标注。');
+    process.exitCode = 2;
+    return;
+  }
+  const summary = await runReal({ country, proxies, engine });
   if (args.has('json')) console.log(JSON.stringify(summary, null, 2));
   else console.log(formatReport(summary));
 }
