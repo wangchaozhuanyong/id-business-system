@@ -186,6 +186,18 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "modules/recharge/codexdaichong/device-profile/README.md",
     "modules/recharge/codexdaichong/device-profile/manifest.json",
     "modules/recharge/codexdaichong/device-profile/upstream-device-profile.patch",
+    # IP selection batch: the pool canary, its fixture, the additive migration and
+    # the routing runtime that the native image also carries.
+    "deploy/recharge-core/entry.mjs",
+    "deploy/recharge-core/verify-ip-selection.sh",
+    "modules/recharge/codexdaichong/ip-canary.mjs",
+    "modules/recharge/codexdaichong/ip-canary.test.mjs",
+    "modules/recharge/codexdaichong/ip-selection-migration.sql",
+    "modules/recharge/codexdaichong/manual-routing-client.mjs",
+    "modules/recharge/codexdaichong/manual-routing-service.mjs",
+    "modules/recharge/codexdaichong/native-routing.mjs",
+    "modules/recharge/codexdaichong/native-routing.test.mjs",
+    "modules/recharge/codexdaichong/runtime.mjs",
     "modules/recharge/codexdaichong/checkout-probe/README.md",
     "modules/recharge/codexdaichong/checkout-probe/manifest.json",
     "modules/recharge/codexdaichong/checkout-probe/upstream-checkout-probe.patch",
