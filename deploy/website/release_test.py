@@ -1619,14 +1619,14 @@ class WebsiteReleaseTests(unittest.TestCase):
         native = {"identity": {"revision": reviewed_native, "running": True}, "imageLabelsVerified": True}
         routing_changes = "\n".join(sorted(release.ROUTING_STARTUP_NATIVE_SCOPE))
         native_changes = "\n".join(sorted(release.MANUAL_ROUTING_SCOPE))
-        git.side_effect = [routing_changes, native_changes]
+        git.side_effect = [routing_changes, native_changes, native_changes]
         self.assertIsNone(release.require_website_scope(site, TARGET, include_core=True, native_publication=native))
 
         for other_site, other_native, other_changes in (
                 (BASE, reviewed_native, native_changes),
                 (site, "c" * 40, native_changes),
                 (site, reviewed_native, native_changes + "\nmodules/recharge/codexdaichong/shell.js")):
-            git.side_effect = [routing_changes, other_changes]
+            git.side_effect = [routing_changes, other_changes, other_changes]
             publication = native | {"identity": {"revision": other_native, "running": True}}
             with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
                 release.require_website_scope(other_site, TARGET, include_core=True, native_publication=publication)
@@ -1641,12 +1641,13 @@ class WebsiteReleaseTests(unittest.TestCase):
         website_changes = "\n".join(sorted(release.ROUTING_STARTUP_NATIVE_SCOPE))
         native_changes = "\n".join(sorted(release.MANUAL_ROUTING_SCOPE |
             {*release.MOBILE_LAYOUT_PRESENTATION_FILES, release.MOBILE_LAYOUT_MANIFEST_PATH}))
-        git.side_effect = [website_changes, native_changes]
+        git.side_effect = [website_changes, native_changes, native_changes]
         self.assertEqual(release.require_website_scope(site, TARGET, include_core=True, native_publication=native),
                          ("routingStartupPublishedAssets", approval.return_value))
         approval.assert_called_once_with(release.ROUTING_STARTUP_MANUAL_SITE, site,
             release.MOBILE_LAYOUT_MANIFEST, release.MOBILE_LAYOUT_PRESENTATION_FILES)
-        git.side_effect = [website_changes, native_changes + "\nmodules/recharge/codexdaichong/shell.js"]
+        git.side_effect = [website_changes, native_changes + "\nmodules/recharge/codexdaichong/shell.js",
+                           native_changes + "\nmodules/recharge/codexdaichong/shell.js"]
         with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
             release.require_website_scope(site, TARGET, include_core=True, native_publication=native)
 
