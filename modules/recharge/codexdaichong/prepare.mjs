@@ -31,6 +31,8 @@ const checkoutProbePatch = new URL('./checkout-probe/upstream-checkout-probe.pat
 const checkoutProbeFiles = ['index.js'];
 const proTierPatch = new URL('./pro-tier/upstream-pro-tier.patch', import.meta.url);
 const proTierFiles = ['pricing-checkout.js'];
+const proTierAmountPatch = new URL('./pro-tier-amount/upstream-pro-tier-amount.patch', import.meta.url);
+const proTierAmountFiles = ['pricing-checkout.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -158,6 +160,20 @@ async function approvedProTier(plusTrial) {
       manifest.files['pricing-checkout.js'].original !== plusTrial.files['pricing-checkout.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('Pro 档位补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedProTierAmount(proTier) {
+  const manifest = JSON.parse(await readFile(new URL('./pro-tier-amount/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(proTierAmountPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(proTierAmountFiles) ||
+      JSON.stringify(names) !== JSON.stringify(proTierAmountFiles) ||
+      // 金额标签容错接在 Pro 档位补丁之后。
+      manifest.files['pricing-checkout.js'].original !== proTier.files['pricing-checkout.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('Pro 金额标签补丁与审查清单不符');
   return manifest;
 }
 
@@ -311,6 +327,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const proTierPath = fileURLToPath(proTierPatch);
   await exec('git', [...args, '--check', proTierPath], { cwd: directory });
   await exec('git', [...args, proTierPath], { cwd: directory });
+  const proTierAmount = await approvedProTierAmount(proTier);
+  await verifyPatchPreimage(directory, proTierAmount);
+  const proTierAmountPath = fileURLToPath(proTierAmountPatch);
+  await exec('git', [...args, '--check', proTierAmountPath], { cwd: directory });
+  await exec('git', [...args, proTierAmountPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -364,6 +385,7 @@ export async function verifyCodexdaichongSource(directory) {
   const deviceProfile = await approvedDeviceProfile(sessionRefresh);
   const checkoutProbe = await approvedCheckoutProbe(deviceProfile);
   const proTier = await approvedProTier(plusTrial);
+  const proTierAmount = await approvedProTierAmount(proTier);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -415,7 +437,11 @@ export async function verifyCodexdaichongSource(directory) {
     const proTierFile = proTier.files[name];
     if (proTierFile && proTierFile.original !== afterPlusTrial)
       throw new Error('Pro 档位补丁基准不符：' + name);
-    const expected = proTierFile?.approved || afterProbe;
+    const afterProTier = proTierFile?.approved || afterProbe;
+    const proTierAmountFile = proTierAmount.files[name];
+    if (proTierAmountFile && proTierAmountFile.original !== afterProTier)
+      throw new Error('Pro 金额标签补丁基准不符：' + name);
+    const expected = proTierAmountFile?.approved || afterProTier;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -448,6 +474,7 @@ export async function verifyCodexdaichongSource(directory) {
     deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
     checkoutProbeFiles: [...checkoutProbeFiles], checkoutProbePatchSha256: checkoutProbe.patchSha256,
     proTierFiles: [...proTierFiles], proTierPatchSha256: proTier.patchSha256,
+    proTierAmountFiles: [...proTierAmountFiles], proTierAmountPatchSha256: proTierAmount.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 

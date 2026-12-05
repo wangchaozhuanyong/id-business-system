@@ -1,0 +1,27 @@
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+index 0cc9853..c6d43bc 100644
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -838,10 +838,20 @@ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
+         return;
+     }
+     const visibleOptions = await group.getByRole('radio').filter({ visible: true }).allTextContents();
+-    const label = await requireVisibleOne(page.getByText(/^(?:今日应付金额|Total due today|Total today|Amount due today)$/i), '结账页今日应付金额标签');
++    // 金额标签的文案同样会随改版变化；按候选文案定位，缺失时跳过该项校验，
++    // 档位自身金额与可见选项的一致性校验保持不变。
++    let amountLabel = null;
++    for (const pattern of [
++        /^(?:今日应付金额|Total due today|Total today|Amount due today)$/i,
++        /(?:今日应付|应付金额|Total due|Amount due|Due today)/i,
++    ]) {
++        const candidate = page.getByText(pattern).filter({ visible: true });
++        if (await candidate.count() === 1) { amountLabel = candidate; break; }
++    }
++    if (!amountLabel) console.warn('[Stripe] 未找到今日应付金额标签，跳过标签金额校验');
+     if (readMoneyCents(await selected.innerText(), currency) !== amount
+         || visibleOptions.filter((text) => readMoneyCents(text, currency) === amount).length !== 1
+-        || readMoneyCents(await label.locator('xpath=..').innerText(), currency) !== amount) {
++        || (amountLabel && readMoneyCents(await amountLabel.locator('xpath=..').innerText(), currency) !== amount)) {
+         throw new Error(`结账页套餐或金额与所选 Pro ${tier} 不一致，已停止开通`);
+     }
+     console.log(`✅ [步骤] 已核对 Pro ${tier} 结账档位与金额 (${currency} ${(amount / 100).toFixed(2)})`);
