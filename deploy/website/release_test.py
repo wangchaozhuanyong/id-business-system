@@ -765,7 +765,7 @@ class WebsiteReleaseTests(unittest.TestCase):
         for files in (
             release.MANUAL_ROUTING_SCOPE - {release.MANUAL_ROUTING_FILES[0]},
             release.MANUAL_ROUTING_SCOPE | {"deploy/recharge-core/Dockerfile"},
-            release.MANUAL_ROUTING_SCOPE | {"modules/recharge/codexdaichong/prepare.mjs"},
+            release.MANUAL_ROUTING_SCOPE | {"modules/recharge/codexdaichong/shell.js"},
         ):
             git.return_value = "\n".join(files)
             with self.assertRaisesRegex(RuntimeError, "manual_routing_release_scope_mismatch"):
