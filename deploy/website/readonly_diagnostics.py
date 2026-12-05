@@ -37,6 +37,9 @@ echo '=== CHROMIUM PROBE ==='
 docker exec id-business-independent-recharge-native sh -c 'ls -1 /root/.cache/ms-playwright 2>/dev/null || ls -1 /ms-playwright 2>/dev/null || echo no-playwright-dir' 2>&1 | tail -8
 echo '=== ADAPTER LOG TAIL ==='
 docker logs --tail 80 id-business-independent-recharge 2>&1 | tail -60
+echo '=== NATIVE RUNTIME VERSION ==='
+docker inspect -f '{{.Config.Image}} started={{.State.StartedAt}}' id-business-independent-recharge-native 2>&1
+docker exec id-business-independent-recharge-native sh -c 'echo tierPattern=$(grep -c tierPattern /candidate/.runtime/codexdaichong/pricing-checkout.js 2>/dev/null); echo deviceProfile=$(grep -c "会话设备指纹" /candidate/.runtime/codexdaichong/index.js 2>/dev/null); echo checkoutProbe=$(grep -c "CheckoutProbe" /candidate/.runtime/codexdaichong/index.js 2>/dev/null)' 2>&1
 echo '=== DISK ==='
 df -h /opt /var
 """
