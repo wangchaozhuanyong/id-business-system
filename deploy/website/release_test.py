@@ -39,6 +39,18 @@ await startPreview(port, {
 """
 
 
+def diff_by_revision(base_value, native_value, native_revision):
+    """Return a git() stub: native diffs answer native_value, other diffs answer base_value."""
+
+    def fake(*args, **_kwargs):
+        values = list(args)
+        if len(values) >= 3 and values[2] == native_revision:
+            return native_value
+        return base_value
+
+    return fake
+
+
 class WebsiteReleaseTests(unittest.TestCase):
     def test_renewal_records_enable_only_during_checked_workspace_release(self):
         old = remote.MANUAL_RECHARGE_ONLY_ARGS
@@ -1607,7 +1619,8 @@ class WebsiteReleaseTests(unittest.TestCase):
             git.return_value = "\n".join(changed)
             with self.assertRaisesRegex(RuntimeError, "recharge_native_release_scope_mismatch"):
                 release.require_website_scope(BASE, TARGET, include_core=True, native_publication=native)
-        git.side_effect = ["\n".join(files), "\n".join((*files, "modules/recharge/codexdaichong/runtime.mjs"))]
+        git.side_effect = diff_by_revision(
+            "\n".join(files), "\n".join((*files, "modules/recharge/codexdaichong/runtime.mjs")), native_revision)
         with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
             release.require_website_scope(BASE, TARGET, include_core=True, native_publication=native)
 
@@ -1619,14 +1632,14 @@ class WebsiteReleaseTests(unittest.TestCase):
         native = {"identity": {"revision": reviewed_native, "running": True}, "imageLabelsVerified": True}
         routing_changes = "\n".join(sorted(release.ROUTING_STARTUP_NATIVE_SCOPE))
         native_changes = "\n".join(sorted(release.MANUAL_ROUTING_SCOPE))
-        git.side_effect = [routing_changes, native_changes, native_changes]
+        git.side_effect = diff_by_revision(routing_changes, native_changes, reviewed_native)
         self.assertIsNone(release.require_website_scope(site, TARGET, include_core=True, native_publication=native))
 
         for other_site, other_native, other_changes in (
                 (BASE, reviewed_native, native_changes),
                 (site, "c" * 40, native_changes),
                 (site, reviewed_native, native_changes + "\nmodules/recharge/codexdaichong/shell.js")):
-            git.side_effect = [routing_changes, other_changes, other_changes]
+            git.side_effect = diff_by_revision(routing_changes, other_changes, reviewed_native)
             publication = native | {"identity": {"revision": other_native, "running": True}}
             with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
                 release.require_website_scope(other_site, TARGET, include_core=True, native_publication=publication)
@@ -1641,13 +1654,14 @@ class WebsiteReleaseTests(unittest.TestCase):
         website_changes = "\n".join(sorted(release.ROUTING_STARTUP_NATIVE_SCOPE))
         native_changes = "\n".join(sorted(release.MANUAL_ROUTING_SCOPE |
             {*release.MOBILE_LAYOUT_PRESENTATION_FILES, release.MOBILE_LAYOUT_MANIFEST_PATH}))
-        git.side_effect = [website_changes, native_changes, native_changes]
+        git.side_effect = diff_by_revision(website_changes, native_changes, release.ROUTING_STARTUP_PRIOR_NATIVE)
         self.assertEqual(release.require_website_scope(site, TARGET, include_core=True, native_publication=native),
                          ("routingStartupPublishedAssets", approval.return_value))
         approval.assert_called_once_with(release.ROUTING_STARTUP_MANUAL_SITE, site,
             release.MOBILE_LAYOUT_MANIFEST, release.MOBILE_LAYOUT_PRESENTATION_FILES)
-        git.side_effect = [website_changes, native_changes + "\nmodules/recharge/codexdaichong/shell.js",
-                           native_changes + "\nmodules/recharge/codexdaichong/shell.js"]
+        git.side_effect = diff_by_revision(
+            website_changes, native_changes + "\nmodules/recharge/codexdaichong/shell.js",
+            release.ROUTING_STARTUP_PRIOR_NATIVE)
         with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
             release.require_website_scope(site, TARGET, include_core=True, native_publication=native)
 
