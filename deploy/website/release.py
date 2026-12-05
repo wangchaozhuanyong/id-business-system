@@ -103,6 +103,12 @@ MANUAL_ROUTING_SCOPE = frozenset((*MANUAL_ROUTING_FILES,
     "deploy/recharge-core/canary.py",
     "deploy/recharge-core/README.md",
     "deploy/recharge-core/verify-ip-selection.sh",
+    # Native patch chain inputs shipped with the same routing batch.
+    "modules/recharge/codexdaichong/prepare.mjs",
+    "modules/recharge/codexdaichong/pro-tier-amount/README.md",
+    "modules/recharge/codexdaichong/pro-tier-amount/manifest.json",
+    "modules/recharge/codexdaichong/pro-tier-amount/upstream-pro-tier-amount.patch",
+    "test/codexdaichong-upstream-parity.test.mjs",
 ))
 NATIVE_PATCH_FILES = {
     f"modules/recharge/codexdaichong/{folder}/{name}"
