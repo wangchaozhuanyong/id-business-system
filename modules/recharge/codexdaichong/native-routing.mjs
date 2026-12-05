@@ -27,9 +27,10 @@ const traceEndpoints = Object.freeze({
   chatgpt: 'https://chatgpt.com/cdn-cgi/trace',
   cloudflare: 'https://www.cloudflare.com/cdn-cgi/trace'
 });
-// A mobile exit answers the first byte well under this. Waiting longer only
-// spends the selection budget on a line that will never load the checkout page.
-const probeTimeoutMs = 3500;
+// Measured on the live PH pool: one trace takes 2–3 s, so 3.5 s was cutting
+// real lines at the margin. 4.5 s lowers the false-kill rate while five
+// parallel probes still finish well inside the 20 s selection budget.
+const probeTimeoutMs = 4500;
 const selectionTimeoutMs = 20000;
 const probeConcurrency = 4;
 // Probe a bounded window instead of the whole pool, and stop as soon as one
