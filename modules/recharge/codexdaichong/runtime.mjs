@@ -1,3 +1,4 @@
+// release: routing group 2026-12-05 (ChatGPT edge probe and sticky check)
 import { readFile, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
