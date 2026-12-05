@@ -20,7 +20,8 @@ export const DEFAULT_PLAN_ROUTES = Object.freeze({ plus: 'PH', pro100: 'EG', pro
 const planKeys = Object.keys(DEFAULT_PLAN_ROUTES);
 // Configuration fingerprint for detecting proxy changes, not a password hash:
 // collision resistance and speed are what matter here, and key stretching
-// would only slow every selection. codeql[js/insufficient-password-hash]
+// would only slow every selection.
+// codeql[js/insufficient-password-hash]
 const fingerprint = value => createHash('sha256').update(value).digest('hex');
 const directHash = fingerprint('id-recharge-direct-network-v1');
 // ChatGPT sits behind its own Cloudflare rules; the CF marketing site does not.
