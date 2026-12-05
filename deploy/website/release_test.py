@@ -40,11 +40,12 @@ await startPreview(port, {
 
 
 def diff_by_revision(base_value, native_value, native_revision):
-    """Return a git() stub: native diffs answer native_value, other diffs answer base_value."""
+    """Return a git() stub: the native diff answers native_value, any other diff answers base_value."""
 
     def fake(*args, **_kwargs):
         values = list(args)
-        if len(values) >= 3 and values[2] == native_revision:
+        # The native diff is the only call that scopes package-lock.json.
+        if "package-lock.json" in values:
             return native_value
         return base_value
 
