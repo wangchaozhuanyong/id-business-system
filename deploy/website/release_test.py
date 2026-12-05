@@ -1603,7 +1603,7 @@ class WebsiteReleaseTests(unittest.TestCase):
         for flags in ({}, {"include_adapter": True}, {"include_core": True, "include_adapter": True}):
             with self.assertRaises(RuntimeError):
                 release.require_website_scope(BASE, TARGET, native_publication=native, **flags)
-        for changed in (files[:1], files[1:], (*files, "modules/recharge/codexdaichong/prepare.mjs")):
+        for changed in (files[:1], files[1:], (*files, "modules/recharge/codexdaichong/shell.js")):
             git.return_value = "\n".join(changed)
             with self.assertRaisesRegex(RuntimeError, "recharge_native_release_scope_mismatch"):
                 release.require_website_scope(BASE, TARGET, include_core=True, native_publication=native)
@@ -1625,7 +1625,7 @@ class WebsiteReleaseTests(unittest.TestCase):
         for other_site, other_native, other_changes in (
                 (BASE, reviewed_native, native_changes),
                 (site, "c" * 40, native_changes),
-                (site, reviewed_native, native_changes + "\nmodules/recharge/codexdaichong/prepare.mjs")):
+                (site, reviewed_native, native_changes + "\nmodules/recharge/codexdaichong/shell.js")):
             git.side_effect = [routing_changes, other_changes]
             publication = native | {"identity": {"revision": other_native, "running": True}}
             with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
@@ -1646,7 +1646,7 @@ class WebsiteReleaseTests(unittest.TestCase):
                          ("routingStartupPublishedAssets", approval.return_value))
         approval.assert_called_once_with(release.ROUTING_STARTUP_MANUAL_SITE, site,
             release.MOBILE_LAYOUT_MANIFEST, release.MOBILE_LAYOUT_PRESENTATION_FILES)
-        git.side_effect = [website_changes, native_changes + "\nmodules/recharge/codexdaichong/prepare.mjs"]
+        git.side_effect = [website_changes, native_changes + "\nmodules/recharge/codexdaichong/shell.js"]
         with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
             release.require_website_scope(site, TARGET, include_core=True, native_publication=native)
 
