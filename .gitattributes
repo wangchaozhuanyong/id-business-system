@@ -3,7 +3,8 @@
 *.patch -text
 *.diff -text
 
-# These modules are hashed byte-for-byte by prepare.mjs against a review
-# manifest, so a line-ending conversion breaks the same approved chain.
-*.mjs -text
-*.cjs -text
+# Only the three modules hashed byte-for-byte by prepare.mjs need an exact byte
+# image. A blanket *.mjs rule rewrites every source file on checkout.
+modules/recharge/codexdaichong/payment-approval.mjs -text
+modules/recharge/codexdaichong/session-writeback.cjs -text
+modules/recharge/codexdaichong/account-serializer.cjs -text
