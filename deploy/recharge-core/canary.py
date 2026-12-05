@@ -458,7 +458,7 @@ class Canary:
         migration = json.loads(self.command(['docker', 'exec', '-i', native, 'node',
             '/candidate/deploy/recharge-core/entry.mjs', 'migrate-canary-routing'],
             input=sealed.encode(), timeout=30, step='routing_migration_exec'))
-        if migration != {'migration': 'per-plan-routing-v2', 'tables': 3, 'completed': True}:
+        if migration != {'migration': 'per-plan-routing-v3', 'tables': 4, 'completed': True}:
             raise CanaryError('routing_migration_failed')
         self.checks.append('routing_additive_migration')
 

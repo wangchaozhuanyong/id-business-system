@@ -94,6 +94,15 @@ MANUAL_ROUTING_FILES = tuple("modules/recharge/codexdaichong/" + name for name i
 MANUAL_ROUTING_SCOPE = frozenset((*MANUAL_ROUTING_FILES,
     "modules/recharge/codexdaichong/native-routing.test.mjs",
     "modules/recharge/codexdaichong/manual-routing-service.test.mjs",
+    # IP selection: the pool canary, its fixture and the additive stats table.
+    "modules/recharge/codexdaichong/ip-canary.mjs",
+    "modules/recharge/codexdaichong/ip-canary.test.mjs",
+    "modules/recharge/codexdaichong/ip-selection-migration.sql",
+    # The routing migration receipt moves to per-plan-routing-v3 with 4 tables.
+    "deploy/recharge-core/entry.mjs",
+    "deploy/recharge-core/canary.py",
+    "deploy/recharge-core/README.md",
+    "deploy/recharge-core/verify-ip-selection.sh",
 ))
 NATIVE_PATCH_FILES = {
     f"modules/recharge/codexdaichong/{folder}/{name}"

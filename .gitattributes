@@ -1,0 +1,10 @@
+# Review patches are content-addressed: prepare.mjs compares each one against a
+# manifest SHA-256, so any line-ending conversion breaks the approved chain.
+*.patch -text
+*.diff -text
+
+# Only the three modules hashed byte-for-byte by prepare.mjs need an exact byte
+# image. A blanket *.mjs rule rewrites every source file on checkout.
+modules/recharge/codexdaichong/payment-approval.mjs -text
+modules/recharge/codexdaichong/session-writeback.cjs -text
+modules/recharge/codexdaichong/account-serializer.cjs -text
