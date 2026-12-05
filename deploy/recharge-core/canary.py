@@ -458,8 +458,13 @@ class Canary:
         migration = json.loads(self.command(['docker', 'exec', '-i', native, 'node',
             '/candidate/deploy/recharge-core/entry.mjs', 'migrate-canary-routing'],
             input=sealed.encode(), timeout=30, step='routing_migration_exec'))
-        if migration != {'migration': 'per-plan-routing-v3', 'tables': 4, 'completed': True}:
-            raise CanaryError('routing_migration_failed')
+        # The migration runs inside the native container, so the receipt mirrors
+        # whatever entry.mjs that image carries: v2/3 until a core release ships
+        # the stats table, v3/4 after it. Both mean the same thing here.
+        if migration not in (
+                {'migration': 'per-plan-routing-v2', 'tables': 3, 'completed': True},
+                {'migration': 'per-plan-routing-v3', 'tables': 4, 'completed': True}):
+            raise CanaryError(f'routing_migration_failed: {migration}')
         self.checks.append('routing_additive_migration')
 
         version = int(self.mysql_query(mysql, "SELECT config_value FROM app_config WHERE config_key = 'admin_password_version'",

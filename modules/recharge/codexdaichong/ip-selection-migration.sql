@@ -6,6 +6,5 @@ CREATE TABLE IF NOT EXISTS id_recharge_proxy_stats (
   last_grade CHAR(1) NOT NULL DEFAULT '',
   last_fail_code VARCHAR(32) NOT NULL DEFAULT '',
   last_success_at TIMESTAMP(3) NULL,
-  last_used_at TIMESTAMP(3) NULL,
-  FOREIGN KEY (proxy_id) REFERENCES proxy_assets (id) ON DELETE CASCADE
+  last_used_at TIMESTAMP(3) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

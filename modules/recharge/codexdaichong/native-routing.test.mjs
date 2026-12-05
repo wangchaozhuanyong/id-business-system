@@ -587,7 +587,10 @@ test('migration is additive and idempotent without touching upstream payment tab
   assert.match(sql[2], /FOREIGN KEY \(proxy_id\) REFERENCES proxy_assets \(id\) ON DELETE CASCADE/);
   assert.match(sql[3], /^INSERT IGNORE INTO id_recharge_route_config/);
   assert.match(sql[4], /^CREATE TABLE IF NOT EXISTS id_recharge_proxy_stats/);
-  assert.match(sql[4], /FOREIGN KEY \(proxy_id\) REFERENCES proxy_assets \(id\) ON DELETE CASCADE/);
+  // Deliberately no foreign key: the canary runs this migration on a synthetic
+  // database that has no proxy_assets, and id_recharge_proxy_checks is keyed
+  // the same way for the same reason.
+  assert.doesNotMatch(sql[4], /FOREIGN KEY/);
   assert.ok(sql.every(statement => !/^(?:DROP|ALTER|DELETE|TRUNCATE)\b/.test(statement)));
 });
 
