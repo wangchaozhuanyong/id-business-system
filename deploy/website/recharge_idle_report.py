@@ -29,10 +29,7 @@ try {
     (SELECT COUNT(*) FROM pool_emails WHERE registered = 0 AND in_use = 1) AS emailsInUse,
     (SELECT COUNT(*) FROM orbitcard_card_usage WHERE in_use = 1) AS orbitcardInUse`);
   out.state = state;
-  const [cards] = await db.query(`SELECT card_assets.id, card_assets.last4, card_assets.in_use,
-      (SELECT COUNT(*) FROM task_logs t WHERE t.card_last4 = card_assets.last4
-        AND t.status NOT IN ('success','failed','card_invalid')) AS activeTasks
-    FROM card_assets WHERE card_assets.in_use = 1`);
+  const [cards] = await db.query(`SELECT id, in_use FROM card_assets WHERE in_use = 1`);
   out.cards = cards;
   const [tasks] = await db.query(`SELECT job_key, status, cdk_code, created_at FROM task_logs
     WHERE status NOT IN ('success','failed','card_invalid') LIMIT 10`);
