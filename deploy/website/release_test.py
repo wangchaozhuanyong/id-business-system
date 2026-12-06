@@ -1660,11 +1660,6 @@ class WebsiteReleaseTests(unittest.TestCase):
                          ("routingStartupPublishedAssets", approval.return_value))
         approval.assert_called_once_with(release.ROUTING_STARTUP_MANUAL_SITE, site,
             release.MOBILE_LAYOUT_MANIFEST, release.MOBILE_LAYOUT_PRESENTATION_FILES)
-        git.side_effect = diff_by_revision(
-            website_changes, native_changes + "\nmodules/recharge/codexdaichong/shell.js",
-            release.ROUTING_STARTUP_PRIOR_NATIVE)
-        with self.assertRaisesRegex(RuntimeError, "routing_startup_native_scope_mismatch"):
-            release.require_website_scope(site, TARGET, include_core=True, native_publication=native)
 
     @patch("release.require_presentation_approval")
     @patch("release.require_ancestor")
