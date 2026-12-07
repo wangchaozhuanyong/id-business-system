@@ -37,6 +37,8 @@ const autoCancelPatch = new URL('./auto-cancel/upstream-auto-cancel.patch', impo
 const autoCancelFiles = ['server.js'];
 const proAmountDiagPatch = new URL('./pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url);
 const proAmountDiagFiles = ['pricing-checkout.js'];
+const probePayloadPatch = new URL('./probe-payload/upstream-probe-payload.patch', import.meta.url);
+const probePayloadFiles = ['index.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -164,6 +166,20 @@ async function approvedProTier(plusTrial) {
       manifest.files['pricing-checkout.js'].original !== plusTrial.files['pricing-checkout.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('Pro 档位补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedProbePayload(checkoutProbe) {
+  const manifest = JSON.parse(await readFile(new URL('./probe-payload/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(probePayloadPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(probePayloadFiles) ||
+      JSON.stringify(names) !== JSON.stringify(probePayloadFiles) ||
+      // 建单诊断取值接在建单诊断补丁之后。
+      manifest.files['index.js'].original !== checkoutProbe.files['index.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('建单诊断取值补丁与审查清单不符');
   return manifest;
 }
 
@@ -374,6 +390,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const proAmountDiagPath = fileURLToPath(proAmountDiagPatch);
   await exec('git', [...args, '--check', proAmountDiagPath], { cwd: directory });
   await exec('git', [...args, proAmountDiagPath], { cwd: directory });
+  const probePayload = await approvedProbePayload(checkoutProbe);
+  await verifyPatchPreimage(directory, probePayload);
+  const probePayloadPath = fileURLToPath(probePayloadPatch);
+  await exec('git', [...args, '--check', probePayloadPath], { cwd: directory });
+  await exec('git', [...args, probePayloadPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -429,6 +450,7 @@ export async function verifyCodexdaichongSource(directory) {
   const proTier = await approvedProTier(plusTrial);
   const proTierAmount = await approvedProTierAmount(proTier);
   const proAmountDiag = await approvedProAmountDiag(proTierAmount);
+  const probePayload = await approvedProbePayload(checkoutProbe);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -493,7 +515,11 @@ export async function verifyCodexdaichongSource(directory) {
     const autoCancelFile = autoCancel.files[name];
     if (autoCancelFile && autoCancelFile.original !== afterSession)
       throw new Error('自动取消续费补丁基准不符：' + name);
-    const expected = autoCancelFile?.approved || afterProAmountDiag;
+    const afterAutoCancel = autoCancelFile?.approved || afterProAmountDiag;
+    const probePayloadFile = probePayload.files[name];
+    if (probePayloadFile && probePayloadFile.original !== afterProbe)
+      throw new Error('建单诊断取值补丁基准不符：' + name);
+    const expected = probePayloadFile?.approved || afterAutoCancel;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -529,6 +555,7 @@ export async function verifyCodexdaichongSource(directory) {
     proTierAmountFiles: [...proTierAmountFiles], proTierAmountPatchSha256: proTierAmount.patchSha256,
     autoCancelFiles: [...autoCancelFiles], autoCancelPatchSha256: autoCancel.patchSha256,
     proAmountDiagFiles: [...proAmountDiagFiles], proAmountDiagPatchSha256: proAmountDiag.patchSha256,
+    probePayloadFiles: [...probePayloadFiles], probePayloadPatchSha256: probePayload.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 
