@@ -86,10 +86,8 @@ export function checkInventoryHistory(previous, next, { trustedAccountLifecycle 
       if (row?.health === 'sold' && original?.health !== 'sold') {
         if (key !== 'mailboxes' || !['google', 'microsoft', 'relay'].includes(row.type))
           return '只有邮箱管理中的邮箱可以标记为已出售';
-        if ((useState(original) || 'available') !== 'available' ||
-            (original?.type === 'microsoft' && original.mailboxUsage === 'used') ||
-            list(original?.usageLinks).length > 0)
-          return '已提取待使用或已使用的邮箱不可出售，请先归还或核对使用记录';
+        if (useState(original) === 'claimed')
+          return '已提取待使用的邮箱不可出售，请先归还或完成当前领用批次';
       }
       for (const field of ['accountLifecycle', 'accountLifecycleEvents']) {
         if (!trustedAccountLifecycle && !isDeepStrictEqual(original?.[field], row?.[field]))

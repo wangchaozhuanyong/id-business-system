@@ -1952,8 +1952,8 @@
     const row = alias(id);
     const label = healthOptions.find(([key]) => key === health)?.[1];
     if (!row || !label || (row.health || 'normal') === health) return;
-    if (health === 'sold' && (row.inventoryState !== 'available' || row.usageLinks?.length)) {
-      A.notify('已提取待使用或已使用的隐藏邮箱不可出售');
+    if (health === 'sold' && row.inventoryState === 'claimed') {
+      A.notify('已提取待使用的隐藏邮箱不可出售，请先归还');
       return;
     }
     const version = row.version || 1;
@@ -2057,7 +2057,7 @@
                 'relay-health',
                 key === 'dead' ? 'danger' : '',
                 '',
-                `${attr} data-health="${key}"${key === 'sold' && (row.inventoryState !== 'available' || row.usageLinks?.length) ? ' disabled title="已提取待使用或已使用的隐藏邮箱不可出售"' : ''}`
+                `${attr} data-health="${key}"${key === 'sold' && row.inventoryState === 'claimed' ? ' disabled title="已提取待使用的隐藏邮箱不可出售，请先归还"' : ''}`
               )
             )
             .join('')

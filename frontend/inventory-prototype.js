@@ -2413,8 +2413,7 @@
   }
   function canSellMailbox(asset) {
     return Boolean(asset && mailboxType(asset.type) && asset.health === 'normal' &&
-      asset.inventoryState === 'available' && !(asset.type === 'microsoft' && asset.mailboxUsage === 'used') &&
-      !(asset.usageLinks || []).length);
+      asset.inventoryState !== 'claimed');
   }
   function mailboxPlatformButton(asset) {
     return mailboxType(asset?.type) && asset.health !== 'sold' && mailUse(asset) === 'used' &&
@@ -2784,7 +2783,7 @@
       ? button('仅复制当前码', 'inventory-google-current-code', '', 'copy', `data-id="${esc(id)}"`) +
         button('重置查询码', 'inventory-google-query-reset', '', 'refresh', `data-id="${esc(id)}" ${delivery.canRotate(mailbox) && asset.health === 'normal' && asset.status === '正常' ? '' : 'disabled'}`) : '';
     const sellAction = mailboxType(asset.type)
-      ? button('出售', 'inventory-health', '', '', `data-id="${id}" data-health="sold"${canSellMailbox(asset) ? '' : ' disabled title="已提取待使用或已使用的邮箱不可出售"'}`)
+      ? button('出售', 'inventory-health', '', '', `data-id="${id}" data-health="sold"${canSellMailbox(asset) ? '' : ' disabled title="已提取待使用的邮箱不可出售，请先归还"'}`)
       : '';
     api.openActionMenu(node, queryActions + mailboxPlatformButton(asset) + `<div class="property-list"><div class="property-row"><span>邮箱 / 账号</span><strong>${esc(displayIdentity(asset))}</strong></div></div><div class="guide-list"><div class="guide-item"><h3>账号状态</h3><div class="toolbar">${asset.health === 'normal' ? button('移入死号', 'inventory-health', 'danger', '', `data-id="${id}" data-health="dead"`) + button('移入解封中', 'inventory-health', '', '', `data-id="${id}" data-health="unlocking"`) + sellAction : button('恢复资料', 'inventory-health', '', 'return', `data-id="${id}" data-health="normal"`)}</div></div><div class="guide-item"><h3>使用与归还</h3><div class="toolbar">${accountLifecycleActions(asset)}${asset.inventoryState === 'claimed' ? button('归还资料', 'inventory-return-asset', '', 'return', `data-id="${id}"`) : ''}${asset.type === 'relay' || asset.type === 'google' || asset.type === 'apple' ? button('登记注册结果', 'inventory-register', '', 'play', `data-id="${id}"`) : ''}${button('查看记录', 'inventory-detail', '', 'orders', `data-id="${id}"`)}</div></div><div class="guide-item"><h3>资料更正</h3><div class="toolbar">${button('撤回最近修改', 'inventory-undo', '', 'return', `data-id="${id}" ${undo.has(id) ? '' : 'disabled'}`)}${canReviewArchive(asset) ? button('归档资料', 'inventory-archive', '', '', `data-id="${esc(id)}"`) : ''}</div></div>${asset.type === 'relay' ? `<div class="guide-item"><h3>邮箱操作</h3><div class="toolbar">${button('查看邮件', 'inventory-mail-read', '', 'mail', `data-id="${id}"`)}${button('复制查询码', 'inventory-copy-query', '', 'copy', `data-id="${id}"`)}</div></div>` : ''}</div>`);
   }
@@ -5033,7 +5032,7 @@
       const asset = assetById(id),
         health = node.dataset.health;
       if (health === 'sold' && !canSellMailbox(asset)) {
-        api.notify('已提取待使用或已使用的邮箱不可出售，请先归还或核对使用记录');
+        api.notify('已提取待使用的邮箱不可出售，请先归还或完成当前领用批次');
         return true;
       }
       confirmInventoryChange(
