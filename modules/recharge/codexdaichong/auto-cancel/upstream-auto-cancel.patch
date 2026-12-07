@@ -1,0 +1,32 @@
+diff --git a/server.js b/server.js
+index 0cd8255..fd1b996 100644
+--- a/server.js
++++ b/server.js
+@@ -4405,6 +4405,27 @@ function spawnActivationWorker({ task, token, sessionRaw, cdk, cdkDetails, clien
+             const finalMessage = finalStatus === 'success'
+                 ? (normalizedAnalysis?.message || '激活成功')
+                 : normalizedAnalysis?.beforeSubmit ? endedLabel : getManualReviewMessage(normalizedAnalysis?.message || '激活失败');
++            // 充值成功后自动关闭自动续费：到期不续，订阅在有效期内不受影响。
++            // 失败只记录日志，不改变任务结果；日志写入包在 try 内，测试环境没有 stdout 也不影响。
++            if (finalStatus === 'success') {
++                try {
++                    const sessionRow = await store.getSessionByJobKey(task.jobKey);
++                    const sessionToken = sessionRow?.session_payload ? normalizeSessionToken(sessionRow.session_payload) : '';
++                    if (sessionToken) {
++                        const cancelResult = await cancelAutoRenew(sessionToken, {});
++                        try {
++                            process.stdout.write((cancelResult.ok
++                                ? '[AutoCancel] 充值成功后已关闭自动续费（到期不续）'
++                                : '[AutoCancel] 关闭自动续费失败：' + (cancelResult.error || '未知原因')) + '\n');
++                        } catch (_) { /* 测试环境没有 stdout */ }
++                    } else {
++                        try { process.stdout.write('[AutoCancel] 未找到可用会话，跳过关闭自动续费\n'); } catch (_) { /* 无 stdout */ }
++                    }
++                } catch (error) {
++                    try { process.stdout.write('[AutoCancel] 关闭自动续费异常：' + error.message + '\n'); } catch (_) { /* 无 stdout */ }
++                }
++            }
++
+ 
+             if (finalStatus !== 'success' && !normalizedAnalysis?.beforeSubmit) {
+                 await store.createActivationManualHold({
