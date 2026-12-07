@@ -86,12 +86,12 @@ export function inventoryPlatformLabel(asset, index, review) {
 
 export const historicallyOpened = asset => asset.type === 'claude' && asset.claudeHistory?.phase === 'opened';
 export const displayInventoryState = asset => historicallyOpened(asset) ? 'used' : asset.inventoryState;
-export const mailHealth = asset => ({ dead: '死号', unlocking: '解封中' }[asset.health] || asset.status || '未登记');
+export const mailHealth = asset => ({ dead: '死号', unlocking: '解封中', sold: '已出售' }[asset.health] || asset.status || '未登记');
 export const mailUse = asset => asset.type === 'microsoft' && asset.inventoryState === 'available'
   ? asset.mailboxUsage || 'unknown' : displayInventoryState(asset);
 
 export function inventoryHealthTime(asset) {
-  const label = asset.health === 'dead' ? '死号' : '解封中';
+  const label = { dead: '死号', unlocking: '解封中', sold: '已出售' }[asset.health] || '解封中';
   const event = (asset.inventoryHistory || []).findLast(entry =>
     (entry.action === '健康状态变化' && entry.detail === asset.health) ||
     (entry.action === '归还' && String(entry.detail || '').endsWith(` · ${label}`)));
@@ -102,7 +102,7 @@ export function inventoryListTime(asset, tab) {
   const recorded = [asset.createdAt, asset.importedAt, asset.registered];
   if (tab === 'claimed') return [asset.claimedAt, ...recorded];
   if (tab === 'used') return [asset.actualUsedAt, asset.claudeHistory?.start, asset.usedAt, ...recorded];
-  if (tab === 'dead' || tab === 'unlocking') return [inventoryHealthTime(asset), ...recorded];
+  if (tab === 'dead' || tab === 'unlocking' || tab === 'sold') return [inventoryHealthTime(asset), ...recorded];
   return recorded;
 }
 
@@ -134,7 +134,7 @@ export function inventoryCanExtract(asset, { review, pendingDelivery, agingHours
 
 export function inventoryMatches(asset, { tab, query, country, status, usage }, { mail, platformLabel }) {
   const state = mail ? mailUse(asset) : displayInventoryState(asset);
-  const inTab = tab === 'all' || (['dead', 'unlocking'].includes(tab)
+  const inTab = tab === 'all' || (['dead', 'unlocking', 'sold'].includes(tab)
     ? asset.health === tab : (tab === 'used' || asset.health === 'normal') && state === tab);
   if (!inTab || (country && asset.country !== country) ||
       (status && (mail ? mailHealth(asset) : asset.status) !== status) ||

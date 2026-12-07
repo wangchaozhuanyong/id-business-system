@@ -171,14 +171,14 @@ export function readInventoryPage(params, snapshot, commerce, at = Date.now()) {
     order.entitlementStatus !== 'active').map(row => row.accountId)) : new Set();
   const usage = byKey(list(data?.batches).flatMap(batch => list(batch.items)), 'id');
   const mailboxes = params.type === 'microsoft' ? byKey(list(data?.mailboxes), 'id') : new Map();
-  const counts = { available: 0, claimed: 0, used: 0, dead: 0, unlocking: 0 };
+  const counts = { available: 0, claimed: 0, used: 0, dead: 0, unlocking: 0, ...(mail && { sold: 0 }) };
   let available = 0, history = false, refreshAt = Infinity;
   const rows = [];
   for (const record of records) {
     const asset = normalizeInventoryAsset({ ...record });
     const state = mail ? mailUse(asset) : displayInventoryState(asset);
     if (state === 'used' || (asset.health === 'normal' && ['available', 'claimed'].includes(state))) counts[state]++;
-    if (['dead', 'unlocking'].includes(asset.health)) counts[asset.health]++;
+    if (['dead', 'unlocking'].includes(asset.health) || (mail && asset.health === 'sold')) counts[asset.health]++;
     const issue = review.get(asset.id), summary = lifecycle.get(asset.id);
     if (inventoryCanExtract(asset, { review: issue, at, agingHours: settings.hours ?? 72,
       pendingDelivery: personal && (pending.has(asset.id) || summary?.label === '已保留待核对') })) available++;

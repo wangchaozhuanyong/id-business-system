@@ -9,7 +9,7 @@ const accounts = new Set(inventoryAccountTypes);
 const mailboxes = new Set(inventoryMailboxTypes);
 const idValid = id => typeof id === 'string' && id.length > 0 && id.length <= 256;
 const versionOf = asset => asset.version ?? 1;
-const healthOf = asset => ['normal', 'dead', 'unlocking'].includes(asset.health) ? asset.health : 'normal';
+const healthOf = asset => ['normal', 'dead', 'unlocking', 'sold'].includes(asset.health) ? asset.health : 'normal';
 export const archiveAction = 'inventory_archive';
 export const restoreArchiveAction = 'inventory_restore_archive';
 export const archiveReasons = Object.freeze({ wrong_import: '误导入', wrong_entry: '误录入', retire_stock: '移出库存' });

@@ -77,9 +77,19 @@ export function checkInventoryHistory(previous, next, { trustedAccountLifecycle 
       if (!isDeepStrictEqual(original?.claudeHistory, row?.claudeHistory))
         return 'Claude 历史入库资料必须通过专用入口登记';
       if (useState(row) === 'claimed' && useState(original) !== 'claimed') {
+        if (original?.health === 'sold' || (key === 'mailboxes' && (original?.health || 'normal') !== 'normal'))
+          return '已出售或状态异常的邮箱当前不可提取';
         if (isHistoricallyOpenedClaude(original) || (row?.claudeHistory &&
             (original.health !== 'normal' || inventoryOperationalStatus(original) !== '正常')))
           return 'Claude 历史账号当前不可提取';
+      }
+      if (row?.health === 'sold' && original?.health !== 'sold') {
+        if (key !== 'mailboxes' || !['google', 'microsoft', 'relay'].includes(row.type))
+          return '只有邮箱管理中的邮箱可以标记为已出售';
+        if ((useState(original) || 'available') !== 'available' ||
+            (original?.type === 'microsoft' && original.mailboxUsage === 'used') ||
+            list(original?.usageLinks).length > 0)
+          return '已提取待使用或已使用的邮箱不可出售，请先归还或核对使用记录';
       }
       for (const field of ['accountLifecycle', 'accountLifecycleEvents']) {
         if (!trustedAccountLifecycle && !isDeepStrictEqual(original?.[field], row?.[field]))
