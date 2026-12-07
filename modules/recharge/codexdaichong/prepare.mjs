@@ -35,6 +35,8 @@ const proTierAmountPatch = new URL('./pro-tier-amount/upstream-pro-tier-amount.p
 const proTierAmountFiles = ['pricing-checkout.js'];
 const autoCancelPatch = new URL('./auto-cancel/upstream-auto-cancel.patch', import.meta.url);
 const autoCancelFiles = ['server.js'];
+const proAmountDiagPatch = new URL('./pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url);
+const proAmountDiagFiles = ['pricing-checkout.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -162,6 +164,20 @@ async function approvedProTier(plusTrial) {
       manifest.files['pricing-checkout.js'].original !== plusTrial.files['pricing-checkout.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('Pro 档位补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedProAmountDiag(proTierAmount) {
+  const manifest = JSON.parse(await readFile(new URL('./pro-amount-diag/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(proAmountDiagPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(proAmountDiagFiles) ||
+      JSON.stringify(names) !== JSON.stringify(proAmountDiagFiles) ||
+      // 金额诊断接在金额标签补丁之后。
+      manifest.files['pricing-checkout.js'].original !== proTierAmount.files['pricing-checkout.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('Pro 金额诊断补丁与审查清单不符');
   return manifest;
 }
 
@@ -353,6 +369,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const autoCancelPath = fileURLToPath(autoCancelPatch);
   await exec('git', [...args, '--check', autoCancelPath], { cwd: directory });
   await exec('git', [...args, autoCancelPath], { cwd: directory });
+  const proAmountDiag = await approvedProAmountDiag(proTierAmount);
+  await verifyPatchPreimage(directory, proAmountDiag);
+  const proAmountDiagPath = fileURLToPath(proAmountDiagPatch);
+  await exec('git', [...args, '--check', proAmountDiagPath], { cwd: directory });
+  await exec('git', [...args, proAmountDiagPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -407,6 +428,7 @@ export async function verifyCodexdaichongSource(directory) {
   const checkoutProbe = await approvedCheckoutProbe(deviceProfile);
   const proTier = await approvedProTier(plusTrial);
   const proTierAmount = await approvedProTierAmount(proTier);
+  const proAmountDiag = await approvedProAmountDiag(proTierAmount);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -464,10 +486,14 @@ export async function verifyCodexdaichongSource(directory) {
     if (proTierAmountFile && proTierAmountFile.original !== afterProTier)
       throw new Error('Pro 金额标签补丁基准不符：' + name);
     const afterProTierAmount = proTierAmountFile?.approved || afterProTier;
+    const proAmountDiagFile = proAmountDiag.files[name];
+    if (proAmountDiagFile && proAmountDiagFile.original !== afterProTierAmount)
+      throw new Error('Pro 金额诊断补丁基准不符：' + name);
+    const afterProAmountDiag = proAmountDiagFile?.approved || afterProTierAmount;
     const autoCancelFile = autoCancel.files[name];
     if (autoCancelFile && autoCancelFile.original !== afterSession)
       throw new Error('自动取消续费补丁基准不符：' + name);
-    const expected = autoCancelFile?.approved || afterProTierAmount;
+    const expected = autoCancelFile?.approved || afterProAmountDiag;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -502,6 +528,7 @@ export async function verifyCodexdaichongSource(directory) {
     proTierFiles: [...proTierFiles], proTierPatchSha256: proTier.patchSha256,
     proTierAmountFiles: [...proTierAmountFiles], proTierAmountPatchSha256: proTierAmount.patchSha256,
     autoCancelFiles: [...autoCancelFiles], autoCancelPatchSha256: autoCancel.patchSha256,
+    proAmountDiagFiles: [...proAmountDiagFiles], proAmountDiagPatchSha256: proAmountDiag.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 

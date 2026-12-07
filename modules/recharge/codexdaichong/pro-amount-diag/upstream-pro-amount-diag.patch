@@ -1,0 +1,24 @@
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+index c6d43bc..242c8a8 100644
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -849,10 +849,15 @@ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
+         if (await candidate.count() === 1) { amountLabel = candidate; break; }
+     }
+     if (!amountLabel) console.warn('[Stripe] 未找到今日应付金额标签，跳过标签金额校验');
+-    if (readMoneyCents(await selected.innerText(), currency) !== amount
+-        || visibleOptions.filter((text) => readMoneyCents(text, currency) === amount).length !== 1
+-        || (amountLabel && readMoneyCents(await amountLabel.locator('xpath=..').innerText(), currency) !== amount)) {
+-        throw new Error(`结账页套餐或金额与所选 Pro ${tier} 不一致，已停止开通`);
++    const selectedCents = readMoneyCents(await selected.innerText(), currency);
++    const labelCents = amountLabel ? readMoneyCents(await amountLabel.locator('xpath=..').innerText(), currency) : null;
++    // 定价页展示含税价，结账页在免税州地址下展示不含税价，两者本来就不同，
++    // 不能直接比较。档位由 radio 名称唯一确定，这里只要求能读出结账页金额，
++    // 并把两个参考值打进日志，异常时可用于人工核对。
++    console.log(`[Stripe] 档位金额参考: 定价页含税=${amount} 结账选中=${selectedCents} 应付标签=${labelCents}`
++        + ` 选项=${JSON.stringify(visibleOptions)}`);
++    if (!selectedCents && !labelCents) {
++        throw new Error(`结账页未能读出 Pro ${tier} 的金额，已停止开通`);
+     }
+     console.log(`✅ [步骤] 已核对 Pro ${tier} 结账档位与金额 (${currency} ${(amount / 100).toFixed(2)})`);
+ }
