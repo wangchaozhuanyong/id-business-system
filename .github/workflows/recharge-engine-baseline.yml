@@ -1,0 +1,47 @@
+name: Recharge Engine Baseline
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    if: github.repository == 'wangchaozhuanyong/id-business-system' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build the prepared engine baseline
+        run: |
+          set -euo pipefail
+          revision=$(node --input-type=module -e 'import { CODEXDAICHONG_REVISION } from "./modules/recharge/codexdaichong/prepare.mjs"; console.log(CODEXDAICHONG_REVISION)')
+          mkdir -p .upstream/codexdaichong
+          git -C .upstream/codexdaichong init -q
+          git -C .upstream/codexdaichong fetch --quiet --depth=1 --no-tags https://github.com/wangchaozhuanyong/codexdaichong.git "$revision"
+          git -C .upstream/codexdaichong checkout --quiet --detach FETCH_HEAD
+          rm -rf /tmp/engine-baseline && mkdir -p /tmp/engine-baseline
+          cd /tmp/engine-baseline
+          git -C "$GITHUB_WORKSPACE/.upstream/codexdaichong" show "$revision:server.js" > server.js
+          git init -q .
+          git -c user.email=ci@example.invalid -c user.name=ci add -A
+          git -c user.email=ci@example.invalid -c user.name=ci commit -qm base
+          for patch in routing/upstream-routing.patch returns/upstream-returns.patch \
+                       provider-retirement/upstream-provider-retirement.patch \
+                       card-plans/upstream-card-plans.patch retry/upstream-retry.patch \
+                       payment-approval/upstream-payment-approval.patch \
+                       session/upstream-session-refresh.patch; do
+            git apply --whitespace=nowarn --include=server.js "$GITHUB_WORKSPACE/modules/recharge/codexdaichong/$patch"
+          done
+          echo "blob=$(git hash-object server.js)"
+          node -e 'const c=require("crypto"),f=require("fs");const b=f.readFileSync("server.js");console.log("sha1",c.createHash("sha1").update("blob "+b.length+"\0").update(b).digest("hex"))'
+      - name: Upload the baseline
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-server-baseline
+          path: /tmp/engine-baseline/server.js
+          retention-days: 3
