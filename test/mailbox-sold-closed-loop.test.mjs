@@ -82,6 +82,13 @@ test('已出售邮箱不可再被提取、不可用已提取/已使用邮箱出�
   );
   assert.match(sellClaimedError, /不可出售/);
 
+  const usedMailbox = { ...soldMailbox, health: 'normal', inventoryState: 'used', used: true, version: 1, inventoryHistory: [] };
+  const sellUsedError = checkInventoryHistory(
+    { mailboxes: [usedMailbox], accounts: [], batches: [] },
+    { mailboxes: [{ ...usedMailbox, health: 'sold' }], accounts: [], batches: [] }
+  );
+  assert.equal(sellUsedError, undefined);
+
   const beforeDoc = { mailboxes: [{ ...soldMailbox, health: 'normal', version: 1, inventoryHistory: [] }], accounts: [] };
   const afterDoc = { mailboxes: [soldMailbox], accounts: [] };
   const change = captureInventoryHealthRecovery(beforeDoc, afterDoc, (row) => `fp-${row.id}-${row.version}`);
