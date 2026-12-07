@@ -1,0 +1,21 @@
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+index c6d43bc..3492d0f 100644
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -849,9 +849,13 @@ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
+         if (await candidate.count() === 1) { amountLabel = candidate; break; }
+     }
+     if (!amountLabel) console.warn('[Stripe] 未找到今日应付金额标签，跳过标签金额校验');
+-    if (readMoneyCents(await selected.innerText(), currency) !== amount
+-        || visibleOptions.filter((text) => readMoneyCents(text, currency) === amount).length !== 1
+-        || (amountLabel && readMoneyCents(await amountLabel.locator('xpath=..').innerText(), currency) !== amount)) {
++    const selectedCents = readMoneyCents(await selected.innerText(), currency);
++    const optionMatches = visibleOptions.filter((text) => readMoneyCents(text, currency) === amount).length;
++    const labelCents = amountLabel ? readMoneyCents(await amountLabel.locator('xpath=..').innerText(), currency) : null;
++    if (selectedCents !== amount || optionMatches !== 1 || (amountLabel && labelCents !== amount)) {
++        // 金额核对失败时打印四个实际值，便于定位是档位、选项还是标签的问题。
++        console.log(`[Stripe] 金额核对不一致: 期望=${amount} 选中=${selectedCents} 匹配数=${optionMatches}`
++            + ` 标签=${labelCents} 选项=${JSON.stringify(visibleOptions)}`);
+         throw new Error(`结账页套餐或金额与所选 Pro ${tier} 不一致，已停止开通`);
+     }
+     console.log(`✅ [步骤] 已核对 Pro ${tier} 结账档位与金额 (${currency} ${(amount / 100).toFixed(2)})`);

@@ -34,6 +34,8 @@ before(async () => {
     'payment-retry.js', 'stripe-payment.js', 'chatgpt.js', 'pricing-checkout.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
   // prepared 已含全部补丁；从链尾往前逆向，才能得到各批次的输入。
+  const proAmountDiagPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', proAmountDiagPatch], { cwd: beforeApproval });
   const autoCancelPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/auto-cancel/upstream-auto-cancel.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', autoCancelPatch], { cwd: beforeApproval });
   const proTierAmountPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/pro-tier-amount/upstream-pro-tier-amount.patch', import.meta.url));
