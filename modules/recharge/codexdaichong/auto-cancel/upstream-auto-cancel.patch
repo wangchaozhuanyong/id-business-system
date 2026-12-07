@@ -1,0 +1,30 @@
+diff --git a/server.js b/server.js
+index 0cd8255..2399d10 100644
+--- a/server.js
++++ b/server.js
+@@ -4405,6 +4405,25 @@ function spawnActivationWorker({ task, token, sessionRaw, cdk, cdkDetails, clien
+             const finalMessage = finalStatus === 'success'
+                 ? (normalizedAnalysis?.message || '激活成功')
+                 : normalizedAnalysis?.beforeSubmit ? endedLabel : getManualReviewMessage(normalizedAnalysis?.message || '激活失败');
++            // 充值成功后自动关闭自动续费：到期不续，订阅在有效期内不受影响。
++            // 失败只记录日志，不改变任务结果。
++            if (finalStatus === 'success') {
++                try {
++                    const sessionRow = await store.getSessionByJobKey(task.jobKey);
++                    const sessionToken = sessionRow?.session_payload ? normalizeSessionToken(sessionRow.session_payload) : '';
++                    if (sessionToken) {
++                        const cancelResult = await cancelAutoRenew(sessionToken, {});
++                        console.log(cancelResult.ok
++                            ? '[AutoCancel] 充值成功后已关闭自动续费（到期不续）'
++                            : `[AutoCancel] 关闭自动续费失败：${cancelResult.error || '未知原因'}`);
++                    } else {
++                        console.log('[AutoCancel] 未找到可用会话，跳过关闭自动续费');
++                    }
++                } catch (error) {
++                    console.log(`[AutoCancel] 关闭自动续费异常：${error.message}`);
++                }
++            }
++
+ 
+             if (finalStatus !== 'success' && !normalizedAnalysis?.beforeSubmit) {
+                 await store.createActivationManualHold({
