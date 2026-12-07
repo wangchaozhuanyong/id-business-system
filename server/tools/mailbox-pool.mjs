@@ -157,7 +157,7 @@ export function planMailboxRotations(snapshot, inventory, body, now = Date.now()
     const credential = credentials.get(row?.id);
     let reason = mailboxRotationProblem(row);
     if (!reason && asset && ((asset.health && asset.health !== 'normal') || (asset.status && asset.status !== '正常')))
-      reason = '库存邮箱状态异常';
+      reason = asset.health === 'sold' ? '邮箱已出售' : '库存邮箱状态异常';
     if (!reason && (!credential || (credential.provider === 'microsoft' ? !credential.refreshToken : !credential.appPassword)))
       reason = '邮箱授权资料待核对';
     if (!reason && updates.has(row.id)) reason = '本批已处理同一邮箱';

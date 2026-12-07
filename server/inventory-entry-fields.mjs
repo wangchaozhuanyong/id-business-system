@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { inventoryAccountTypes } from '../modules/inventory/list.mjs';
 import { isPlatformOnlyMark } from './mailbox-registration-platform.mjs';
 
 const entryKeys = ['type', 'email', 'password', 'phone', 'country', 'city', 'source', 'registered', 'device',
@@ -64,9 +65,12 @@ export function checkInventoryEntryFields(previous, next, action) {
   if (!entryAction && !microsoft.length && !accounts.some(row => row?.type === 'microsoft')) return;
   const recoveryMailboxes = new Map();
   const microsoftAddresses = new Map();
+  const soldMailboxes = entryAction
+    ? new Set(mailboxes.filter(row => row && (row.health || 'normal') === 'sold' && emailKey(row.email)).map(row => emailKey(row.email)))
+    : new Set();
   if (microsoft.length) {
     for (const row of mailboxes) {
-      if (!row || row.relayDeleted || !['google', 'relay', 'microsoft'].includes(row.type)) continue;
+      if (!row || row.relayDeleted || (row.health || 'normal') === 'sold' || !['google', 'relay', 'microsoft'].includes(row.type)) continue;
       const email = emailKey(row.email);
       if (!recoveryMailboxes.has(email)) recoveryMailboxes.set(email, []);
       recoveryMailboxes.get(email).push(row);
@@ -80,6 +84,10 @@ export function checkInventoryEntryFields(previous, next, action) {
   for (const row of [...mailboxes, ...accounts]) {
     if (!row) continue;
     const old = prior.get(row.id);
+    if (!old && entryAction && inventoryAccountTypes.includes(row.type) &&
+        row.source !== '客户提供' && !['客户自有', 'customer'].includes(row.accountSource) &&
+        soldMailboxes.has(emailKey(row.email)))
+      return '该邮箱已出售给其他客户，不可再用于登记订阅账号';
     const changed = key => !old || (old[key] ?? '') !== (row[key] ?? '');
     if (changed('acquisitionMethod') && row.acquisitionMethod && !['self_registered', 'purchased'].includes(row.acquisitionMethod))
       return '请选择有效的账号来源';

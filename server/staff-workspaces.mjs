@@ -153,8 +153,11 @@ async function registerAsset(store, snapshot, body, actor, operation) {
   const account = accountTypes.has(type);
   const target = account ? 'accounts' : 'mailboxes';
   const oldMailbox = body.mailboxId ? data.mailboxes.find(row => row.id === body.mailboxId && ownsRecord(actor, row) &&
-    !row.deleted && !row.relayDeleted && !row.used && row.email?.toLowerCase() === identity) : null;
+    !row.deleted && !row.relayDeleted && !row.used && (row.health || 'normal') === 'normal' &&
+    row.email?.toLowerCase() === identity) : null;
   if (body.mailboxId && (!account || !oldMailbox)) fail(400, '请选择本人已登记且邮箱相同的资料');
+  if (account && identity && (data.mailboxes || []).some(row => (row.health || 'normal') === 'sold' && row.email?.toLowerCase() === identity))
+    fail(409, '该邮箱已出售给其他客户，不可再用于登记订阅账号');
   if ((data[target] || []).some(row => (identity && row.email?.toLowerCase() === identity && (account || row.type === type)) ||
       (personal && type === row.type && targetKey(row) === targetKey({ email: identity, ...personalIdentity }))))
     fail(409, account ? '这个邮箱已登记过平台账号' : '这个邮箱已登记');
@@ -175,7 +178,8 @@ async function registerAsset(store, snapshot, body, actor, operation) {
       twoStep: totp ? 'enabled' : 'unknown', verificationMethods: totp ? ['totp'] : []
     };
     const ownRecovery = data.mailboxes.filter(mail => row.auxiliary && !mail.deleted && !mail.relayDeleted &&
-      ['google', 'microsoft', 'relay'].includes(mail.type) && ownsRecord(actor, mail) && mail.email?.toLowerCase() === row.auxiliary);
+      (mail.health || 'normal') === 'normal' && ['google', 'microsoft', 'relay'].includes(mail.type) &&
+      ownsRecord(actor, mail) && mail.email?.toLowerCase() === row.auxiliary);
     const problem = checkMicrosoftFields(row, new Map([[row.auxiliary, ownRecovery]]));
     if (problem) fail(400, problem);
   }

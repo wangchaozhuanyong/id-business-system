@@ -537,7 +537,7 @@
     const recoveryId = asset.microsoftSecurity?.recoveryMailboxId;
     const mailbox = recoveryId && assetById(recoveryId);
     return mailbox && ['google', 'relay', 'microsoft'].includes(mailbox.type) && !isAccount(mailbox) && !mailbox.relayDeleted &&
-      mailbox.email.trim().toLowerCase() === asset.auxiliary?.trim().toLowerCase() ? mailbox : null;
+      mailbox.health !== 'sold' && mailbox.email.trim().toLowerCase() === asset.auxiliary?.trim().toLowerCase() ? mailbox : null;
   }
   function microsoftVerificationLabel(asset) {
     return (asset.microsoftSecurity?.verificationMethods || [])
@@ -619,7 +619,7 @@
     let recoveryMailboxId;
     if (recoveryAccess === 'inventory') {
       const matches = availableMailboxes().filter((row) => ['google', 'relay', 'microsoft'].includes(row.type) &&
-        !isAccount(row) && !row.relayDeleted &&
+        !isAccount(row) && !row.relayDeleted && row.health !== 'sold' &&
         row.email.trim().toLowerCase() === auxiliary);
       if (matches.length !== 1) throw new Error('辅助邮箱须唯一对应一条可查看的邮箱库存资料', { cause: 'inventory-auxiliary' });
       recoveryMailboxId = matches[0].id;
@@ -1237,7 +1237,8 @@
       claimed: assets.filter(asset => useState(asset) === 'claimed' && asset.health === 'normal').length,
       used: assets.filter(asset => useState(asset) === 'used').length,
       dead: assets.filter((asset) => asset.health === 'dead').length,
-      unlocking: assets.filter((asset) => asset.health === 'unlocking').length
+      unlocking: assets.filter((asset) => asset.health === 'unlocking').length,
+      ...(kind === 'mail' && { sold: assets.filter((asset) => asset.health === 'sold').length })
     };
     const title = typeLabel(type);
     const pendingArchives = unresolvedArchives(type).length;
@@ -1404,16 +1405,16 @@
                   (asset.list ? asset.list.claimUsedAt : pendingClaim(asset)?.item.usedAt) || '未记录')
               }, {
                 id: 'usedHealth', label: '健康状态',
-                render: (asset) => esc({ dead: '死号', unlocking: '解封中' }[asset.health] || '正常')
+                render: (asset) => esc({ dead: '死号', unlocking: '解封中', sold: '已出售' }[asset.health] || '正常')
               }] : []),
               { id: 'extractionNotes', label: '提取备注', class: 'wide-cell', long: true }
             ]
           : []),
-        ...(['dead', 'unlocking'].includes(v.tab)
+        ...(['dead', 'unlocking', 'sold'].includes(v.tab)
           ? [
               {
                 id: 'healthChangedAt',
-                label: v.tab === 'dead' ? '死号时间' : '进入解封中时间',
+                label: v.tab === 'dead' ? '死号时间' : v.tab === 'sold' ? '出售时间' : '进入解封中时间',
                 render: (asset) => esc(asset.list?.healthChangeTime ?? healthChangeTime(asset))
               }
             ]
@@ -1473,7 +1474,7 @@
           actions: error ? button('重试', 'inventory-reload') : ''
         }) + pageControls
         : table(columns, pageRows(rows, asset => inventoryListTime(asset, v.tab)), 'inventory-module-assets', `${title}库存`) + pagination(rows.length);
-      body = `<div class="toolbar list-filters list-filter-toolbar"><div class="toolbar-left"><div class="search-field">${icon('search')}<input data-auto-search id="inventory-list-query" aria-label="搜索库存资料" maxlength="500" placeholder="${microsoft ? '搜索邮箱、辅助邮箱或备注' : '搜索账号、备注或用途'}" value="${esc(v.query)}" /></div><div class="list-filter-fields"><select id="inventory-country" aria-label="筛选国家">${options(choicesWithCurrent([['', '全部国家'], ...countries], v.country), v.country)}</select><select id="inventory-status" aria-label="筛选${kind === 'mail' ? '邮箱' : '账号'}状态">${options([['', '全部状态'], '正常', '冻结', '封控中', ...(kind === 'mail' ? ['死号', '解封中'] : [])], v.status)}</select>${kind === 'mail' ?
+      body = `<div class="toolbar list-filters list-filter-toolbar"><div class="toolbar-left"><div class="search-field">${icon('search')}<input data-auto-search id="inventory-list-query" aria-label="搜索库存资料" maxlength="500" placeholder="${microsoft ? '搜索邮箱、辅助邮箱或备注' : '搜索账号、备注或用途'}" value="${esc(v.query)}" /></div><div class="list-filter-fields"><select id="inventory-country" aria-label="筛选国家">${options(choicesWithCurrent([['', '全部国家'], ...countries], v.country), v.country)}</select><select id="inventory-status" aria-label="筛选${kind === 'mail' ? '邮箱' : '账号'}状态">${options([['', '全部状态'], '正常', '冻结', '封控中', ...(kind === 'mail' ? ['死号', '解封中', '已出售'] : [])], v.status)}</select>${kind === 'mail' ?
         `<select id="inventory-usage-filter" aria-label="筛选使用状态">${options([['', '全部使用状态'], ...Object.entries(mailUseLabels)], v.usage)}</select>` : ''}</div></div><div class="toolbar-right">${googleDelivery ? (delivery.pendingResetButton?.('google') || '') + button('批量重置', 'inventory-google-batch', '', 'refresh', deliverySnapshot ? '' : 'disabled') : ''}${button('列设置', 'column-settings', '', 'columns', `data-table-id="${esc(title)}库存"`)}${microsoft ? '' : button('提取与归还', 'inventory-center', '', 'return')}${button(microsoft ? '复制邮箱地址' : type === 'google' ? '复制所选邮箱及密码' : '复制所选', 'inventory-copy-selected', '', 'copy', selection.size ? '' : 'disabled')}${!microsoft && v.tab === 'claimed' ? button('归还所选', 'inventory-return-selected', '', 'return', selection.size ? '' : 'disabled') : ''}</div></div>${googleDelivery && googlePoolError ? `<p class="inline-notice warning" role="status">${esc(googlePoolError)} ${button('重试', 'inventory-google-refresh')}</p>` : ''}${list}`;
     }
     const stockTotal = paged ? result?.stockTotal : assets.length;
@@ -1484,6 +1485,7 @@
       ['used', '已使用', counts.used],
       ['dead', '死号', counts.dead],
       ['unlocking', '解封中', counts.unlocking],
+      ...(kind === 'mail' ? [['sold', '已出售', counts.sold]] : []),
       ['imports', '导入记录', '']
     ];
     const tabs = tabItems.map(([id, label, count]) => `<button class="tab ${v.tab === id ? 'active' : ''}" role="tab" aria-selected="${v.tab === id}" data-action="inventory-tab" data-tab="${id}">${label}${count !== undefined && count !== '' ? `<span class="tab-count">${count}</span>` : ''}</button>`).join('');
@@ -2409,8 +2411,14 @@
       .filter(([key]) => !known.has(key) && (key === 'apple' || !hasAi) &&
         (asset.type !== 'microsoft' || key !== 'gemini'));
   }
+  function canSellMailbox(asset) {
+    return Boolean(asset && mailboxType(asset.type) && asset.health === 'normal' &&
+      asset.inventoryState === 'available' && !(asset.type === 'microsoft' && asset.mailboxUsage === 'used') &&
+      !(asset.usageLinks || []).length);
+  }
   function mailboxPlatformButton(asset) {
-    return mailboxType(asset?.type) && mailUse(asset) === 'used' && (!localData || admin()) && mailboxPlatformChoices(asset).length
+    return mailboxType(asset?.type) && asset.health !== 'sold' && mailUse(asset) === 'used' &&
+      (!localData || admin()) && mailboxPlatformChoices(asset).length
       ? button('标记注册平台', 'inventory-mailbox-platform', '', 'edit', `data-id="${esc(asset.id)}"`)
       : '';
   }
@@ -2674,7 +2682,7 @@
       ...(asset.type === 'apple' ? [['Id地区', window.IDAppleFunding?.appleRegions[asset.appStoreRegion] || '未填写']] : []),
       ...(usesRegistrationCity(asset.type) ? [['注册城市', asset.city || '未填写']] : []),
       ['来源渠道', asset.source || '未填写'],
-      ['账号状态', { normal: asset.status, dead: '死号', unlocking: '解封中' }[asset.health]],
+      ['账号状态', { normal: asset.status, dead: '死号', unlocking: '解封中', sold: '已出售' }[asset.health]],
       ...(asset.claudeHistory ? [['历史登记状态', claudeHistoryStates[asset.claudeHistory.phase]]] : []),
       [
         '使用状态',
@@ -2722,8 +2730,8 @@
         ['提取备注', asset.extractionNotes || '未填写']
       );
     if (asset.actualUsedAt) rows.push(['实际使用时间', asset.actualUsedAt]);
-    if (['dead', 'unlocking'].includes(asset.health))
-      rows.push([asset.health === 'dead' ? '死号时间' : '进入解封中时间', healthChangeTime(asset)]);
+    if (['dead', 'unlocking', 'sold'].includes(asset.health))
+      rows.push([asset.health === 'dead' ? '死号时间' : asset.health === 'sold' ? '出售时间' : '进入解封中时间', healthChangeTime(asset)]);
     if (asset.type === 'apple')
       rows.push(
         ['密保 1', asset.security1 || '未填写'],
@@ -2775,7 +2783,10 @@
     const queryActions = mailbox && !mailbox.authorizationPending && !mailbox.associationConflict
       ? button('仅复制当前码', 'inventory-google-current-code', '', 'copy', `data-id="${esc(id)}"`) +
         button('重置查询码', 'inventory-google-query-reset', '', 'refresh', `data-id="${esc(id)}" ${delivery.canRotate(mailbox) && asset.health === 'normal' && asset.status === '正常' ? '' : 'disabled'}`) : '';
-    api.openActionMenu(node, queryActions + mailboxPlatformButton(asset) + `<div class="property-list"><div class="property-row"><span>邮箱 / 账号</span><strong>${esc(displayIdentity(asset))}</strong></div></div><div class="guide-list"><div class="guide-item"><h3>账号状态</h3><div class="toolbar">${asset.health === 'normal' ? button('移入死号', 'inventory-health', 'danger', '', `data-id="${id}" data-health="dead"`) + button('移入解封中', 'inventory-health', '', '', `data-id="${id}" data-health="unlocking"`) : button('恢复资料', 'inventory-health', '', 'return', `data-id="${id}" data-health="normal"`)}</div></div><div class="guide-item"><h3>使用与归还</h3><div class="toolbar">${accountLifecycleActions(asset)}${asset.inventoryState === 'claimed' ? button('归还资料', 'inventory-return-asset', '', 'return', `data-id="${id}"`) : ''}${asset.type === 'relay' || asset.type === 'google' || asset.type === 'apple' ? button('登记注册结果', 'inventory-register', '', 'play', `data-id="${id}"`) : ''}${button('查看记录', 'inventory-detail', '', 'orders', `data-id="${id}"`)}</div></div><div class="guide-item"><h3>资料更正</h3><div class="toolbar">${button('撤回最近修改', 'inventory-undo', '', 'return', `data-id="${id}" ${undo.has(id) ? '' : 'disabled'}`)}${canReviewArchive(asset) ? button('归档资料', 'inventory-archive', '', '', `data-id="${esc(id)}"`) : ''}</div></div>${asset.type === 'relay' ? `<div class="guide-item"><h3>邮箱操作</h3><div class="toolbar">${button('查看邮件', 'inventory-mail-read', '', 'mail', `data-id="${id}"`)}${button('复制查询码', 'inventory-copy-query', '', 'copy', `data-id="${id}"`)}</div></div>` : ''}</div>`);
+    const sellAction = mailboxType(asset.type)
+      ? button('出售', 'inventory-health', '', '', `data-id="${id}" data-health="sold"${canSellMailbox(asset) ? '' : ' disabled title="已提取待使用或已使用的邮箱不可出售"'}`)
+      : '';
+    api.openActionMenu(node, queryActions + mailboxPlatformButton(asset) + `<div class="property-list"><div class="property-row"><span>邮箱 / 账号</span><strong>${esc(displayIdentity(asset))}</strong></div></div><div class="guide-list"><div class="guide-item"><h3>账号状态</h3><div class="toolbar">${asset.health === 'normal' ? button('移入死号', 'inventory-health', 'danger', '', `data-id="${id}" data-health="dead"`) + button('移入解封中', 'inventory-health', '', '', `data-id="${id}" data-health="unlocking"`) + sellAction : button('恢复资料', 'inventory-health', '', 'return', `data-id="${id}" data-health="normal"`)}</div></div><div class="guide-item"><h3>使用与归还</h3><div class="toolbar">${accountLifecycleActions(asset)}${asset.inventoryState === 'claimed' ? button('归还资料', 'inventory-return-asset', '', 'return', `data-id="${id}"`) : ''}${asset.type === 'relay' || asset.type === 'google' || asset.type === 'apple' ? button('登记注册结果', 'inventory-register', '', 'play', `data-id="${id}"`) : ''}${button('查看记录', 'inventory-detail', '', 'orders', `data-id="${id}"`)}</div></div><div class="guide-item"><h3>资料更正</h3><div class="toolbar">${button('撤回最近修改', 'inventory-undo', '', 'return', `data-id="${id}" ${undo.has(id) ? '' : 'disabled'}`)}${canReviewArchive(asset) ? button('归档资料', 'inventory-archive', '', '', `data-id="${esc(id)}"`) : ''}</div></div>${asset.type === 'relay' ? `<div class="guide-item"><h3>邮箱操作</h3><div class="toolbar">${button('查看邮件', 'inventory-mail-read', '', 'mail', `data-id="${id}"`)}${button('复制查询码', 'inventory-copy-query', '', 'copy', `data-id="${id}"`)}</div></div>` : ''}</div>`);
   }
   function canReviewArchive(asset) {
     return localData?.authRequired && admin() && asset?.inventoryState === 'available' &&
@@ -3824,6 +3835,11 @@
           api.setError('inventory-sourceMailboxId', '所选库存邮箱须与注册邮箱一致。网上购买请选择独立录入。');
           return;
         }
+      }
+      if (!id && data['inventory-source'] !== '客户提供' && identity.email &&
+          collection('mail').some(row => row.health === 'sold' && row.email?.trim().toLowerCase() === identity.email.trim().toLowerCase())) {
+        api.setError('inventory-email', '该邮箱已出售给其他客户，不可再用于登记订阅账号');
+        return;
       }
     }
     if (original && (original.type !== type || original.email !== data['inventory-email'].trim())) {
@@ -5016,9 +5032,13 @@
     } else if (action === 'inventory-health') {
       const asset = assetById(id),
         health = node.dataset.health;
+      if (health === 'sold' && !canSellMailbox(asset)) {
+        api.notify('已提取待使用或已使用的邮箱不可出售，请先归还或核对使用记录');
+        return true;
+      }
       confirmInventoryChange(
-        '确认账号状态变化',
-        `${displayIdentity(asset)}：${health === 'dead' ? '移入死号' : health === 'unlocking' ? '移入解封中' : '恢复正常资料视图'}。已使用关联及历史保持不变。`,
+        health === 'sold' ? '确认出售邮箱' : '确认账号状态变化',
+        `${displayIdentity(asset)}：${health === 'dead' ? '移入死号' : health === 'unlocking' ? '移入解封中' : health === 'sold' ? '标记为已出售并移入已出售表格（出售后不可再用于提取、注册或订阅账号）' : '恢复正常资料视图'}。已使用关联及历史保持不变。`,
         () => {
           asset.health = health;
           asset.healthChangedAt = inventoryNow();

@@ -15,7 +15,7 @@ export const inventoryHealthRecoveryReasons = Object.freeze({
   wrong_status: '状态标错', wrong_record: '选错库存资料'
 });
 
-const healthLabels = new Map([['normal', '正常'], ['dead', '死号'], ['unlocking', '解封中']]);
+const healthLabels = new Map([['normal', '正常'], ['dead', '死号'], ['unlocking', '解封中'], ['sold', '已出售']]);
 const collections = { accounts: inventoryAccountTypes, mailboxes: inventoryMailboxTypes };
 const typeLabels = { gpt: 'ChatGPT', claude: 'Claude', gemini: 'Gemini', grok: 'Grok', google: '谷歌邮箱', microsoft: '微软邮箱' };
 const list = value => Array.isArray(value) ? value : [];
@@ -50,6 +50,7 @@ export function captureInventoryHealthRecovery(before, after, fingerprint) {
           fieldsApartFromHealth(prior) !== fieldsApartFromHealth(next)) return;
       const from = health(prior), to = health(next);
       if (from === to || !healthLabels.has(from) || !healthLabels.has(to)) return;
+      if (collection !== 'mailboxes' && (from === 'sold' || to === 'sold')) return;
       const history = list(prior.inventoryHistory), nextHistory = list(next.inventoryHistory);
       const event = nextHistory.at(-1);
       if (nextHistory.length !== history.length + 1 || !event?.id || event.action !== '健康状态变化' ||

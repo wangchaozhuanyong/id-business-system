@@ -83,10 +83,11 @@
     ['normal', '正常'],
     ['dead', '死号'],
     ['unlocking', '解封中'],
+    ['sold', '已出售'],
     ['restricted', '封控中'],
     ['frozen', '冻结']
   ];
-  const aliasHealth = row => ['dead', 'unlocking'].includes(row.health) ? row.health :
+  const aliasHealth = row => ['dead', 'unlocking', 'sold'].includes(row.health) ? row.health :
     row.status === '封控中' ? 'restricted' : row.status === '冻结' ? 'frozen' : 'normal';
   const useOptions = [
     ['available', '未使用'],
@@ -1951,6 +1952,10 @@
     const row = alias(id);
     const label = healthOptions.find(([key]) => key === health)?.[1];
     if (!row || !label || (row.health || 'normal') === health) return;
+    if (health === 'sold' && (row.inventoryState !== 'available' || row.usageLinks?.length)) {
+      A.notify('已提取待使用或已使用的隐藏邮箱不可出售');
+      return;
+    }
     const version = row.version || 1;
     const operatorId = actor().id;
     const drawer = document.querySelector('#drawer');
@@ -2048,11 +2053,11 @@
             .filter(([key]) => key !== (row.health || 'normal'))
             .map(([key, label]) =>
               A.button(
-                key === 'normal' ? '恢复正常' : `移入${label}`,
+                key === 'normal' ? '恢复正常' : key === 'sold' ? '出售' : `移入${label}`,
                 'relay-health',
                 key === 'dead' ? 'danger' : '',
                 '',
-                `${attr} data-health="${key}"`
+                `${attr} data-health="${key}"${key === 'sold' && (row.inventoryState !== 'available' || row.usageLinks?.length) ? ' disabled title="已提取待使用或已使用的隐藏邮箱不可出售"' : ''}`
               )
             )
             .join('')
