@@ -1,0 +1,50 @@
+name: Fetch Engine File
+
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: 容器内文件绝对路径
+        required: true
+        default: /candidate/.runtime/codexdaichong/server.js
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  fetch:
+    if: github.repository == 'wangchaozhuanyong/id-business-system' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Assume the existing website release role
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708
+        with:
+          role-to-assume: arn:aws:iam::098208446664:role/id-business-v2-github-release
+          aws-region: ap-northeast-1
+          allowed-account-ids: '098208446664'
+          role-session-name: id-fetch-engine-${{ github.run_id }}
+          role-duration-seconds: 900
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[
+              {"Effect":"Allow","Action":"ssm:SendCommand","Resource":["arn:aws:ssm:ap-northeast-1::document/AWS-RunShellScript","arn:aws:ec2:ap-northeast-1:098208446664:instance/i-0838cebf64f0e2a89"]},
+              {"Effect":"Allow","Action":["ssm:GetCommandInvocation","ssm:ListCommands"],"Resource":"*"}
+            ]}
+      - name: Extract the file
+        env:
+          ENGINE_PATH: ${{ inputs.path }}
+        run: python3 -B deploy/website/fetch_engine_file.py "$ENGINE_PATH" engine-file.bin
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-file
+          path: engine-file.bin
+          retention-days: 3
