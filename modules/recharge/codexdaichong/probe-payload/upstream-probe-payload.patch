@@ -1,0 +1,23 @@
+diff --git a/index.js b/index.js
+index 7c17e08..79f7cc4 100644
+--- a/index.js
++++ b/index.js
+@@ -558,9 +558,16 @@ async function run() {
+                     const names = Object.keys(headers).filter((name) => !/authorization|cookie/i.test(name));
+                     const body = String(request.postData() || '');
+                     let keys = [];
+-                    try { keys = Object.keys(JSON.parse(body)); } catch (_) { keys = []; }
++                    let payload = {};
++                    try { payload = JSON.parse(body) || {}; keys = Object.keys(payload); } catch (_) { keys = []; }
++                    // plan_name / 地区 / 币种 / ui 模式不是凭据，记录下来用于对齐 API 建单参数。
++                    const probePlan = String(payload.plan_name || '');
++                    const probeCountry = String(payload.billing_details?.country || '');
++                    const probeCurrency = String(payload.billing_details?.currency || '');
++                    const probeUiMode = String(payload.checkout_ui_mode || '');
+                     console.log(`[CheckoutProbe] request headers=${JSON.stringify(names.sort())}`
+-                        + ` bodyKeys=${JSON.stringify(keys)} bodyLength=${body.length}`);
++                        + ` bodyKeys=${JSON.stringify(keys)} bodyLength=${body.length}`
++                        + ` plan_name=${probePlan} country=${probeCountry} currency=${probeCurrency} ui_mode=${probeUiMode}`);
+                 } catch (_) { /* ignore */ }
+             });
+             page.on('response', (response) => {
