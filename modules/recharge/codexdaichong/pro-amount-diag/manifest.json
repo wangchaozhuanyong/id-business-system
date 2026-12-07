@@ -1,10 +1,10 @@
 {
   "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
-  "patchSha256": "517bba5f6beb9708515cab3727b53543f3f977740d9794fa338e60b37a6cd1e4",
+  "patchSha256": "b5317113811e4f797b01c02c15fa6f1e137795994f0911e99ba928e2d65d26db",
   "files": {
     "pricing-checkout.js": {
       "original": "c6d43bcd56094350d2fe5072b82be8ba532f92af",
-      "approved": "6c5c219628d75e1abfc58b91c9ae015914100dd0"
+      "approved": "242c8a869f0fcfaac529e4ecf595fd826872b481"
     }
   }
 }

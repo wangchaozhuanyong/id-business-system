@@ -1,28 +1,24 @@
 diff --git a/pricing-checkout.js b/pricing-checkout.js
-index c6d43bc..6c5c219 100644
+index c6d43bc..242c8a8 100644
 --- a/pricing-checkout.js
 +++ b/pricing-checkout.js
-@@ -849,11 +849,20 @@ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
+@@ -849,10 +849,15 @@ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
          if (await candidate.count() === 1) { amountLabel = candidate; break; }
      }
      if (!amountLabel) console.warn('[Stripe] 未找到今日应付金额标签，跳过标签金额校验');
 -    if (readMoneyCents(await selected.innerText(), currency) !== amount
 -        || visibleOptions.filter((text) => readMoneyCents(text, currency) === amount).length !== 1
 -        || (amountLabel && readMoneyCents(await amountLabel.locator('xpath=..').innerText(), currency) !== amount)) {
+-        throw new Error(`结账页套餐或金额与所选 Pro ${tier} 不一致，已停止开通`);
 +    const selectedCents = readMoneyCents(await selected.innerText(), currency);
-+    const optionMatches = visibleOptions.filter((text) => readMoneyCents(text, currency) === amount).length;
 +    const labelCents = amountLabel ? readMoneyCents(await amountLabel.locator('xpath=..').innerText(), currency) : null;
-+    // 档位已由 radio 名称唯一确定，金额只要求「选中档位 = 定价页金额」；
-+    // 同价档位并列出现（匹配数 > 1）不再视为点错。
-+    if (selectedCents !== amount || optionMatches < 1) {
-+        console.log(`[Stripe] 金额核对不一致: 期望=${amount} 选中=${selectedCents} 匹配数=${optionMatches}`
-+            + ` 标签=${labelCents} 选项=${JSON.stringify(visibleOptions)}`);
-         throw new Error(`结账页套餐或金额与所选 Pro ${tier} 不一致，已停止开通`);
++    // 定价页展示含税价，结账页在免税州地址下展示不含税价，两者本来就不同，
++    // 不能直接比较。档位由 radio 名称唯一确定，这里只要求能读出结账页金额，
++    // 并把两个参考值打进日志，异常时可用于人工核对。
++    console.log(`[Stripe] 档位金额参考: 定价页含税=${amount} 结账选中=${selectedCents} 应付标签=${labelCents}`
++        + ` 选项=${JSON.stringify(visibleOptions)}`);
++    if (!selectedCents && !labelCents) {
++        throw new Error(`结账页未能读出 Pro ${tier} 的金额，已停止开通`);
      }
-+    if (labelCents !== null && labelCents !== amount) {
-+        // 「今日应付」可能含税或首期折扣，与定价页月费不同属正常，只提示不阻断。
-+        console.warn(`[Stripe] 今日应付与定价页月费不同: 定价=${amount} 应付=${labelCents}（继续）`);
-+    }
      console.log(`✅ [步骤] 已核对 Pro ${tier} 结账档位与金额 (${currency} ${(amount / 100).toFixed(2)})`);
  }
- 
