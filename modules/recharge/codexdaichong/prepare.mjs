@@ -39,6 +39,8 @@ const proAmountDiagPatch = new URL('./pro-amount-diag/upstream-pro-amount-diag.p
 const proAmountDiagFiles = ['pricing-checkout.js'];
 const probePayloadPatch = new URL('./probe-payload/upstream-probe-payload.patch', import.meta.url);
 const probePayloadFiles = ['index.js'];
+const proPlanNamePatch = new URL('./pro-plan-name/upstream-pro-plan-name.patch', import.meta.url);
+const proPlanNameFiles = ['plan-registry.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -166,6 +168,19 @@ async function approvedProTier(plusTrial) {
       manifest.files['pricing-checkout.js'].original !== plusTrial.files['pricing-checkout.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('Pro 档位补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedProPlanName() {
+  const manifest = JSON.parse(await readFile(new URL('./pro-plan-name/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(proPlanNamePatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(proPlanNameFiles) ||
+      JSON.stringify(names) !== JSON.stringify(proPlanNameFiles) ||
+      // plan-registry.js 此前没有任何补丁，基准就是原版追踪哈希。
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('Pro plan_name 补丁与审查清单不符');
   return manifest;
 }
 
@@ -395,6 +410,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const probePayloadPath = fileURLToPath(probePayloadPatch);
   await exec('git', [...args, '--check', probePayloadPath], { cwd: directory });
   await exec('git', [...args, probePayloadPath], { cwd: directory });
+  const proPlanName = await approvedProPlanName();
+  await verifyPatchPreimage(directory, proPlanName);
+  const proPlanNamePath = fileURLToPath(proPlanNamePatch);
+  await exec('git', [...args, '--check', proPlanNamePath], { cwd: directory });
+  await exec('git', [...args, proPlanNamePath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -451,6 +471,7 @@ export async function verifyCodexdaichongSource(directory) {
   const proTierAmount = await approvedProTierAmount(proTier);
   const proAmountDiag = await approvedProAmountDiag(proTierAmount);
   const probePayload = await approvedProbePayload(checkoutProbe);
+  const proPlanName = await approvedProPlanName();
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -520,6 +541,10 @@ export async function verifyCodexdaichongSource(directory) {
     if (probePayloadFile && probePayloadFile.original !== afterProbe)
       throw new Error('建单诊断取值补丁基准不符：' + name);
     const expected = probePayloadFile?.approved || afterAutoCancel;
+    const proPlanNameFile = proPlanName.files[name];
+    if (proPlanNameFile && proPlanNameFile.original !== expected)
+      throw new Error('Pro plan_name 补丁基准不符：' + name);
+    const finalExpected = proPlanNameFile?.approved || expected;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -533,7 +558,7 @@ export async function verifyCodexdaichongSource(directory) {
       throw new Error('原版充值文件权限改变：' + name);
     const content = mode === '120000' ? Buffer.from(await readlink(path)) : await readFile(path);
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');
-    if (actual !== expected) throw new Error('原版充值文件被改写：' + name);
+    if (actual !== finalExpected) throw new Error('原版充值文件被改写：' + name);
     files++;
   }
   if (!files) throw new Error('锁定充值仓库没有可核验的源码');
@@ -556,6 +581,7 @@ export async function verifyCodexdaichongSource(directory) {
     autoCancelFiles: [...autoCancelFiles], autoCancelPatchSha256: autoCancel.patchSha256,
     proAmountDiagFiles: [...proAmountDiagFiles], proAmountDiagPatchSha256: proAmountDiag.patchSha256,
     probePayloadFiles: [...probePayloadFiles], probePayloadPatchSha256: probePayload.patchSha256,
+    proPlanNameFiles: [...proPlanNameFiles], proPlanNamePatchSha256: proPlanName.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 

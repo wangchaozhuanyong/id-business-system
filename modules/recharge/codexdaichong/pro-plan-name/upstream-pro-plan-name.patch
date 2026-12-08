@@ -1,0 +1,13 @@
+diff --git a/plan-registry.js b/plan-registry.js
+index 58bc5a2..aaa1dc8 100644
+--- a/plan-registry.js
++++ b/plan-registry.js
+@@ -32,7 +32,7 @@ const PLAN_REGISTRY = Object.freeze({
+         type: 'pro200',
+         label: 'Pro 200',
+         displayLabel: 'ChatGPT Pro 200',
+-        checkoutPlanName: '',
++        checkoutPlanName: 'chatgptpro',
+         desolatePlanCode: '',
+         credentialAliases: Object.freeze(['pro200', 'pro_200', 'pro-200', 'pro 200', 'chatgptpro200', 'chatgpt_pro200', 'chatgpt-pro200', 'chatgpt pro 200']),
+         orbitcardPriceAliases: Object.freeze(['pro200', 'pro_200', 'pro-200', 'pro 200', 'pro_20x', 'pro20x', 'pro-20x']),

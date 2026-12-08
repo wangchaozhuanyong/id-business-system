@@ -1,0 +1,10 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "f177733f962c70c2af29c6ab39ec453e889edd752c99321870da95acec66080f",
+  "files": {
+    "plan-registry.js": {
+      "original": "58bc5a2620ef12152b06a4f9f94a4643c95fc2a2",
+      "approved": "aaa1dc800b4cd78e74eb3d7b7bea18f92e82bd1a"
+    }
+  }
+}
