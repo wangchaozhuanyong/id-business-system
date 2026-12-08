@@ -1946,8 +1946,6 @@ console.log(JSON.stringify(Object.fromEntries(hashes)));
         "frontend/finance-reconciliation.mjs": "/assets/website/pages/finance-reconciliation.mjs",
         "frontend/recharge-partners.mjs": "/assets/website/pages/recharge-partners.mjs",
         "frontend/recharge-partner-authorize.html": "/recharge/authorize",
-        "frontend/recharge-customer/customer.js": "/recharge/customer.js",
-        "frontend/recharge-customer/customer.css": "/recharge/customer.css",
         "modules/website/pages.mjs": "/assets/website/pages.mjs",
         "modules/recharge/bitbrowser/login/index.mjs": "/assets/bitbrowser/login/index.mjs",
         "modules/recharge/bitbrowser/login/direct-login.mjs": "/assets/bitbrowser/login/direct-login.mjs",

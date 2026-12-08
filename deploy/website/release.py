@@ -1142,8 +1142,6 @@ def main(sample_backup_resources=False):
               'server/apple-relay/local-service.mjs', 'server/order-recharge-client.mjs', 'modules/external-events/recharge_cdc.py',
               'modules/external-events/committed-jobs.mjs', 'modules/external-events/vendure-mail.mjs',
               'modules/external-events/requirements.txt',
-              'frontend/recharge-customer/index.html', 'frontend/recharge-customer/customer.js',
-              'frontend/recharge-customer/customer.css', 'server/recharge-customer-read.mjs',
               'modules/recharge/codexdaichong/redemption-presentation.mjs', 'frontend/pagination.js')
     if presentation_scope:
         files += PRESENTATION_SCOPES[presentation_scope][0]
