@@ -1,10 +1,10 @@
 {
   "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
-  "patchSha256": "9039e630f8c40a84fda274320f6d7a5487a731564327b4c9f5ae4cfbda812854",
+  "patchSha256": "16169862ed73953f2fe0421a9cb83998d539decd84b8c0aafe88b35f4bbc8d38",
   "files": {
     "index.js": {
       "original": "06a07caa08fade3f847ff614d32ba4677741268b",
-      "approved": "ddf14bd5352ba462c5dd44bbcde4389a928d4f23"
+      "approved": "22c5153a7df432e1c85d8e1555d81eb9a37ce467"
     }
   }
 }

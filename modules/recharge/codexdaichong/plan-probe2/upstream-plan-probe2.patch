@@ -1,8 +1,8 @@
 diff --git a/index.js b/index.js
-index 06a07ca..ddf14bd 100644
+index 06a07ca..22c5153 100644
 --- a/index.js
 +++ b/index.js
-@@ -567,17 +567,15 @@ async function run() {
+@@ -567,17 +567,19 @@ async function run() {
                  planProbe.accountPlan = 'error:' + String(error.message).slice(0, 30);
              }
              try {
@@ -24,7 +24,11 @@ index 06a07ca..ddf14bd 100644
 -                    .replace(/\s+/g, ' ').slice(0, 240);
 -                planProbe.offerPlus = planProbe.crossedPrices > 0
 -                    || /领取免费优惠|Claim free offer/i.test(planProbe.plusText);
-+                planProbe.offerPlus = /获取优惠|Claim offer|Get offer/i.test(sidebarText);
++                // 多语言模糊匹配：中/繁/英都可能出现，不能要求文案完全一致。
++                // 优惠号：left sidebar 会出现「获取优惠 / 领取优惠 / Claim offer / Get offer / Redeem offer」。
++                // 普通免费号只有「升级订阅 / Upgrade」，因此只认优惠类词，不认「免费版」。
++                const offerPattern = /获取优惠|领取优惠|領取優惠|获取[^\s]{0,4}优惠|Claim (?:free )?offer|Redeem (?:the )?offer|Get offer|Claim discount/i;
++                planProbe.offerPlus = offerPattern.test(sidebarText);
              } catch (error) {
                  planProbe.plusText = 'error:' + String(error.message).slice(0, 30);
              }
