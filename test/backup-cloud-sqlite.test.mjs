@@ -7,7 +7,7 @@ import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createBackupDrive } from '../server/backup/cloud-drive.mjs';
-import { createCloudBackupWorker } from '../server/backup/cloud-worker.mjs';
+import { createCloudBackupWorker, selectPrunableBackups } from '../server/backup/cloud-worker.mjs';
 import { unpackSnapshot } from '../server/backup/cloud-archive.mjs';
 import { restoreSnapshot } from '../server/backup/local-sqlite.mjs';
 import { createLocalBusinessStore } from '../server/local-business.mjs';
@@ -180,7 +180,7 @@ test('isolated SQLite worker restores archived business data and resumes interru
     }
     const baseline = await readSite();
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 3072 });
-    const config = { dataDir, outbox, source: randomUUID(),
+    const config = { dataDir, outbox, source: randomUUID(), minIntervalMs: 0,
       recipient: publicKey.export({ type: 'spki', format: 'pem' }) };
     let reservations = 0;
     const uploaded = new Map();
@@ -224,3 +224,59 @@ test('isolated SQLite worker restores archived business data and resumes interru
         { message: 'BACKUP_ARCHIVE_RECOVERY_FAILED' });
     } finally { worker.close(); }
   });
+
+test('selectPrunableBackups retains recent snapshots, daily checkpoints, maxTotal cap, and excluded IDs', () => {
+  const mk = (id, iso) => ({ id, name: `新版SQLite全量-${id}.idbackup`, createdTime: iso });
+  const files = [
+    mk('day10-old', '2026-12-10T01:00:00Z'),
+    mk('day10-new', '2026-12-10T12:00:00Z'),
+    mk('day09-old', '2026-12-09T01:00:00Z'),
+    mk('day09-new', '2026-12-09T12:00:00Z'),
+    mk('day08-only', '2026-12-08T10:00:00Z'),
+    mk('day07-only', '2026-12-07T10:00:00Z'),
+    mk('day06-only', '2026-12-06T10:00:00Z')
+  ];
+  const prunable = selectPrunableBackups(files, {
+    excludeIds: new Set(['day06-only']),
+    keepRecent: 2,
+    keepDailyDays: 3,
+    maxTotal: 4
+  });
+  const prunedIds = prunable.map((f) => f.id);
+  // Excluded ID is never pruned; day10-new & day10-old are recent(2); day09-new is daily checkpoint(4th total).
+  assert.ok(!prunedIds.includes('day06-only'));
+  assert.ok(!prunedIds.includes('day10-new'));
+  assert.ok(!prunedIds.includes('day10-old'));
+  assert.ok(!prunedIds.includes('day09-new'));
+  assert.deepEqual(prunedIds, ['day09-old', 'day08-only', 'day07-only']);
+});
+
+test('Drive listBackups filters strictly by folder, source, format, and archive name, and deleteFile issues DELETE', async () => {
+  const source = randomUUID();
+  const deleted = [];
+  const drive = createBackupDrive({ oauth, root: parent, folder, fetchImpl: async (url, init) => {
+    const endpoint = new URL(url);
+    if (endpoint.hostname === 'oauth2.googleapis.com')
+      return Response.json({ access_token: 'synthetic', expires_in: 3600 });
+    if (init.method === 'DELETE') {
+      deleted.push(endpoint.pathname.split('/').pop());
+      return new Response(null, { status: 204 });
+    }
+    return Response.json({
+      files: [
+        { id: 'valid_backup_id_1', name: '新版SQLite全量-1.idbackup', parents: [folder], trashed: false,
+          createdTime: '2026-12-08T01:00:00Z', appProperties: { format: 'independent-sqlite-v1', source } },
+        { id: 'wrong_folder_id_2', name: '新版SQLite全量-2.idbackup', parents: ['other_folder_id'], trashed: false,
+          createdTime: '2026-12-08T01:00:00Z', appProperties: { format: 'independent-sqlite-v1', source } },
+        { id: 'wrong_source_id_3', name: '新版SQLite全量-3.idbackup', parents: [folder], trashed: false,
+          createdTime: '2026-12-08T01:00:00Z', appProperties: { format: 'independent-sqlite-v1', source: randomUUID() } },
+        { id: 'other_file_id_4', name: 'ID 业务管理系统.xlsx', parents: [folder], trashed: false,
+          createdTime: '2026-12-08T01:00:00Z', appProperties: { format: 'independent-sqlite-v1', source } }
+      ]
+    });
+  } });
+  const listed = await drive.listBackups({ source });
+  assert.deepEqual(listed.map((f) => f.id), ['valid_backup_id_1']);
+  await drive.deleteFile('valid_backup_id_1');
+  assert.deepEqual(deleted, ['valid_backup_id_1']);
+});
