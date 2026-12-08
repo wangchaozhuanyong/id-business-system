@@ -47,6 +47,7 @@ test('兑换开通在深浅主题、宽窄屏按实际任务展开，帮助和�
         await frame.locator('.workspace-stock-list li[data-available]').nth(3).waitFor();
         assert.equal(await frame.locator('.workspace-stock-list li[data-available]').count(), 4);
         assert.equal(await frame.locator('.workspace-stock-list li[data-available="true"]').count(), 3);
+        assert.equal(await frame.locator('.workspace-stock-heading').count(), 0);
         const outline = frame.getByRole('list', { name: '充值流程' });
         assert.deepEqual(await outline.getByRole('listitem').allTextContents(),
           ['验证兑换码等待输入', '核对目标账号', '提交并查看结果']);
@@ -63,7 +64,7 @@ test('兑换开通在深浅主题、宽窄屏按实际任务展开，帮助和�
             page: box('.page-shell'), form: box('.workspace-recharge-form'), panel: box('.workspace-recharge-progress'),
             log: box('#workspaceLogViewport'), input: box('#tokenInput'), code: box('#cdkInput'),
             stock: box('.workspace-stock'), step1: box('#step1'), step2: box('#step2'), submit: box('#startBtn'),
-            nav: box('.tab-nav'), lastTab: box('.tab-nav button:last-child'), invoice: box('.workspace-recharge-heading-actions a'),
+            nav: box('.tab-nav'), lastTab: box('.tab-nav button:last-child'), invoice: box('.tab-nav [data-tab="invoice"]'),
             progressHeading: box('#workspace-progress-title'), badge: box('#flowStatusBadge'),
             progressHelp: box('.workspace-progress-heading summary') };
         });
@@ -83,11 +84,9 @@ test('兑换开通在深浅主题、宽窄屏按实际任务展开，帮助和�
         assert.equal(await frame.locator('#workspaceLogRefresh').isHidden(), true, '无记录时收起日志工具');
         if (layout.width <= 600) {
           assert(layout.progressHelp.width >= 44 && layout.progressHelp.height >= 44, '手机说明保留触控空间');
-          assert(await frame.getByRole('link', { name: '发票助手', exact: true }).isVisible());
-          assert(layout.invoice.x >= layout.lastTab.right && layout.invoice.right <= layout.width &&
-            layout.invoice.width >= 44 && layout.invoice.height >= 44, '发票助手与末页签不重叠并保留触控区');
-          assert(Math.abs(layout.invoice.y + layout.invoice.height / 2 - layout.nav.y - layout.nav.height / 2) <= 2,
-            '手机发票助手与页签在同一行居中');
+          assert.equal(await frame.getByRole('link', { name: '发票助手', exact: true }).count(), 0);
+          assert(await frame.getByRole('button', { name: '发票助手', exact: true }).isVisible());
+          assert(layout.invoice.right <= layout.width && layout.invoice.height >= 44, '发票助手页签不超出边界并保留触控区');
           assert(layout.panel.y >= layout.form.bottom + 8, '手机按表单、进度的顺序排列');
         } else if (layout.width >= 1000) {
           assert(layout.panel.x >= layout.form.right + 12, '桌面进度放在操作区右侧');
@@ -97,7 +96,6 @@ test('兑换开通在深浅主题、宽窄屏按实际任务展开，帮助和�
           layout.badge.y >= layout.progressHeading.bottom, '标题与状态不重叠');
         const emptyHeight = await page.locator('iframe[data-view="redeem"]:visible').evaluate(node => node.offsetHeight);
         for (const [selector, text] of [
-          ['.workspace-stock', '同一张卡可支持多个套餐'],
           ['.workspace-progress-heading', '提交后，这里会显示当前处理阶段和结果。']
         ]) {
           const trigger = frame.locator(selector + ' .title-help summary');
@@ -161,7 +159,6 @@ test('兑换开通在深浅主题、宽窄屏按实际任务展开，帮助和�
         await frame.locator('#queryInput').waitFor();
         for (const [tab, selector] of [['兑换码查询', '#querySection'], ['使用说明', '#workspaceGuide']]) {
           await frame.getByRole('button', { name: tab, exact: true }).click();
-          assert(await frame.locator('.workspace-stock').isHidden(), '库存只在自动充值页面展示');
           await page.waitForFunction(() => {
             const iframe = document.querySelector('iframe[data-view="redeem"]:not([hidden])');
             if (!iframe) return false;
@@ -341,7 +338,7 @@ test('本次任务日志自动追加、去重、断线恢复、暂停跟随，�
   await dialog.getByText('4321', { exact:true }).waitFor();
   await dialog.getByRole('button', { name: '复制订单信息' }).click();
   await dialog.getByText('订单信息已复制').waitFor();
-  const excerpt = await page.evaluate(() => navigator.clipboard.readText());
+  const excerpt = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
   assert.match(excerpt, /^订单：OD-LOCAL-0123\n套餐：Plus\n充值方式：ChatGPT 信用卡充值\n卡尾：AB12\n记录时间：2026\/11\/10 23:14:37\n状态：充值成功\n账号：f\*\*\*@example.test\n页面参考号（非订单号）：flow_[a-f0-9-]{36}$/);
   assert.doesNotMatch(excerpt, /fixture@example|4321|KC-FIXTURE|PRIVATE-/);
   assert.equal(reads, beforeDetail + 1, '订单尚未入单时打开详情只补读一次，复制完整回执不发请求');
@@ -488,4 +485,78 @@ test('普通切页保留填写内容，锁屏销毁；静止任务降低读取�
   assert.equal(submissions, 1);
   await page.evaluate(() => window.IDDesignAPI.clearPageRegions());
   assert.equal(await page.locator('iframe[data-view=redeem]').count(), 0, '登录身份清理销毁持有敏感输入的文档');
+});
+
+test('工作台布局对齐、内部发票助手与免刷新闭环', { timeout: 60_000 }, async t => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await interceptDesign(context, { actor, localFixtures: {} });
+  const jobKey = 'job-loop-1';
+  let next = { status: 'failed', stage: 'paying', progress: 65, message: '发卡行拒绝交易' };
+  const sessionJson = session();
+  await context.route(url => url.pathname === api + 'verify-cdk', route =>
+    route.fulfill({ json: { success: true, data: { plan_type: 'plus', plan_label: 'Plus' } } }));
+  await context.route(url => url.pathname === api + 'run-process', route =>
+    route.fulfill({ json: { success: true, jobKey, stage: 'preparing' } }));
+  await context.route(url => url.pathname === api + 'task-status/' + jobKey, route =>
+    route.fulfill({ json: { success: true, data: { jobKey, ...next, terminalAt: '2026-12-08T16:00:00Z' } } }));
+  await context.route(url => url.pathname === api + 'public/subscription/check', route =>
+    route.fulfill({ json: { success: true, data: { hasActiveSubscription: true, email: 'loop@example.test', plan: 'Plus', expiresAtDisplay: '2027-01-01', remainingDaysDisplay: '24 天', autoRenew: '已开启' } } }));
+
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(origin + '/#/workspace/recharge');
+  const frame = frameOf(page);
+  await frame.locator('.workspace-stock-list li').first().waitFor();
+
+  // 1. Desktop alignment: stock cards (no heading) align with left form, progress starts at top aligned with stock
+  const boxes = await frame.locator('body').evaluate(() => {
+    const r = sel => document.querySelector(sel).getBoundingClientRect();
+    return { stock: r('.workspace-stock'), form: r('.workspace-recharge-form'), progress: r('.workspace-recharge-progress') };
+  });
+  assert.equal(await frame.locator('.workspace-stock-heading').count(), 0, '套餐库存标题已移除');
+  assert(Math.abs(boxes.stock.x - boxes.form.x) <= 2, '套餐库存左边缘与左侧表单对齐');
+  assert(Math.abs(boxes.stock.right - boxes.form.right) <= 2, '套餐库存右边缘与左侧表单对齐');
+  assert(Math.abs(boxes.progress.y - boxes.stock.y) <= 2, '右侧充值进度顶部与套餐库存顶部齐平');
+  assert.equal(await frame.getByRole('button', { name: '复制客户充值链接' }).count(), 0);
+  assert.equal(await frame.getByRole('link', { name: '预览客户充值页（新标签页）' }).count(), 0);
+
+  // 2. Internal invoice assistant tab & unified 1320px width
+  await frame.getByRole('button', { name: '发票助手', exact: true }).click();
+  await frame.locator('#workspaceInvoice:not([hidden])').waitFor();
+  const invoiceWidth = await frame.locator('#workspaceInvoice').evaluate(n => n.getBoundingClientRect().width);
+  const redeemTabWidth = await frame.locator('.workspace-recharge-heading').evaluate(n => n.clientWidth);
+  assert(invoiceWidth <= 1320 && invoiceWidth >= 900 && redeemTabWidth >= invoiceWidth);
+  await frame.locator('#invoiceSessionInput').fill(sessionJson);
+  await frame.locator('#invoiceCheckBtn').click();
+  await frame.locator('#invoiceResultCard:not([hidden])').waitFor();
+  assert.equal(await frame.locator('#invoiceActiveBadge').textContent(), '订阅有效');
+  await frame.getByRole('button', { name: '自助充值', exact: true }).click();
+  assert.equal(await frame.locator('#invoiceSessionInput').inputValue(), '', '离开页签清空敏感会话');
+
+  // 3. Failed -> reset without page reload -> success -> next order without page reload
+  await frame.locator('#cdkInput').fill('LOOP-CODE-1111');
+  await frame.locator('#redeemBtn').click();
+  await frame.locator('#tokenInput').fill(sessionJson);
+  await frame.locator('#startBtn:not([disabled])').click();
+  await frame.locator('#workspaceOutcomeBar[data-state="failed"]:not([hidden])').waitFor();
+  await frame.locator('#workspaceNextOrderBtn').click();
+  assert.equal(await frame.locator('#cdkInput').inputValue(), '');
+  assert.equal(await frame.locator('#tokenInput').inputValue(), '');
+  assert(await frame.locator('#workspaceOutcomeBar').isHidden());
+
+  next = {
+    status: 'success', stage: 'completed', progress: 100,
+    receipt: { orderNo: 'OD-LOOP-999', accountEmail: 'l***@example.test', plan: 'plus', method: 'card', cardLast4: '8888', confirmedAt: '2026-12-08T16:00:00Z' }
+  };
+  await frame.locator('#cdkInput').fill('LOOP-CODE-2222');
+  await frame.locator('#redeemBtn').click();
+  await frame.locator('#tokenInput').fill(sessionJson);
+  await frame.locator('#startBtn:not([disabled])').click();
+  await frame.locator('#workspaceResultPanel:not([hidden])').waitFor();
+  await frame.getByRole('button', { name: '继续充值下一笔', exact: true }).click();
+  assert.equal(await frame.locator('#cdkInput').inputValue(), '');
+  assert.equal(await frame.locator('#tokenInput').inputValue(), '');
+  assert(await frame.locator('#workspaceResultPanel').isHidden());
 });

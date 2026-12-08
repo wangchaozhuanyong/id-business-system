@@ -29,12 +29,8 @@ function illustration(address, content, caption) {
 }
 
 export const workspaceGuide = `
-  <article id="workspaceGuide" class="workspace-guide" aria-labelledby="workspace-guide-title" hidden>
+  <article id="workspaceGuide" class="workspace-guide" aria-label="充值使用说明" hidden>
     <div class="workspace-guide-overview">
-      <header class="workspace-guide-heading">
-        <h2 id="workspace-guide-title">充值使用说明</h2>
-        <p>准备好兑换码和目标账号，按下面的步骤操作。</p>
-      </header>
       ${steps(
         [
           ['验证兑换码', '输入兑换码，确认绑定的套餐。'],
@@ -47,16 +43,16 @@ export const workspaceGuide = `
     </div>
     <div class="workspace-guide-columns">
       <section class="workspace-guide-tutorial" aria-labelledby="workspace-guide-session-title">
-        <div class="workspace-guide-heading">
+        <div class="workspace-guide-tutorial-head">
           <div class="title-with-help"><h2 id="workspace-guide-session-title">如何获取账号资料</h2>
             <details class="title-help"><summary aria-label="查看如何获取账号资料说明">ⓘ</summary>
               <div class="title-description" role="note">先登录，再打开资料页。两个页面需在同一浏览器中打开。</div>
             </details>
           </div>
-        </div>
-        <div class="workspace-guide-actions">
-          <a class="btn-secondary" href="${chatgptUrl}" target="_blank" rel="noopener noreferrer">登录 ChatGPT ${workspaceIcon('arrow-up-right')}</a>
-          <a class="btn-secondary" href="${sessionUrl}" target="_blank" rel="noopener noreferrer">打开账号资料页 ${workspaceIcon('arrow-up-right')}</a>
+          <div class="workspace-guide-actions workspace-guide-actions--inline">
+            <a class="btn-secondary" href="${chatgptUrl}" target="_blank" rel="noopener noreferrer">登录 ChatGPT ${workspaceIcon('arrow-up-right')}</a>
+            <a class="btn-secondary" href="${sessionUrl}" target="_blank" rel="noopener noreferrer">打开账号资料页 ${workspaceIcon('arrow-up-right')}</a>
+          </div>
         </div>
         <div class="workspace-guide-url">
           <label for="workspace-session-url">账号资料页面地址</label>
@@ -120,9 +116,9 @@ export const workspaceGuide = `
           <div>
             <h3>充值后在哪里确认订阅？</h3>
             <p>工作台可查询充值任务。订阅状态请在目标 ChatGPT 账号内确认。</p>
-            <a href="${chatgptUrl}" target="_blank" rel="noopener noreferrer">前往 ChatGPT 查看订阅 ${workspaceIcon('arrow-up-right')}</a>
           </div>
-          <div class="workspace-guide-actions">
+          <div class="workspace-guide-actions workspace-guide-actions--even">
+            <a class="btn-secondary" href="${chatgptUrl}" target="_blank" rel="noopener noreferrer">前往 ChatGPT ${workspaceIcon('arrow-up-right')}</a>
             <button type="button" class="btn-secondary" data-workspace-tab="query">查询充值结果</button>
             <button type="button" class="btn-primary" data-workspace-tab="redeem">开始充值</button>
           </div>

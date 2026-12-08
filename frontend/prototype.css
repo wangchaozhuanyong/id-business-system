@@ -1244,8 +1244,9 @@ input[type='radio'] {
 .recharge-partner-page .toolbar { padding-block: var(--toolbar-padding-block); }
 .recharge-partner-setup {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 16px 24px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px 20px;
 }
 .recharge-partner-endpoint,
 .recharge-partner-create,
@@ -7245,4 +7246,43 @@ td { color: var(--text); border-color: var(--line); }
 }
 @media (max-width: 359px) {
   .order-submission-entry .entry-record-actions { grid-area: 3 / 1 / 4 / -1; }
+}
+@media (min-width: 901px) {
+  [data-finance-reconciliation] .finance-toolbar {
+    align-items: center;
+  }
+  [data-finance-reconciliation] .finance-toolbar .toolbar-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields:has(> .field) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields > .field {
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: auto;
+    min-inline-size: max-content;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+  }
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields > .field > label {
+    margin: 0;
+    white-space: nowrap;
+  }
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields .field :is(select, input) {
+    inline-size: auto;
+    min-width: max-content;
+  }
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar #billing-last4 {
+    inline-size: 7.5rem;
+    width: 7.5rem;
+    min-width: 7.5rem;
+  }
 }

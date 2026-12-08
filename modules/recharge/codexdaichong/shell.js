@@ -356,7 +356,7 @@
       return;
     }
     if (['query', 'redeem'].includes(view) ||
-        (['guide', 'renewal'].includes(view) && document.body.hasAttribute('data-recharge-workspace'))) {
+        (['guide', 'renewal', 'invoice'].includes(view) && document.body.hasAttribute('data-recharge-workspace'))) {
       if (document.body.dataset.rechargeView === 'subscription') {
         window.location.replace('/integrations/codexdaichong/redeem?tab=' + view);
         return;
@@ -770,16 +770,18 @@
       }
     });
     const title = document.getElementById('workspace-guide-title');
-    window.IDTitleHelp.attach(title, title.nextElementSibling);
+    if (title?.nextElementSibling) window.IDTitleHelp.attach(title, title.nextElementSibling);
   }
 
   function setupRenewalAccess() {
     const form = window.idRechargeRenewalManagement;
     if (!form) return;
     const tab = document.querySelector('[data-tab="renewal"]');
+    const allowedRoles = new Set(['admin', 'super', 'superadmin', 'employee', 'supervisor', 'finance']);
     function applyRole(role) {
-      if (tab) tab.hidden = role !== 'admin' && role !== 'super';
-      form.setAccess(role === 'super');
+      const allowed = allowedRoles.has(role);
+      if (tab) tab.hidden = !allowed;
+      form.setAccess(allowed);
       if (tab?.hidden && tab.classList.contains('active')) window.idRechargeSelect('redeem');
     }
     if (standalone) {
@@ -902,14 +904,6 @@
             workspaceTitle.querySelector('p')
           );
         else workspaceTitle.remove();
-        window.IDTitleHelp.attach(
-          document.querySelector('#workspace-code-title'),
-          document.querySelector('#workspace-code-title + p')
-        );
-        window.IDTitleHelp.attach(
-          document.querySelector('#workspace-account-title'),
-          document.querySelector('#workspace-account-title + p')
-        );
         setupWorkspaceGuide();
         setupWorkspaceClipboard();
       } else if (!standalone && tab === 'query') {

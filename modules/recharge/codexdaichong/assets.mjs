@@ -8,6 +8,7 @@ import { CODEXDAICHONG_REVISION } from './prepare.mjs';
 import { setupRedemptionWorkspace } from './workspace-redemption.mjs';
 import { createRedemptionPresentation } from './redemption-presentation.mjs';
 import { workspaceGuide, workspaceIcon } from './workspace-guide.mjs';
+import { workspaceInvoicePanel, setupWorkspaceInvoice } from './workspace-invoice.mjs';
 import { renewalManagementPanel, setupRenewalManagement } from './renewal-management.mjs';
 import { normalizeRechargeProxyInput } from './proxy-input.mjs';
 import { proxyTypeLabels } from '../bitbrowser/proxy-types.mjs';
@@ -1528,7 +1529,7 @@ function adaptAdminScript(source, routingScript) {
 
 function inlineHashes(html) {
   return [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, script]) => {
-    return "'sha256-" + createHash('sha256').update(script).digest('base64') + "'";
+    return "'sha256-" + createHash('sha256').update(script.replace(/\r\n?/g, '\n')).digest('base64') + "'";
   });
 }
 
@@ -1973,6 +1974,7 @@ function adaptRechargeProgress(source, workspace) {
                 setProgress(progress, label);
                 ${workspace ? 'if (recordReceipt && !useStep) window.idRechargeWorkspaceLog?.receipt(label);' : ''}
                 setProgressHint('请稍候，同一兑换码无需重复提交。');
+                ${workspace ? "setWorkspaceOutcome('');" : ''}
                 updateFlowUI(2, 'running');
                 return;
             }
@@ -1991,7 +1993,14 @@ function adaptRechargeProgress(source, workspace) {
             ${workspace ? `window.idRechargeWorkspaceLog?.receipt(result.title + '。' + result.label, result.tone, data.terminalAt);
             if (renewalUnconfirmed) window.idRechargeWorkspaceLog?.receipt('自动续订取消状态未确认，请到目标账号账单页核对。', 'review');
             window.idRechargeWorkspaceLog?.state('finished');
-            if (succeeded) workspaceUi.showResult(data, verifiedCdk, verifiedPlan.hidden ? '' : plan.textContent);` : ''}
+            if (succeeded) {
+                setWorkspaceOutcome('');
+                workspaceUi.showResult(data, verifiedCdk, verifiedPlan.hidden ? '' : plan.textContent);
+            } else if (status === 'failed') {
+                setWorkspaceOutcome('failed', result.title + '：' + result.label + ' 可直接重试或清空开始下一笔。');
+            } else if (status === 'manual') {
+                setWorkspaceOutcome('manual', result.title + '：' + result.label);
+            }` : ''}
             updateFlowUI(2, result.flow);
             setButtonText(startBtn, result.button);
             toggleLoading(startBtn, false);
@@ -2030,9 +2039,12 @@ function adaptRedeemQueries(source) {
   source = replaceSection(source, '<div id="querySection" style="display: none;">', '<section id="singleQueryPanel">', `
             <div id="querySection" class="recharge-query-editor" style="display: none;">
               <header class="recharge-query-heading">
-                <div class="recharge-query-title">
+                <div class="recharge-query-title title-with-help">
                   <h2 id="recharge-query-title">查询充值结果</h2>
-                  <p>输入兑换码，查看对应的套餐、使用状态和开通进度。批量查询每次最多支持 100 个兑换码。</p>
+                  <details class="title-help">
+                    <summary aria-label="查看查询充值结果说明">ⓘ</summary>
+                    <div class="title-description" role="note">输入兑换码，查看对应的套餐、使用状态和开通进度。批量查询每次最多支持 100 个兑换码。</div>
+                  </details>
                 </div>
                 <div class="query-mode-nav" role="tablist" aria-label="兑换码查询方式">
                   <button type="button" class="query-mode-btn active" data-query-mode="single" id="singleQueryTab" role="tab" aria-controls="singleQueryPanel" aria-selected="true">单个查询</button>
@@ -2041,9 +2053,9 @@ function adaptRedeemQueries(source) {
               </header>`);
   source = replaceOne(source, '<section id="singleQueryPanel">', '<section id="singleQueryPanel" role="tabpanel" aria-labelledby="singleQueryTab">');
   source = replaceOne(source, '<section id="batchQueryPanel"', '<section id="batchQueryPanel" role="tabpanel" aria-labelledby="batchQueryTab"');
-  source = replaceOne(source, 'for="queryInput">输入卡密查询状态', 'for="queryInput">兑换码');
+  source = replaceOne(source, 'class="field-label" for="queryInput">输入卡密查询状态', 'class="field-label workspace-sr-only" for="queryInput">兑换码');
   source = replaceOne(source, 'placeholder="请输入要查询的激活码"', 'placeholder="请输入需要查询的兑换码"');
-  source = replaceOne(source, 'for="batchQueryInput">批量输入卡密', 'for="batchQueryInput">批量兑换码');
+  source = replaceOne(source, 'class="field-label" for="batchQueryInput">批量输入卡密', 'class="field-label workspace-sr-only" for="batchQueryInput">批量兑换码');
   source = replaceOne(source, '每行输入一个卡密，也支持用空格、逗号或分号分隔', '每行输入一个兑换码，也支持用空格、逗号或分号分隔');
   const batchResultsEnd = '<div id="batchQueryResults" class="batch-query-results" style="display: none;"></div>\n                </section>';
   source = replaceOne(source, batchResultsEnd, batchResultsEnd + '\n                <div id="queryStatusMessage" class="status-message" role="status" aria-live="polite" style="display: none;"></div>');
@@ -2178,10 +2190,8 @@ function adaptWorkspaceRecharge(source) {
           <button type="button" class="tab-btn tab" data-tab="query" aria-pressed="false" aria-controls="querySection">兑换码查询</button>
           <button type="button" class="tab-btn tab" data-tab="renewal" aria-pressed="false" aria-controls="workspaceRenewal" hidden>续费管理</button>
           <button type="button" class="tab-btn tab" data-tab="guide" aria-pressed="false" aria-controls="workspaceGuide">使用说明</button>
+          <button type="button" class="tab-btn tab" data-tab="invoice" aria-pressed="false" aria-controls="workspaceInvoice">发票助手</button>
         </nav>
-        <div class="workspace-recharge-heading-actions">
-          <a class="btn-secondary" href="/subscription" target="_blank" rel="noopener" aria-label="发票助手" title="发票助手">${workspaceIcon('receipt')}<span>发票助手</span></a>
-        </div>
       </header>
       <div class="workspace-recharge-body">
       <div id="workspaceOperation">
@@ -2194,30 +2204,18 @@ function adaptWorkspaceRecharge(source) {
     '<div id="step1">',
     '<div id="querySection"',
     `
-  <section class="workspace-stock" aria-labelledby="workspace-stock-title">
-    <div class="workspace-stock-heading">
-      <div class="title-with-help">
-        <h2 id="workspace-stock-title">套餐库存</h2>
-        <details class="title-help">
-          <summary aria-label="查看套餐库存说明">ⓘ</summary>
-          <div class="title-description" role="note">按套餐统计当前可用卡及其复用上限内的剩余次数。同一张卡可支持多个套餐，各栏不可相加。实际扣款取决于发卡方。</div>
-        </details>
-      </div>
-      <div class="workspace-customer-link" role="group" aria-label="客户充值链接">
-        <button type="button" class="btn-secondary" id="workspaceCopyCustomerLink" aria-label="复制客户充值链接"><span role="status">复制客户<span class="workspace-customer-link-qualifier">充值</span>链接</span></button>
-        <a class="btn-secondary" id="workspaceCustomerLink" href="/recharge/redeem" target="_blank" rel="noopener noreferrer" aria-label="预览客户充值页（新标签页）">预览</a>
-      </div>
-    </div>
-    <input type="url" id="workspaceManualCustomerLink" aria-label="手动复制客户充值链接" readonly hidden>
+  <section class="workspace-stock" aria-label="套餐库存">
     <ul id="workspaceStockList" class="workspace-stock-list" aria-live="polite"><li>正在读取库存…</li></ul>
   </section>
   <div class="workspace-recharge-form">
     <section id="step1" class="workspace-recharge-step workspace-code-ticket" aria-labelledby="workspace-code-title">
       <div class="workspace-ticket-art" aria-hidden="true"><i></i></div>
-      <h2 id="workspace-code-title">验证兑换码</h2>
-      <p class="field-hint">实际充值套餐以兑换码绑定结果为准。</p>
+      <div class="workspace-step-header">
+        <h2 id="workspace-code-title">验证兑换码</h2>
+        <p class="field-hint">实际充值套餐以兑换码绑定结果为准。</p>
+      </div>
       <div class="workspace-recharge-field">
-        <label for="cdkInput">兑换码</label>
+        <label for="cdkInput" class="workspace-sr-only">兑换码</label>
         <div class="workspace-code-controls">
           <input type="text" id="cdkInput" placeholder="在此输入或粘贴兑换码" maxlength="32" autocomplete="off" spellcheck="false" aria-describedby="workspaceCodeFeedback">
           <div class="workspace-code-actions">
@@ -2234,8 +2232,10 @@ function adaptWorkspaceRecharge(source) {
       </div>
     </section>
     <section id="step2" class="workspace-recharge-step" aria-labelledby="workspace-account-title">
-      <h2 id="workspace-account-title">${workspaceIcon('shield-check')}<label for="tokenInput" id="workspaceAccountHeadingText">账号资料（JSON）</label></h2>
-      <p class="field-hint">账号资料仅用于本次充值，请勿转发。<a class="workspace-guide-link" href="#workspaceGuide" data-workspace-tab="guide">如何获取账号资料？</a></p>
+      <div class="workspace-step-header">
+        <h2 id="workspace-account-title">${workspaceIcon('shield-check')}<label for="tokenInput" id="workspaceAccountHeadingText">账号资料（JSON）</label></h2>
+        <p class="field-hint">账号资料仅用于本次充值，请勿转发。<a class="workspace-guide-link" href="#workspaceGuide" data-workspace-tab="guide">如何获取账号资料？</a></p>
+      </div>
       <div class="workspace-recharge-field workspace-recharge-field--account">
         <div class="workspace-recharge-account">
           <textarea id="tokenInput" placeholder="在此粘贴完整的账号 JSON" rows="4" autocomplete="off" spellcheck="false" aria-describedby="workspaceAccountHint"></textarea>
@@ -2290,6 +2290,16 @@ function adaptWorkspaceRecharge(source) {
         </div>
         <ol id="workspaceLogEntries" class="workspace-log-entries" role="log" aria-label="本次操作记录" aria-live="polite" aria-relevant="additions"></ol>
       </div>
+      <div id="workspaceOutcomeBar" class="workspace-outcome-bar" hidden>
+        <p id="workspaceOutcomeText" role="status"></p>
+        <div class="workspace-outcome-actions">
+          <button type="button" id="workspaceRetryBtn" class="btn-primary">原资料重试</button>
+          <button type="button" id="workspaceCopyPendingBtn" class="btn-primary" hidden>复制核对信息</button>
+          <button type="button" id="workspaceQueryCodeBtn" class="btn-secondary" hidden>去兑换码查询</button>
+          <button type="button" id="workspaceUnlockEditBtn" class="btn-secondary">修改账号 / 换码</button>
+          <button type="button" id="workspaceNextOrderBtn" class="btn-secondary">清空开始下一笔</button>
+        </div>
+      </div>
       <div class="workspace-log-footer">
         <span id="workspaceLogStatus" role="status">等待验证兑换码</span>
         <button type="button" id="workspaceLogLatest" class="btn-secondary" hidden>回到最新</button>
@@ -2304,8 +2314,8 @@ function adaptWorkspaceRecharge(source) {
       <p class="workspace-receipt-renewal" data-receipt-renewal hidden></p>
       <div class="workspace-result-actions">
         <button type="button" id="workspaceReceiptOpen" class="btn-primary" aria-haspopup="dialog">查看充值详情</button>
-        <button type="button" data-copy-receipt class="btn-secondary">复制订单信息</button>
-        <button type="button" id="workspaceResultReset" class="btn-secondary">返回填写</button>
+        <button type="button" data-copy-receipt class="btn-secondary">复制充值信息</button>
+        <button type="button" id="workspaceResultReset" class="btn-primary">继续充值下一笔</button>
       </div>
       <p data-receipt-feedback role="status"></p>
     </section>
@@ -2334,7 +2344,7 @@ function adaptWorkspaceRecharge(source) {
     source,
     '        </main>\n\n        <details class="faq-panel">',
     '    </div>\n\n    <script>',
-    `</div><section id="workspaceRenewal" aria-label="续费管理" hidden>${renewalManagementPanel}</section>${workspaceGuide}</div></main>`
+    `</div><section id="workspaceRenewal" aria-label="续费管理" hidden>${renewalManagementPanel}</section>${workspaceGuide}<section id="workspaceInvoice" aria-label="发票助手" hidden>${workspaceInvoicePanel}</section></div></main>`
   );
   return adaptWorkspaceRechargeScript(source);
 }
@@ -2356,6 +2366,62 @@ function adaptWorkspaceRechargeScript(source) {
             labels: ${JSON.stringify(cardPlanLabels)}, presentation: (${createRedemptionPresentation.toString()})(${JSON.stringify(cardPlanLabels)}),
             readTask: readRechargeTask, decodeClaims: decodeJwtPart,
             reset: () => resetRedeemFlow()
+        });
+        (${setupWorkspaceInvoice.toString()})({
+            validateSessionInput, checkUrl: '${prefix}/api/public/subscription/check'
+        });
+        const outcomeBar = document.getElementById('workspaceOutcomeBar');
+        const outcomeText = document.getElementById('workspaceOutcomeText');
+        const retryOutcomeBtn = document.getElementById('workspaceRetryBtn');
+        const copyPendingBtn = document.getElementById('workspaceCopyPendingBtn');
+        const queryCodeBtn = document.getElementById('workspaceQueryCodeBtn');
+        const unlockEditBtn = document.getElementById('workspaceUnlockEditBtn');
+        const nextOrderBtn = document.getElementById('workspaceNextOrderBtn');
+        function setWorkspaceOutcome(mode, message) {
+            if (!outcomeBar) return;
+            if (!mode) {
+                outcomeBar.hidden = true;
+                delete outcomeBar.dataset.state;
+                outcomeText.textContent = '';
+                return;
+            }
+            outcomeBar.hidden = false;
+            outcomeBar.dataset.state = mode;
+            outcomeText.textContent = message || '';
+            const isFailed = mode === 'failed';
+            retryOutcomeBtn.hidden = !isFailed;
+            unlockEditBtn.hidden = !isFailed;
+            copyPendingBtn.hidden = isFailed;
+            queryCodeBtn.hidden = isFailed;
+            nextOrderBtn.textContent = isFailed ? '清空开始下一笔' : '开始下一笔（清空当前）';
+        }
+        retryOutcomeBtn?.addEventListener('click', () => {
+            if (!startBtn.disabled) startBtn.click();
+        });
+        unlockEditBtn?.addEventListener('click', () => {
+            setWorkspaceOutcome('');
+            setWorkspaceVerified(false);
+            verifiedCdk = '';
+            cdkInput.focus();
+        });
+        nextOrderBtn?.addEventListener('click', () => {
+            resetRedeemFlow();
+            workspaceUi.invalidateStock();
+            cdkInput.focus();
+        });
+        copyPendingBtn?.addEventListener('click', async () => {
+            const email = document.getElementById('workspaceAccount')?.textContent || '';
+            const text = ['状态：开通结果待核对', verifiedCdk ? '兑换码：' + verifiedCdk : '', email && email !== '填写后显示' ? '目标账号：' + email : ''].filter(Boolean).join('\\n');
+            try {
+                await navigator.clipboard.writeText(text);
+                outcomeText.textContent = '已复制核对信息，可前往「兑换码查询」跟踪进度。';
+            } catch {
+                outcomeText.textContent = '复制失败，请记录原兑换码后到「兑换码查询」跟踪进度。';
+            }
+        });
+        queryCodeBtn?.addEventListener('click', () => {
+            if (verifiedCdk) queryInput.value = verifiedCdk;
+            window.idRechargeSelect?.('query');
         });
         function setWorkspaceVerified(verified) {
             document.getElementById('workspace-code-title').textContent = verified ? '兑换码已验证' : '验证兑换码';
@@ -2391,13 +2457,17 @@ function adaptWorkspaceRechargeScript(source) {
                 queueMicrotask(() => window.idWorkspaceVisibilityChanged?.());
                 const showGuide = tab === 'guide';
                 const showRenewal = tab === 'renewal';
+                const showInvoice = tab === 'invoice';
                 const renewalPanel = document.getElementById('workspaceRenewal');
+                const invoicePanel = document.getElementById('workspaceInvoice');
                 if (!renewalPanel.hidden && !showRenewal) window.idRechargeRenewalManagement?.clear();
+                if (!invoicePanel.hidden && !showInvoice) window.idRechargeInvoice?.clear();
                 renewalPanel.hidden = !showRenewal;
+                invoicePanel.hidden = !showInvoice;
                 document.getElementById('workspaceGuide').hidden = !showGuide;
-                document.getElementById('workspaceOperation').hidden = showGuide || showRenewal;
+                document.getElementById('workspaceOperation').hidden = showGuide || showRenewal || showInvoice;
                 flowStatusBadge.hidden = tab !== 'redeem';
-                if (showGuide || showRenewal || tab === currentOperation) return;
+                if (showGuide || showRenewal || showInvoice || tab === currentOperation) return;
                 currentOperation = tab;
   `
   );
@@ -2523,8 +2593,10 @@ function adaptWorkspaceRechargeScript(source) {
             startBtn.disabled = true;
             setButtonText(startBtn, START_DEFAULT_TEXT);
             setWorkspaceVerified(false);
+            setWorkspaceOutcome('');
             workspaceUi.showAccount(null, '');
             workspaceUi.clearResult();
+            workspaceUi.invalidateStock();
             accountHint.textContent = '';
             clearCodeFeedback();
             plan.textContent = '验码后确认';
