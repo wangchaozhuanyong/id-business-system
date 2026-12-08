@@ -278,6 +278,7 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "modules/recharge/codexdaichong/session/README.md",
     "modules/recharge/codexdaichong/session/manifest.json",
     "modules/recharge/codexdaichong/session/upstream-session-refresh.patch",
+    WORKSPACE_UI_POLISH_MANIFEST_PATH,
 }
 PROXY_TYPE_CORE_SCOPE = {
     PROXY_TYPE_CATALOG, "deploy/recharge-core/canary.py", "deploy/recharge-core/card-plans-canary.mjs",
@@ -1194,7 +1195,7 @@ def main(sample_backup_resources=False):
     if include_core:
         files = tuple(dict.fromkeys((*files, "frontend/payment-approvals.js",
             "server/recharge-approval-notifications.mjs", "modules/recharge/vendure/loopback-bridge.mjs",
-            *MANUAL_ROUTING_FILES)))
+            "frontend/recharge-partners.mjs", WORKSPACE_UI_POLISH_MANIFEST_PATH, *MANUAL_ROUTING_FILES)))
     if interrupted:
         files += ("deploy/website/interrupted_cutover.py", INTERRUPTED_GATE_SOURCE)
     if retry_receipt or partner_api or customer_progress:
