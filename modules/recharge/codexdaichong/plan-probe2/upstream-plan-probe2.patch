@@ -1,17 +1,39 @@
 diff --git a/index.js b/index.js
-index 06a07ca..9e41446 100644
+index 06a07ca..cec39b1 100644
 --- a/index.js
 +++ b/index.js
-@@ -570,9 +570,11 @@ async function run() {
-                 await page.goto('https://chatgpt.com/#pricing', { waitUntil: 'domcontentloaded', timeout: 20000 });
-                 await page.waitForTimeout(800);
-                 planProbe.crossedPrices = await page.locator('s, del, [style*="line-through"]').count();
-+                // 卡片标题可能是「Plus 限时」，不能用整行精确匹配；用包含匹配并排除 Pro 卡。
-                 const plusCard = page.locator('div, section, article')
+@@ -567,17 +567,23 @@ async function run() {
+                 planProbe.accountPlan = 'error:' + String(error.message).slice(0, 30);
+             }
+             try {
+-                await page.goto('https://chatgpt.com/#pricing', { waitUntil: 'domcontentloaded', timeout: 20000 });
+-                await page.waitForTimeout(800);
+-                planProbe.crossedPrices = await page.locator('s, del, [style*="line-through"]').count();
+-                const plusCard = page.locator('div, section, article')
 -                    .filter({ hasText: /^Plus$/m })
-+                    .filter({ hasText: /\bPlus\b/ })
-                     .filter({ has: page.locator('button') })
-+                    .filter({ hasNotText: /\bPro\b/ })
-                     .last();
-                 planProbe.plusText = String(await plusCard.innerText().catch(() => ''))
-                     .replace(/\s+/g, ' ').slice(0, 240);
+-                    .filter({ has: page.locator('button') })
+-                    .last();
+-                planProbe.plusText = String(await plusCard.innerText().catch(() => ''))
+-                    .replace(/\s+/g, ' ').slice(0, 240);
+-                planProbe.offerPlus = planProbe.crossedPrices > 0
+-                    || /领取免费优惠|Claim free offer/i.test(planProbe.plusText);
++                planProbe.planType = String(planType || '');
++                // 优惠号只影响 Plus 下单；Pro 单不打开定价页，省掉一次整页加载。
++                if (/plus/i.test(planProbe.planType)) {
++                    await page.goto('https://chatgpt.com/#pricing', { waitUntil: 'domcontentloaded', timeout: 20000 });
++                    await page.waitForTimeout(500);
++                    planProbe.crossedPrices = await page.locator('s, del, [style*="line-through"]').count();
++                    // 卡片标题可能是「Plus 限时」，不能用整行精确匹配；用包含匹配并排除 Pro 卡。
++                    const plusCard = page.locator('div, section, article')
++                        .filter({ hasText: /\bPlus\b/ })
++                        .filter({ has: page.locator('button') })
++                        .filter({ hasNotText: /\bPro\b/ })
++                        .last();
++                    planProbe.plusText = String(await plusCard.innerText().catch(() => ''))
++                        .replace(/\s+/g, ' ').slice(0, 240);
++                    planProbe.offerPlus = planProbe.crossedPrices > 0
++                        || /领取免费优惠|Claim free offer/i.test(planProbe.plusText);
++                }
+             } catch (error) {
+                 planProbe.plusText = 'error:' + String(error.message).slice(0, 30);
+             }
