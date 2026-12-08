@@ -1,0 +1,35 @@
+{
+  "baseWebsiteSha": "10824bfc7e0e48e2d527b4fd0eadbce929d70deb",
+  "beforeAssetsSha256": "439639ab5b49dfba774f286e173abe8c44b49d0678891d33438affa52ceabd1f",
+  "assetsSha256": "1f6871d25bdaaa55beba48a46f0aad4fbf643b4bc4a43d9188190e667c794575",
+  "files": {
+    "modules/recharge/codexdaichong/assets.mjs": {
+      "before": "b5f9af606c793560b1952b2450c06d7fbd8ed013f0a5cb38a2f33cbea8519f4f",
+      "after": "ba678a43461f4dbb8340f834fd10365cd20870d60ae718abd18e826ba7ba865c"
+    },
+    "modules/recharge/codexdaichong/renewal-management.mjs": {
+      "before": "b325efb9795784910db93aab8f9fb6861dcf7b677943a047014860c2ba106b51",
+      "after": "06697dea0fba3c094238ec41de0641ca2c4cf4dfd720270470a8afc93085e142"
+    },
+    "modules/recharge/codexdaichong/shell.css": {
+      "before": "4aaf67855dbe350b236719de90c64aeca95109596a7bea46b261721a160fa540",
+      "after": "6799736ec3d68c627895ede9afda3b5cc714f9795ae62c87ef5a0b669838458a"
+    },
+    "modules/recharge/codexdaichong/shell.js": {
+      "before": "d495ac5f8ebea9ca812ad5e5aa53fd271359be5729f369684085490b9a257e40",
+      "after": "1160373d63d31bd4ebe7dd86aa10a060b191989398c888e77918d51f30651a0b"
+    },
+    "modules/recharge/codexdaichong/workspace-guide.mjs": {
+      "before": "f583a69f52e40b3004674057fc33544d5fa96cff57d3908ccd36cc92a7a61fd7",
+      "after": "99f5a5a1fa2cc2a2d42baba260f45b3bddb970784bee905c42c368fdc3e371b3"
+    },
+    "modules/recharge/codexdaichong/workspace-invoice.mjs": {
+      "before": null,
+      "after": "94641092d9e431567b9ae6a5676b9cb4b7f84a100efba247fd14d64377daab1c"
+    },
+    "modules/recharge/codexdaichong/workspace-redemption.mjs": {
+      "before": "4cebb3e13118e4a23b5711dd120388c9cafa648979eefb501705ce557778f682",
+      "after": "55c10b50488ea7ba5ebee68c5fb63a50341aa625ddd01cde436650f9816810ae"
+    }
+  }
+}

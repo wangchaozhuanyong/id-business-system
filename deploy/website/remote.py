@@ -140,6 +140,18 @@ RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES = (
     *RECHARGE_PERIPHERAL_UI_CORE_FILES,
     "frontend/pagination.js",
 )
+WORKSPACE_INVOICE_SOURCE = "modules/recharge/codexdaichong/workspace-invoice.mjs"
+WORKSPACE_UI_POLISH_ADDED_FILES = (WORKSPACE_INVOICE_SOURCE,)
+WORKSPACE_UI_POLISH_CORE_FILES = (
+    "modules/recharge/codexdaichong/assets.mjs",
+    "modules/recharge/codexdaichong/renewal-management.mjs",
+    "modules/recharge/codexdaichong/shell.css",
+    "modules/recharge/codexdaichong/shell.js",
+    "modules/recharge/codexdaichong/workspace-guide.mjs",
+    "modules/recharge/codexdaichong/workspace-redemption.mjs",
+    *WORKSPACE_UI_POLISH_ADDED_FILES,
+)
+WORKSPACE_UI_POLISH_PRESENTATION_FILES = WORKSPACE_UI_POLISH_CORE_FILES
 SECURITY_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
 )
@@ -174,6 +186,10 @@ PRESENTATION_SCOPES = {
         RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES,
         {"/redeem", "/workspace", "/admin", "/admin.js", "/shell.js", "/shell.css"},
     ),
+    "workspaceUiPolishPresentation": (
+        WORKSPACE_UI_POLISH_PRESENTATION_FILES,
+        {"/redeem", "/workspace", "/admin", "/subscription", "/shell.js", "/shell.css"},
+    ),
 }
 PRESENTATION_MOUNT_ERRORS = {
     "paymentModePresentation": "recharge_presentation_mount_mismatch",
@@ -187,6 +203,7 @@ PRESENTATION_MOUNT_ERRORS = {
     "cardListToolbarPresentation": "recharge_presentation_mount_mismatch",
     "rechargeRedemptionCardImportPresentation": "recharge_presentation_mount_mismatch",
     "rechargePeripheralUiPresentation": "recharge_presentation_mount_mismatch",
+    "workspaceUiPolishPresentation": "recharge_presentation_mount_mismatch",
 }
 ADAPTER_MOUNTS = ("modules", "deploy/recharge-core")
 LAUNCHERS = ("run-app", "app-entry.mjs", "check-app.mjs")
