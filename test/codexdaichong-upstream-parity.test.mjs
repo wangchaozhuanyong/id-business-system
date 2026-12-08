@@ -31,7 +31,7 @@ before(async () => {
   beforeApproval = join(fixture, 'before-payment-approval');
   await mkdir(beforeApproval);
   for (const name of ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js',
-    'payment-retry.js', 'stripe-payment.js', 'chatgpt.js', 'pricing-checkout.js'])
+    'payment-retry.js', 'stripe-payment.js', 'chatgpt.js', 'pricing-checkout.js', 'plan-registry.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
   // prepared 已含全部补丁；从链尾往前逆向，才能得到各批次的输入。
   const proPlanNamePatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/pro-plan-name/upstream-pro-plan-name.patch', import.meta.url));
