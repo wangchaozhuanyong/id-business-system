@@ -537,6 +537,7 @@ export async function verifyCodexdaichongSource(directory) {
   const proPlanName = await approvedProPlanName();
   const addrFast = await approvedAddrFast(fastCheckout);
   const sessionTiming = await approvedSessionTiming(sessionRefresh);
+  const cardTab = await approvedCardTab(addrFast);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
