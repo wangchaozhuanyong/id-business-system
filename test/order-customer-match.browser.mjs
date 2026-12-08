@@ -294,47 +294,69 @@ test('四个录单入口匹配客户和历史账号，随单建档未提交不�
       assert.equal(write.data.orders[0].customerPhone, saved.phone);
       assert.equal(await name.inputValue(), '');
       if (slug === 'claude') {
+        const submitAndWait = async () => {
+          const savedResponse = page.waitForResponse(response => response.request().method() === 'PUT' &&
+            new URL(response.url()).pathname === '/api/local/commerce' && response.ok());
+          await submit.click();
+          await savedResponse;
+          await page.waitForFunction(() => document.querySelector('#commerce-customerName')?.value === '');
+          await success();
+        };
         await fillOrder();
         const count = writes.length;
         await submit.click();
         assert.equal(writes.length, count, '客户姓名必填');
-        await name.fill('待补联系方式的客户');
+        await form.locator('#commerce-customerName-error').getByText('请填写客户姓名').waitFor();
+        await name.fill('无联系方式的淘宝客户');
         await email.fill('customer-contact@example.test');
         assert.equal(await prefix.locator('option:checked').innerText(), '+86');
         await phonePrefix.selectOption('60');
         assert.equal(await phone.inputValue(), '');
-        await submit.click();
-        await form.locator('#commerce-wechat-error').getByText(/至少填写一种联系方式/).waitFor();
-        assert.equal(writes.length, count, '只填姓名和两个区号时不保存');
-        await form.locator('#commerce-qq').fill('54321');
+        await status.getByText(/提交订单时将新增客户/).waitFor();
         assert.equal(await form.locator('#commerce-wechat-error').isVisible(), false);
-        const savedResponse = page.waitForResponse(response => response.request().method() === 'PUT' &&
-          new URL(response.url()).pathname === '/api/local/commerce' && response.ok());
-        await submit.click();
-        await savedResponse;
-        await success();
+        await submitAndWait();
+        const noContact = fixture.commerce.data.customers.find(customer => customer.name === '无联系方式的淘宝客户');
+        assert.ok(noContact, '只填姓名且无联系方式时应随单新建客户');
+        assert.equal(noContact.wechat || '', '');
+        assert.equal(noContact.qq || '', '');
+        assert.equal(noContact.telegram || '', '');
+        assert.equal(noContact.phone || '', '', '只选择电话区号不产生号码');
+        assert.equal(noContact.whatsapp || '', '', '只显示默认区号不产生号码');
+        assert.equal(fixture.commerce.data.orders[0].customerId, noContact.id);
+
+        await name.fill('待补联系方式的客户');
+        await form.locator('#commerce-qq').fill('54321');
+        await fillOrder();
+        await email.fill('qq-contact@example.test');
+        await submitAndWait();
         const qqOnly = fixture.commerce.data.customers.find(customer => customer.name === '待补联系方式的客户');
         assert.equal(qqOnly.qq, '54321');
-        assert.equal(qqOnly.phone || '', '', '只选择电话区号不产生号码');
-        assert.equal(qqOnly.whatsapp || '', '', '只显示默认区号不产生号码');
         assert.equal(fixture.commerce.data.orders[0].customerId, qqOnly.id);
 
         await name.fill('微信未登记');
         await choose('incomplete').click();
         await fillOrder();
         await email.fill('incomplete-contact@example.test');
-        await submit.click();
-        await form.locator('#commerce-wechat-error').getByText(/至少填写一种联系方式/).waitFor();
-        assert.equal(writes.length, count + 1, '已选档案没有联系方式也需要补填');
+        await submitAndWait();
+        assert.equal(fixture.commerce.data.orders[0].customerId, 'incomplete', '已有无联系方式档案可直接提交订单');
+
+        await name.fill('微信未登记');
+        await form.locator('[data-action="commerce-order-customer-new"]').click();
+        await status.getByText(/提交订单时将新增客户/).waitFor();
+        await fillOrder();
+        await email.fill('same-name-no-contact@example.test');
+        await submitAndWait();
+        assert.equal(fixture.commerce.data.customers.filter(customer => customer.name === '微信未登记').length, 2,
+          '无联系方式时也可另建同名客户');
 
         await name.fill('合成老客户');
         await choose('known').click();
         assert.equal(await wechat.inputValue(), 'known_wechat');
         assert.equal(await form.locator('#commerce-wechat-error').isVisible(), false);
+        await fillOrder();
         await email.fill('matched-contact@example.test');
-        await submit.click();
-        await success();
-        assert.equal(writes.length, count + 2);
+        await submitAndWait();
+        assert.equal(writes.length, count + 5);
         assert.equal(fixture.commerce.data.orders[0].customerId, 'known', '按姓名匹配后带出的联系方式计入');
       }
       if (slug === 'grok') {
