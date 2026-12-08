@@ -84,10 +84,22 @@ export function checkInventoryHistory(previous, next, { trustedAccountLifecycle 
           return 'Claude 历史账号当前不可提取';
       }
       if (row?.health === 'sold' && original?.health !== 'sold') {
-        if (key !== 'mailboxes' || !['google', 'microsoft', 'relay'].includes(row.type))
-          return '只有邮箱管理中的邮箱可以标记为已出售';
+        if ((original?.health || 'normal') === 'dead')
+          return '死号资料不可出售，请先恢复资料后再核对';
         if (useState(original) === 'claimed')
-          return '已提取待使用的邮箱不可出售，请先归还或完成当前领用批次';
+          return '已提取待使用的资料不可出售，请先归还或完成当前领用批次';
+        if (key === 'mailboxes') {
+          if (!['google', 'microsoft', 'relay'].includes(row.type))
+            return '只有邮箱管理中的邮箱可以标记为已出售';
+        } else {
+          const email = String(row.email || '').trim().toLowerCase();
+          const packaged = list(next.mailboxes).some(mailbox => mailbox?.health === 'sold' &&
+            ((row.soldWithMailboxId && mailbox.id === row.soldWithMailboxId) ||
+              (row.sourceMailboxId && mailbox.id === row.sourceMailboxId) ||
+              (email && String(mailbox.email || '').trim().toLowerCase() === email)));
+          if (!packaged)
+            return '账号不可单独出售，请从关联邮箱执行强制出售';
+        }
       }
       for (const field of ['accountLifecycle', 'accountLifecycleEvents']) {
         if (!trustedAccountLifecycle && !isDeepStrictEqual(original?.[field], row?.[field]))

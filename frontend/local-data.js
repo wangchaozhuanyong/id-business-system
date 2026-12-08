@@ -411,11 +411,11 @@
       deferredDeadline = false;
       void read(true);
     }
-    function clear({ keepDisplay = false } = {}) {
+    function clear({ keepDisplay = false, keepCache = false } = {}) {
       active?.controller?.abort();
       active?.progress?.finish();
       window.clearTimeout(timer);
-      queries.discard(scope);
+      if (!keepCache) queries.discard(scope);
       active = undefined;
       if (!keepDisplay) displayed = undefined;
       deferredDeadline = false;
@@ -428,9 +428,9 @@
       }
       const key = queryKey(input);
       if (key !== active?.key) {
-        const sameList = active?.input.product === input.product && active?.input.type === input.type &&
-          active?.input.tab === input.tab;
-        clear({ keepDisplay: sameList });
+        const sameModule = active && active.input.product === input.product && active.input.type === input.type;
+        const sameList = sameModule && active.input.tab === input.tab;
+        clear({ keepDisplay: sameList, keepCache: Boolean(sameModule) });
         active = { key, input };
       }
       return active;

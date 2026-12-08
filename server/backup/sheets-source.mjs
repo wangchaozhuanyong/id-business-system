@@ -8,7 +8,7 @@ import { managedMailboxDomain, mailboxPoolMetadata } from '../tools/mailbox-pool
 const platforms = { google: 'Google', apple: 'Apple', microsoft: 'Microsoft', gpt: 'GPT',
   claude: 'Claude', relay: 'Apple 隐藏邮箱' };
 const use = { available: '未使用', claimed: '已提取待使用', used: '已实际使用' };
-const health = { dead: '死号', unlocking: '解封中', normal: '正常' };
+const health = { dead: '死号', unlocking: '解封中', sold: '已出售', normal: '正常' };
 const yesNo = (value) => value === true ? '是' : value === false ? '否' : '';
 const tags = (value) => Array.isArray(value) ? value.filter(item => typeof item === 'string').join('、') : '';
 const platform = (row) => platforms[row.type ?? row.provider] ?? row.type ?? row.provider;

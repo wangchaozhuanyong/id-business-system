@@ -1345,7 +1345,7 @@ export function createLocalBusinessStore(databasePath) {
     const snapshot = readDocument('inventory');
     const message = archiveRestoreProblem(entry, snapshot.data, ...archiveDependencies());
     if (message) return { status: 'unavailable', record, message, archiveReason: entry.reason };
-    const health = ({ dead: '死号', unlocking: '解封中', normal: '正常' })[entry.asset.health || 'normal'] ||
+    const health = ({ dead: '死号', unlocking: '解封中', sold: '已出售', normal: '正常' })[entry.asset.health || 'normal'] ||
       entry.asset.health || '待核对';
     return { status: 'available', record, version: snapshot.version, restoreInventory: true, archiveReason: entry.reason,
       changes: [{ label: '库存位置', current: '已归档', restore: '原库存' },
