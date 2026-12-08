@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   inventoryCanExtract, inventoryHealthTime, inventoryListTime, inventoryMatches, mailHealth
 } from '../modules/inventory/list.mjs';
-import { readInventoryPage } from '../server/business-lists.mjs';
+import { businessListQuery, readInventoryPage } from '../server/business-lists.mjs';
 import { checkInventoryHistory } from '../server/inventory-history.mjs';
 import { captureInventoryHealthRecovery, prepareInventoryHealthRecovery } from '../server/inventory-health-recovery.mjs';
 import { checkInventoryEntryFields } from '../server/inventory-entry-fields.mjs';
@@ -34,27 +34,57 @@ test('已出售邮箱在列表规则、计数与筛选中归入已出售表格�
     createdAt: '2026-12-02 10:00'
   };
 
+  const usedSoldGoogle = {
+    ...soldGoogle,
+    id: 'mail-sold-used-1',
+    email: 'usedsold@gmail.com',
+    inventoryState: 'used'
+  };
+  const deadUsedGoogle = {
+    ...soldGoogle,
+    id: 'mail-dead-used-1',
+    email: 'deadused@gmail.com',
+    health: 'dead',
+    inventoryState: 'used'
+  };
+  const normalUsedGoogle = {
+    ...normalGoogle,
+    id: 'mail-used-ok-1',
+    email: 'usedok@gmail.com',
+    inventoryState: 'used'
+  };
+
   assert.equal(mailHealth(soldGoogle), '已出售');
   assert.equal(inventoryHealthTime(soldGoogle), '2026-12-07 15:00');
   assert.equal(inventoryListTime(soldGoogle, 'sold')[0], '2026-12-07 15:00');
   assert.equal(inventoryCanExtract(soldGoogle, { at: Date.now() }), false);
   assert.equal(inventoryCanExtract(normalGoogle, { at: Date.now() }), true);
 
+  // 已出售和死号从「全部」「已使用」移出，只在各自页签显示
   assert.equal(inventoryMatches(soldGoogle, { tab: 'sold' }, { mail: true }), true);
-  assert.equal(inventoryMatches(soldGoogle, { tab: 'all' }, { mail: true }), true);
+  assert.equal(inventoryMatches(soldGoogle, { tab: 'all' }, { mail: true }), false);
+  assert.equal(inventoryMatches(usedSoldGoogle, { tab: 'used' }, { mail: true }), false);
+  assert.equal(inventoryMatches(deadUsedGoogle, { tab: 'used' }, { mail: true }), false);
+  assert.equal(inventoryMatches(deadUsedGoogle, { tab: 'all' }, { mail: true }), false);
+  assert.equal(inventoryMatches(deadUsedGoogle, { tab: 'dead' }, { mail: true }), true);
+  assert.equal(inventoryMatches(normalUsedGoogle, { tab: 'used' }, { mail: true }), true);
   assert.equal(inventoryMatches(soldGoogle, { tab: 'available' }, { mail: true }), false);
   assert.equal(inventoryMatches(soldGoogle, { tab: 'sold', status: '已出售' }, { mail: true }), true);
 
+  assert.ok(businessListQuery('inventory/page', { type: 'google', page: 1, pageSize: 20, tab: 'sold' }));
+
   const page = readInventoryPage(
     { type: 'google', tab: 'sold', page: 1, pageSize: 20 },
-    { version: 1, data: { mailboxes: [soldGoogle, normalGoogle], accounts: [], batches: [], registrationRecords: [] } },
+    { version: 1, data: { mailboxes: [soldGoogle, usedSoldGoogle, deadUsedGoogle, normalGoogle, normalUsedGoogle], accounts: [], batches: [], registrationRecords: [] } },
     { orders: [] }
   );
-  assert.equal(page.counts.sold, 1);
+  assert.equal(page.counts.sold, 2);
+  assert.equal(page.counts.dead, 1);
+  assert.equal(page.counts.used, 1);
   assert.equal(page.counts.available, 1);
+  assert.equal(page.stockTotal, 2);
   assert.equal(page.available, 1);
-  assert.equal(page.rows.length, 1);
-  assert.equal(page.rows[0].id, 'mail-sold-1');
+  assert.equal(page.rows.length, 2);
 });
 
 test('已出售邮箱不可再被提取、不可用已提取/已使用邮箱出售，且支持状态撤回', () => {
@@ -83,11 +113,31 @@ test('已出售邮箱不可再被提取、不可用已提取/已使用邮箱出�
   assert.match(sellClaimedError, /不可出售/);
 
   const usedMailbox = { ...soldMailbox, health: 'normal', inventoryState: 'used', used: true, version: 1, inventoryHistory: [] };
+  const linkedAccount = { id: 'acc-pack-1', type: 'claude', email: 'sold@gmail.com', sourceMailboxId: 'mail-1', health: 'normal', inventoryState: 'used', used: true, version: 1, inventoryHistory: [] };
   const sellUsedError = checkInventoryHistory(
-    { mailboxes: [usedMailbox], accounts: [], batches: [] },
-    { mailboxes: [{ ...usedMailbox, health: 'sold' }], accounts: [], batches: [] }
+    { mailboxes: [usedMailbox], accounts: [linkedAccount], batches: [] },
+    {
+      mailboxes: [{ ...usedMailbox, health: 'sold' }],
+      accounts: [{ ...linkedAccount, health: 'sold', soldWithMailboxId: 'mail-1' }],
+      batches: []
+    }
   );
   assert.equal(sellUsedError, undefined);
+
+  // 死号不可出售；单独出售账号不可行；已出售可恢复回正常库存
+  const deadMailbox = { ...soldMailbox, health: 'dead', version: 1, inventoryHistory: [] };
+  assert.match(checkInventoryHistory(
+    { mailboxes: [deadMailbox], accounts: [], batches: [] },
+    { mailboxes: [{ ...deadMailbox, health: 'sold' }], accounts: [], batches: [] }
+  ), /死号/);
+  assert.match(checkInventoryHistory(
+    { mailboxes: [], accounts: [linkedAccount], batches: [] },
+    { mailboxes: [], accounts: [{ ...linkedAccount, health: 'sold' }], batches: [] }
+  ), /关联邮箱/);
+  assert.equal(checkInventoryHistory(
+    { mailboxes: [soldMailbox], accounts: [{ ...linkedAccount, health: 'sold', soldWithMailboxId: 'mail-1' }], batches: [] },
+    { mailboxes: [{ ...soldMailbox, health: 'normal' }], accounts: [{ ...linkedAccount, health: 'normal' }], batches: [] }
+  ), undefined);
 
   const beforeDoc = { mailboxes: [{ ...soldMailbox, health: 'normal', version: 1, inventoryHistory: [] }], accounts: [] };
   const afterDoc = { mailboxes: [soldMailbox], accounts: [] };

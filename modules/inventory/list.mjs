@@ -134,8 +134,11 @@ export function inventoryCanExtract(asset, { review, pendingDelivery, agingHours
 
 export function inventoryMatches(asset, { tab, query, country, status, usage }, { mail, platformLabel }) {
   const state = mail ? mailUse(asset) : displayInventoryState(asset);
-  const inTab = tab === 'all' || (['dead', 'unlocking', 'sold'].includes(tab)
-    ? asset.health === tab : (tab === 'used' || asset.health === 'normal') && state === tab);
+  const inTab = tab === 'all'
+    ? !['dead', 'sold'].includes(asset.health)
+    : ['dead', 'unlocking', 'sold'].includes(tab)
+      ? asset.health === tab
+      : asset.health === 'normal' && state === tab;
   if (!inTab || (country && asset.country !== country) ||
       (status && (mail ? mailHealth(asset) : asset.status) !== status) ||
       (mail && usage && state !== usage)) return false;

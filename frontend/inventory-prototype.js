@@ -1235,10 +1235,10 @@
     const counts = paged ? result?.counts || {} : {
       available: assets.filter(asset => useState(asset) === 'available' && asset.health === 'normal').length,
       claimed: assets.filter(asset => useState(asset) === 'claimed' && asset.health === 'normal').length,
-      used: assets.filter(asset => useState(asset) === 'used').length,
+      used: assets.filter(asset => useState(asset) === 'used' && asset.health === 'normal').length,
       dead: assets.filter((asset) => asset.health === 'dead').length,
       unlocking: assets.filter((asset) => asset.health === 'unlocking').length,
-      ...(kind === 'mail' && { sold: assets.filter((asset) => asset.health === 'sold').length })
+      sold: assets.filter((asset) => asset.health === 'sold').length
     };
     const title = typeLabel(type);
     const pendingArchives = unresolvedArchives(type).length;
@@ -1474,10 +1474,10 @@
           actions: error ? button('重试', 'inventory-reload') : ''
         }) + pageControls
         : table(columns, pageRows(rows, asset => inventoryListTime(asset, v.tab)), 'inventory-module-assets', `${title}库存`) + pagination(rows.length);
-      body = `<div class="toolbar list-filters list-filter-toolbar"><div class="toolbar-left"><div class="search-field">${icon('search')}<input data-auto-search id="inventory-list-query" aria-label="搜索库存资料" maxlength="500" placeholder="${microsoft ? '搜索邮箱、辅助邮箱或备注' : '搜索账号、备注或用途'}" value="${esc(v.query)}" /></div><div class="list-filter-fields"><select id="inventory-country" aria-label="筛选国家">${options(choicesWithCurrent([['', '全部国家'], ...countries], v.country), v.country)}</select><select id="inventory-status" aria-label="筛选${kind === 'mail' ? '邮箱' : '账号'}状态">${options([['', '全部状态'], '正常', '冻结', '封控中', ...(kind === 'mail' ? ['死号', '解封中', '已出售'] : [])], v.status)}</select>${kind === 'mail' ?
+      body = `<div class="toolbar list-filters list-filter-toolbar"><div class="toolbar-left"><div class="search-field">${icon('search')}<input data-auto-search id="inventory-list-query" aria-label="搜索库存资料" maxlength="500" placeholder="${microsoft ? '搜索邮箱、辅助邮箱或备注' : '搜索账号、备注或用途'}" value="${esc(v.query)}" /></div><div class="list-filter-fields"><select id="inventory-country" aria-label="筛选国家">${options(choicesWithCurrent([['', '全部国家'], ...countries], v.country), v.country)}</select><select id="inventory-status" aria-label="筛选${kind === 'mail' ? '邮箱' : '账号'}状态">${options([['', '全部状态'], '正常', '冻结', '封控中', ...(kind === 'mail' ? ['死号', '解封中', '已出售'] : stockType(type) ? ['已出售'] : [])], v.status)}</select>${kind === 'mail' ?
         `<select id="inventory-usage-filter" aria-label="筛选使用状态">${options([['', '全部使用状态'], ...Object.entries(mailUseLabels)], v.usage)}</select>` : ''}</div></div><div class="toolbar-right">${googleDelivery ? (delivery.pendingResetButton?.('google') || '') + button('批量重置', 'inventory-google-batch', '', 'refresh', deliverySnapshot ? '' : 'disabled') : ''}${button('列设置', 'column-settings', '', 'columns', `data-table-id="${esc(title)}库存"`)}${microsoft ? '' : button('提取与归还', 'inventory-center', '', 'return')}${button(microsoft ? '复制邮箱地址' : type === 'google' ? '复制所选邮箱及密码' : '复制所选', 'inventory-copy-selected', '', 'copy', selection.size ? '' : 'disabled')}${!microsoft && v.tab === 'claimed' ? button('归还所选', 'inventory-return-selected', '', 'return', selection.size ? '' : 'disabled') : ''}</div></div>${googleDelivery && googlePoolError ? `<p class="inline-notice warning" role="status">${esc(googlePoolError)} ${button('重试', 'inventory-google-refresh')}</p>` : ''}${list}`;
     }
-    const stockTotal = paged ? result?.stockTotal : assets.length;
+    const stockTotal = paged ? result?.stockTotal : assets.filter(asset => !['dead', 'sold'].includes(asset.health)).length;
     const tabItems = [
       ...(kind === 'mail' ? [['all', '全部', stockTotal]] : []),
       ['available', ['google', 'microsoft'].includes(type) ? '未使用' : usesAccountLocation(type) ? '可用库存' : '库存', counts.available],
@@ -1485,7 +1485,7 @@
       ['used', '已使用', counts.used],
       ['dead', '死号', counts.dead],
       ['unlocking', '解封中', counts.unlocking],
-      ...(kind === 'mail' ? [['sold', '已出售', counts.sold]] : []),
+      ...((kind === 'mail' || stockType(type)) ? [['sold', '已出售', counts.sold]] : []),
       ['imports', '导入记录', '']
     ];
     const tabs = tabItems.map(([id, label, count]) => `<button class="tab ${v.tab === id ? 'active' : ''}" role="tab" aria-selected="${v.tab === id}" data-action="inventory-tab" data-tab="${id}">${label}${count !== undefined && count !== '' ? `<span class="tab-count">${count}</span>` : ''}</button>`).join('');
@@ -2411,9 +2411,137 @@
       .filter(([key]) => !known.has(key) && (key === 'apple' || !hasAi) &&
         (asset.type !== 'microsoft' || key !== 'gemini'));
   }
+  function isUsedMailbox(asset) {
+    return Boolean(asset && mailboxType(asset.type) &&
+      (asset.inventoryState === 'used' || (asset.type === 'microsoft' && asset.mailboxUsage === 'used') ||
+        (asset.usageLinks || []).length));
+  }
   function canSellMailbox(asset) {
     return Boolean(asset && mailboxType(asset.type) && asset.health === 'normal' &&
       asset.inventoryState !== 'claimed');
+  }
+  function linkedAccountsForMailbox(asset) {
+    if (!asset) return [];
+    const email = String(asset.email || '').trim().toLowerCase();
+    const linkedIds = new Set((asset.usageLinks || []).map(link => link?.accountId).filter(Boolean));
+    return collection('account').filter(row => stockType(row?.type) &&
+      (row.sourceMailboxId === asset.id || linkedIds.has(row.id) ||
+        (email && String(row.email || '').trim().toLowerCase() === email &&
+          row.source !== '客户提供' && !['客户自有', 'customer'].includes(row.accountSource))));
+  }
+  async function openMailboxForceSale(asset) {
+    if (!asset || !canSellMailbox(asset)) return;
+    if (localData && api.modules.commerce?.appleFundingData && !api.modules.commerce.appleFundingData().ready)
+      await api.modules.commerce.refreshAppleFundingData?.();
+    const fresh = assetById(asset.id);
+    if (!fresh || !canSellMailbox(fresh)) return;
+    const linkedAccounts = linkedAccountsForMailbox(fresh);
+    const platforms = registeredPlatforms(fresh, readInventoryIndex());
+    const funding = api.modules.commerce?.appleFundingData?.({ includeSubscriptions: true });
+    const subscriptions = funding?.subscriptions || [];
+    const email = String(fresh.email || '').trim().toLowerCase();
+    const accountIds = new Set(linkedAccounts.map(row => row.id));
+    const relatedSubs = subscriptions.filter(sub =>
+      (sub.order?.accountId && accountIds.has(sub.order.accountId)) ||
+      (email && String(sub.account || '').trim().toLowerCase() === email &&
+        !['客户自有', 'customer'].includes(sub.order?.accountSource)));
+    const activeSubs = relatedSubs.filter(sub => !['expired', 'ended'].includes(sub.status) &&
+      !sub.order?.cancelled && !sub.order?.subscriptionEnded);
+    const subRows = (account) => relatedSubs.filter(sub =>
+      sub.order?.accountId === account.id ||
+      (email && String(sub.account || '').trim().toLowerCase() === email &&
+        registrationProduct(sub.order?.product) === account.type));
+    const accountItems = linkedAccounts.map(row => {
+      const subs = subRows(row);
+      const subText = subs.length
+        ? subs.map(sub => {
+            const customer = funding?.customer?.(sub.order)?.name || sub.order?.customerId || '未知客户';
+            const active = !['expired', 'ended'].includes(sub.status) && !sub.order?.cancelled && !sub.order?.subscriptionEnded;
+            return `${active ? '进行中订阅' : '历史订阅'}（${customer} · ${sub.order?.plan || '未记录套餐'} · 到期 ${sub.expiry || '未记录'}）`;
+          }).join('；')
+        : '无关联订阅';
+      const stateText = row.health === 'dead' ? '死号' : row.health === 'sold' ? '已出售'
+        : { available: '可用库存', claimed: '已提取', used: '已使用' }[displayInventoryState(row)] || '正常';
+      return `<li><strong>${esc(typeLabel(row.type))} · ${esc(displayIdentity(row))}</strong><p>账号状态：${esc(stateText)} ｜ 订阅情况：${esc(subText)}</p></li>`;
+    }).join('');
+    const platformText = platforms.length ? platforms.map(([, label]) => label).join('、') : '未登记具体平台';
+    const key = `inventory-force-sale:${fresh.id}`;
+    const saved = draft(key);
+    showDrawer(
+      '已使用邮箱强制出售核对',
+      '该邮箱已使用，正常情况不可出售。如确需打包出售，请核对以下已注册账号与订阅情况。',
+      `<form id="inventory-force-sale-form" data-inventory-draft="${esc(key)}" novalidate>
+        <input type="hidden" name="inventory-force-sale-id" value="${esc(fresh.id)}" />
+        <input type="hidden" name="inventory-force-sale-version" value="${esc(fresh.version)}" />
+        <div class="inline-notice ${activeSubs.length ? 'danger' : 'warning'}" role="status">${
+          activeSubs.length
+            ? `警告：检测到 ${activeSubs.length} 笔进行中的有效订阅！强制出售后，邮箱及关联未死号订阅账号将一并移入「已出售」，不可再用于提取、下单或续费。`
+            : '提示：该邮箱已使用（已注册：' + esc(platformText) + '）。强制出售后，邮箱及下方关联未死号账号将一并移入「已出售」。'
+        }</div>
+        <div class="property-list">
+          <div class="property-row"><span>邮箱账号</span><strong>${esc(fresh.email)}</strong></div>
+          <div class="property-row"><span>已登记注册平台</span><strong>${esc(platformText)}</strong></div>
+        </div>
+        <section class="form-section"><h3>关联账号及订阅情况</h3>${
+          accountItems ? `<ul class="timeline-list">${accountItems}</ul>`
+            : '<p class="footnote">账号管理中暂未录入关联账号（仅存在邮箱使用/注册记录）。</p>'
+        }</section>
+        ${linkedAccounts.some(row => row.inventoryState === 'claimed')
+          ? '<p class="inline-notice warning">部分关联账号当前处于「已提取待使用」，请先归还后再打包出售。</p>' : ''}
+        <div class="form-grid">
+          ${wide('强制出售备注（选填）', 'inventory-force-sale-reason',
+            input('inventory-force-sale-reason', saved['inventory-force-sale-reason'] || '', 'maxlength="200" placeholder="例如：客户整号买断，已核对订阅"'))}
+          <div class="field field-wide">
+            <label class="checkbox-label"><input type="checkbox" id="inventory-force-sale-confirm" name="inventory-force-sale-confirm" ${saved['inventory-force-sale-confirm'] ? 'checked' : ''} /> 我已核对以上注册账号与订阅情况，个人判定可以强制打包出售</label>
+            <p class="field-error" id="inventory-force-sale-confirm-error"></p>
+          </div>
+        </div>
+      </form>`,
+      button('取消', 'inventory-close') + '<button type="submit" class="button danger" form="inventory-force-sale-form">确认强制出售</button>',
+      key
+    );
+  }
+  function submitMailboxForceSale(form) {
+    const d = api.readForm(form);
+    const id = d['inventory-force-sale-id'];
+    const asset = assetById(id);
+    if (!asset || !canSellMailbox(asset) || Number(d['inventory-force-sale-version']) !== asset.version) {
+      api.notify('邮箱资料已变化，请重新打开核对');
+      return;
+    }
+    if (!d['inventory-force-sale-confirm']) {
+      api.setError('inventory-force-sale-confirm', '请先勾选确认您已核对关联账号及订阅情况', form);
+      return;
+    }
+    api.setError('inventory-force-sale-confirm', '');
+    const linked = linkedAccountsForMailbox(asset).filter(row => row.health !== 'dead' && row.health !== 'sold');
+    if (linked.some(row => row.inventoryState === 'claimed')) {
+      api.notify('关联账号中存在「已提取待使用」记录，请先归还后再强制出售');
+      return;
+    }
+    const reason = String(d['inventory-force-sale-reason'] || '').trim();
+    const now = inventoryNow();
+    confirmInventoryChange(
+      '确认强制打包出售',
+      `确认将 ${asset.email}${linked.length ? ` 及关联的 ${linked.length} 个订阅账号` : ''} 一并标记为已出售？出售后均移入「已出售」表格，可按需恢复。`,
+      () => {
+        asset.health = 'sold';
+        asset.healthChangedAt = now;
+        log(asset, '健康状态变化', 'sold');
+        if (reason) asset.inventoryHistory.at(-1).reason = reason;
+        for (const account of linked) {
+          account.health = 'sold';
+          account.healthChangedAt = now;
+          account.soldWithMailboxId = asset.id;
+          log(account, '健康状态变化', 'sold');
+          account.inventoryHistory.at(-1).reason = reason || `随邮箱 ${asset.email} 打包出售`;
+        }
+        return () => {
+          finishDrawer(form.dataset.inventoryDraft);
+          api.render();
+        };
+      }
+    );
   }
   function mailboxPlatformButton(asset) {
     return mailboxType(asset?.type) && asset.health !== 'sold' && mailUse(asset) === 'used' &&
@@ -5031,17 +5159,34 @@
     } else if (action === 'inventory-health') {
       const asset = assetById(id),
         health = node.dataset.health;
-      if (health === 'sold' && !canSellMailbox(asset)) {
-        api.notify('已提取待使用的邮箱不可出售，请先归还或完成当前领用批次');
-        return true;
+      if (health === 'sold') {
+        if (!canSellMailbox(asset)) {
+          api.notify('已提取待使用的邮箱不可出售，请先归还或完成当前领用批次');
+          return true;
+        }
+        if (isUsedMailbox(asset)) {
+          void openMailboxForceSale(asset);
+          return true;
+        }
       }
+      const packaged = health === 'normal' && asset?.health === 'sold' && mailboxType(asset.type)
+        ? collection('account').filter(row => row.health === 'sold' &&
+            (row.soldWithMailboxId === asset.id || row.sourceMailboxId === asset.id))
+        : [];
       confirmInventoryChange(
         health === 'sold' ? '确认出售邮箱' : '确认账号状态变化',
-        `${displayIdentity(asset)}：${health === 'dead' ? '移入死号' : health === 'unlocking' ? '移入解封中' : health === 'sold' ? '标记为已出售并移入已出售表格（出售后不可再用于提取、注册或订阅账号）' : '恢复正常资料视图'}。已使用关联及历史保持不变。`,
+        `${displayIdentity(asset)}：${health === 'dead' ? '移入死号' : health === 'unlocking' ? '移入解封中' : health === 'sold' ? '标记为已出售并移入已出售表格（出售后不可再用于提取、注册或订阅账号）' : packaged.length ? `恢复正常资料视图（随同打包出售的 ${packaged.length} 个关联账号也将一并恢复）` : '恢复正常资料视图'}。已使用关联及历史保持不变。`,
         () => {
+          const now = inventoryNow();
           asset.health = health;
-          asset.healthChangedAt = inventoryNow();
+          asset.healthChangedAt = now;
           log(asset, '健康状态变化', health);
+          for (const account of packaged) {
+            account.health = 'normal';
+            account.healthChangedAt = now;
+            delete account.soldWithMailboxId;
+            log(account, '健康状态变化', 'normal');
+          }
           return () => {
             finishDrawer();
             api.render();
@@ -5252,6 +5397,7 @@
     else if (form.id === 'inventory-return-form') submitReturn(form);
     else if (form.id === 'inventory-use-form') submitUse(form);
     else if (form.id === 'inventory-mailbox-platform-form') submitMailboxPlatform(form);
+    else if (form.id === 'inventory-force-sale-form') submitMailboxForceSale(form);
     else if (form.id === 'inventory-asset-form') saveAsset(form);
     else if (form.id === 'inventory-apple-health-form') {
       const d = api.readForm(form), asset = assetById(d['inventory-apple-health-id']);

@@ -19,7 +19,7 @@ export const inventoryPageDomain = 'inventory/page';
 export const ordersPageRoles = ['super', 'admin', 'finance', 'employee'];
 const productTypes = ['GPT', 'Claude', 'Gemini', 'Grok'];
 const orderTabs = ['all', 'pending', 'refunded', 'cancelled'];
-const inventoryTabs = ['all', 'available', 'claimed', 'used', 'dead', 'unlocking', 'imports'];
+const inventoryTabs = ['all', 'available', 'claimed', 'used', 'dead', 'unlocking', 'sold', 'imports'];
 const orderFields = ['id', 'version', 'orderNo', 'product', 'plan', 'status', 'cancelled', 'draft', 'businessType', 'source',
   'customerId', 'ownerId', 'owner', 'rechargeOwnerId', 'createdById', 'createdBy', 'createdAt', 'updatedAt', 'updatedBy',
   'updatedById', 'start', 'expiry', 'entitlementStatus', 'payment', 'paymentId', 'saleAmount', 'saleCurrency', 'paidAmount',
@@ -171,14 +171,15 @@ export function readInventoryPage(params, snapshot, commerce, at = Date.now()) {
     order.entitlementStatus !== 'active').map(row => row.accountId)) : new Set();
   const usage = byKey(list(data?.batches).flatMap(batch => list(batch.items)), 'id');
   const mailboxes = params.type === 'microsoft' ? byKey(list(data?.mailboxes), 'id') : new Map();
-  const counts = { available: 0, claimed: 0, used: 0, dead: 0, unlocking: 0, ...(mail && { sold: 0 }) };
-  let available = 0, history = false, refreshAt = Infinity;
+  const counts = { available: 0, claimed: 0, used: 0, dead: 0, unlocking: 0, sold: 0 };
+  let available = 0, stockTotal = 0, history = false, refreshAt = Infinity;
   const rows = [];
   for (const record of records) {
     const asset = normalizeInventoryAsset({ ...record });
     const state = mail ? mailUse(asset) : displayInventoryState(asset);
-    if (state === 'used' || (asset.health === 'normal' && ['available', 'claimed'].includes(state))) counts[state]++;
-    if (['dead', 'unlocking'].includes(asset.health) || (mail && asset.health === 'sold')) counts[asset.health]++;
+    if (!['dead', 'sold'].includes(asset.health)) stockTotal++;
+    if (asset.health === 'normal' && ['available', 'claimed', 'used'].includes(state)) counts[state]++;
+    if (['dead', 'unlocking', 'sold'].includes(asset.health)) counts[asset.health]++;
     const issue = review.get(asset.id), summary = lifecycle.get(asset.id);
     if (inventoryCanExtract(asset, { review: issue, at, agingHours: settings.hours ?? 72,
       pendingDelivery: personal && (pending.has(asset.id) || summary?.label === '已保留待核对') })) available++;
@@ -218,7 +219,7 @@ export function readInventoryPage(params, snapshot, commerce, at = Date.now()) {
   });
   const hasReview = [list(data?.mailboxes), list(data?.accounts)]
     .some(rows => rows.some(row => row.type !== 'relay' && review.has(row.id)));
-  return { ...page, version, counts, stockTotal: records.length, available: params.type === 'microsoft' ? counts.available : available,
+  return { ...page, version, counts, stockTotal, available: params.type === 'microsoft' ? counts.available : available,
     countries: settings.countries, agingHours: settings.hours ?? 72, history, hasReview,
     ...(Number.isFinite(refreshAt) && { refreshAt }) };
 }
