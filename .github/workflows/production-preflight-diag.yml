@@ -2,6 +2,11 @@ name: Production Preflight Diagnose
 
 on:
   workflow_dispatch:
+    inputs:
+      recover_sha:
+        description: 'Optional 40-char SHA to run recover_core_release.py instead of diag'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -33,4 +38,11 @@ jobs:
               {"Effect":"Allow","Action":["ssm:GetCommandInvocation","ssm:ListCommands"],"Resource":"*"}
             ]}
       - name: Reproduce the preflight checks
-        run: python3 -B deploy/website/preflight_diag.py
+        env:
+          RECOVER_SHA: ${{ github.event.inputs.recover_sha }}
+        run: |
+          if [ -n "$RECOVER_SHA" ]; then
+            python3 -B deploy/website/recover_core_release.py "$RECOVER_SHA"
+          else
+            python3 -B deploy/website/preflight_diag.py
+          fi
