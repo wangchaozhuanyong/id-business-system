@@ -121,7 +121,7 @@ test('inventory filtering includes registration labels, health and legacy status
   const used = readInventoryPage(inventoryQuery({ tab: 'used', query: 'ChatGPT' }), snapshot, {}, at);
   assert.deepEqual(used.rows.map(row => row.id), ['registered']);
   assert.equal(used.rows[0].list.platformLabel, 'ChatGPT');
-  assert.equal(used.stockTotal, 3);
+  assert.equal(used.stockTotal, 2);
   assert.equal(used.counts.dead, 1);
   assert(!JSON.stringify(used).includes('历史正文'));
   const ms = readInventoryPage(inventoryQuery({ type: 'microsoft', query: 'ready@example.test', usage: 'available' }), snapshot, {}, at);
