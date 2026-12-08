@@ -11,6 +11,44 @@ const uuid = /^[a-f0-9-]{36}$/;
 const digest = /^[a-f0-9]{64}$/;
 const driveId = /^[A-Za-z0-9_-]{10,200}$/;
 
+export const DEFAULT_MIN_INTERVAL_MS = 10 * 60 * 1000;
+export const DEFAULT_RETENTION = Object.freeze({ keepRecent: 24, keepDailyDays: 7, maxTotal: 40 });
+
+function fileTimestamp(file) {
+  const parsed = Date.parse(file?.createdTime || file?.modifiedTime || '');
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Select expired cloud backups to delete while preserving recent snapshots,
+ * daily checkpoints, and any excluded IDs (such as the current upload).
+ */
+export function selectPrunableBackups(files, {
+  excludeIds = new Set(),
+  keepRecent = DEFAULT_RETENTION.keepRecent,
+  keepDailyDays = DEFAULT_RETENTION.keepDailyDays,
+  maxTotal = DEFAULT_RETENTION.maxTotal
+} = {}) {
+  const sorted = [...files].sort((a, b) => fileTimestamp(b) - fileTimestamp(a));
+  const keepIds = new Set();
+  for (const file of sorted) {
+    if (excludeIds.has(file.id)) keepIds.add(file.id);
+  }
+  for (const file of sorted.slice(0, Math.max(0, keepRecent))) {
+    if (keepIds.size < maxTotal) keepIds.add(file.id);
+  }
+  const keptDays = new Set();
+  for (const file of sorted) {
+    if (keepIds.size >= maxTotal) break;
+    const day = new Date(fileTimestamp(file)).toISOString().slice(0, 10);
+    if (!keptDays.has(day) && keptDays.size < Math.max(0, keepDailyDays)) {
+      keptDays.add(day);
+      keepIds.add(file.id);
+    }
+  }
+  return sorted.filter((file) => !keepIds.has(file.id) && !excludeIds.has(file.id));
+}
+
 export async function privateBackupFile(path, limit) {
   if (!isAbsolute(path)) throw new Error('BACKUP_CONFIG_PATH_INVALID');
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -31,9 +69,14 @@ async function syncDirectory(path) {
 }
 
 export async function createCloudBackupWorker({
-  dataDir, outbox, source, recipient, drive, guard = () => {}
+  dataDir, outbox, source, recipient, drive, guard = () => {},
+  minIntervalMs = DEFAULT_MIN_INTERVAL_MS,
+  retention = DEFAULT_RETENTION,
+  now = () => Date.now()
 }) {
   if (!uuid.test(source) || !isAbsolute(outbox) || resolve(dataDir) === resolve(outbox))
+    throw new Error('BACKUP_WORKER_CONFIG_INVALID');
+  if (!Number.isFinite(minIntervalMs) || minIntervalMs < 0)
     throw new Error('BACKUP_WORKER_CONFIG_INVALID');
   const info = await lstat(outbox);
   if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o777) !== 0o700 ||
@@ -53,6 +96,7 @@ export async function createCloudBackupWorker({
       const pending = value?.pending;
       if (value?.source !== source ||
           (value.lastSha !== undefined && !digest.test(value.lastSha)) ||
+          (value.lastCapturedAt !== undefined && (!Number.isSafeInteger(value.lastCapturedAt) || value.lastCapturedAt <= 0)) ||
           (pending && (!uuid.test(pending.batch) || !digest.test(pending.snapshotSha) ||
             (pending.capturedAt !== undefined && (!Number.isSafeInteger(pending.capturedAt) || pending.capturedAt <= 0)) ||
             (pending.remoteId !== undefined && !driveId.test(pending.remoteId)))))
@@ -86,7 +130,7 @@ export async function createCloudBackupWorker({
       if (error.code !== 'ENOENT') throw error;
       if (pending.remoteId) throw new Error('BACKUP_PENDING_FILE_MISSING');
       // No sealed archive was published. Recreate from the next consistent snapshot.
-      await save({ source, lastSha: state.lastSha });
+      await save({ source, lastSha: state.lastSha, lastCapturedAt: state.lastCapturedAt });
       return { captured: false };
     }
     if (pending.sha256 && (pending.sha256 !== blob.sha256 || pending.size !== blob.size))
@@ -99,8 +143,23 @@ export async function createCloudBackupWorker({
     }
     guard();
     await drive.uploadBatch({ ...pending, ...blob, source }, pathFor(pending.batch));
-    await save({ source, lastSha: pending.snapshotSha });
+    await save({ source, lastSha: pending.snapshotSha, lastCapturedAt: pending.capturedAt });
     await rm(pathFor(pending.batch));
+    if (retention !== false && typeof drive.listBackups === 'function' && typeof drive.deleteFile === 'function') {
+      try {
+        const remoteFiles = await drive.listBackups({ source });
+        const prunable = selectPrunableBackups(remoteFiles, {
+          ...retention,
+          excludeIds: new Set([pending.remoteId])
+        });
+        for (const file of prunable) {
+          guard();
+          await drive.deleteFile(file.id);
+        }
+      } catch {
+        // Retention cleanup is best-effort and must not fail a verified backup.
+      }
+    }
     return { captured: true, capturedAt: pending.capturedAt, bytes: blob.size, sha256: blob.sha256 };
   }
   async function capture(state, revision) {
@@ -145,6 +204,9 @@ export async function createCloudBackupWorker({
           throw new Error('BACKUP_DATABASE_REPLACED');
         const state = await loadState();
         if (state.pending) return await ready(state);
+        if (minIntervalMs > 0 && state.lastCapturedAt && now() - state.lastCapturedAt < minIntervalMs) {
+          return { captured: false, throttled: true };
+        }
         const revision = db.prepare('PRAGMA data_version').get().data_version;
         return revision === seen ? { captured: false } : await capture(state, revision);
       } finally {

@@ -5,8 +5,12 @@ const files = 'https://www.googleapis.com/drive/v3/files';
 const upload = 'https://www.googleapis.com/upload/drive/v3/files';
 const tokenUrl = 'https://oauth2.googleapis.com/token';
 const fields = 'id,parents,size,sha256Checksum,trashed,appProperties';
+const listFields = 'nextPageToken,files(id,name,size,createdTime,modifiedTime,parents,trashed,appProperties)';
 const chunkSize = 1024 * 1024;
 const folderId = /^[A-Za-z0-9_-]{10,200}$/;
+const uuidPattern = /^[a-f0-9-]{36}$/;
+const archivePrefix = '新版SQLite全量-';
+const archiveSuffix = '.idbackup';
 
 export class CloudBackupError extends Error {}
 const fail = (code) => new CloudBackupError(code);
@@ -160,5 +164,45 @@ export function createBackupDrive({ oauth, root, folder, fetchImpl = fetch }) {
     }
     await verify(batch, await metadata(batch.remoteId));
   }
-  return { preflight, reserveId, uploadBatch };
+  async function listBackups({ source }) {
+    if (typeof source !== 'string' || !uuidPattern.test(source)) throw fail('DRIVE_SOURCE_INVALID');
+    const query = [
+      `'${folder}' in parents`,
+      'trashed = false',
+      "appProperties has { key='format' and value='independent-sqlite-v1' }",
+      `appProperties has { key='source' and value='${source}' }`
+    ].join(' and ');
+    const items = [];
+    let pageToken;
+    do {
+      const params = new URLSearchParams({
+        supportsAllDrives: 'true',
+        includeItemsFromAllDrives: 'true',
+        pageSize: '1000',
+        orderBy: 'createdTime desc',
+        q: query,
+        fields: listFields
+      });
+      if (pageToken) params.set('pageToken', pageToken);
+      const data = await json(await request(`${files}?${params}`));
+      for (const file of data.files ?? []) {
+        if (file?.id && folderId.test(file.id) && file.trashed !== true &&
+            Array.isArray(file.parents) && file.parents.includes(folder) &&
+            file.appProperties?.format === 'independent-sqlite-v1' &&
+            file.appProperties?.source === source &&
+            typeof file.name === 'string' && file.name.startsWith(archivePrefix) &&
+            file.name.endsWith(archiveSuffix)) {
+          items.push(file);
+        }
+      }
+      pageToken = typeof data.nextPageToken === 'string' && data.nextPageToken ? data.nextPageToken : undefined;
+    } while (pageToken);
+    return items;
+  }
+  async function deleteFile(id) {
+    if (typeof id !== 'string' || !folderId.test(id)) throw fail('DRIVE_ID_INVALID');
+    const response = await request(`${files}/${id}?supportsAllDrives=true`, { method: 'DELETE' }, [404]);
+    await response.body?.cancel();
+  }
+  return { preflight, reserveId, uploadBatch, listBackups, deleteFile };
 }
