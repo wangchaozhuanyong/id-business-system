@@ -147,7 +147,11 @@ CARD_REUSE_NATIVE_SCOPE = {
     "deploy/recharge-core/card-plans-canary.mjs", "deploy/recharge-core/health.mjs",
     "modules/recharge/codexdaichong/card-plans/manifest.json",
     "modules/recharge/codexdaichong/card-plans/upstream-card-plans.patch",
-    "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/card-plan-admin.mjs",
+    "modules/recharge/codexdaichong/assets.mjs",
+    "modules/recharge/codexdaichong/renewal-management.mjs",
+    "modules/recharge/codexdaichong/workspace-guide.mjs",
+    "modules/recharge/codexdaichong/workspace-invoice.mjs",
+    "modules/recharge/codexdaichong/workspace-redemption.mjs", "modules/recharge/codexdaichong/card-plan-admin.mjs",
     "modules/recharge/codexdaichong/shell.css", "modules/recharge/codexdaichong/shell.js",
 }
 CARD_REUSE_AND_ROUTING_NATIVE_SCOPE = CARD_REUSE_NATIVE_SCOPE | {
@@ -196,7 +200,11 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "deploy/recharge-core/README.md", "deploy/recharge-core/canary.py", "deploy/recharge-core/health.mjs",
     "deploy/recharge-core/cleanup_failed_task.py", "deploy/recharge-core/run-recharge.py",
     "deploy/recharge-core/card-plans-canary.mjs", "deploy/recharge-core/check-provider-cutover.mjs",
-    "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/card-plan-admin.mjs",
+    "modules/recharge/codexdaichong/assets.mjs",
+    "modules/recharge/codexdaichong/renewal-management.mjs",
+    "modules/recharge/codexdaichong/workspace-guide.mjs",
+    "modules/recharge/codexdaichong/workspace-invoice.mjs",
+    "modules/recharge/codexdaichong/workspace-redemption.mjs", "modules/recharge/codexdaichong/card-plan-admin.mjs",
     "modules/recharge/codexdaichong/demo-site.mjs", "modules/recharge/codexdaichong/gateway.mjs",
     "modules/recharge/codexdaichong/local-gateway.mjs", "modules/recharge/codexdaichong/native-adapter.mjs",
     "modules/recharge/codexdaichong/prepare.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
@@ -269,7 +277,11 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
 }
 PROXY_TYPE_CORE_SCOPE = {
     PROXY_TYPE_CATALOG, "deploy/recharge-core/canary.py", "deploy/recharge-core/card-plans-canary.mjs",
-    "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
+    "modules/recharge/codexdaichong/assets.mjs",
+    "modules/recharge/codexdaichong/renewal-management.mjs",
+    "modules/recharge/codexdaichong/workspace-guide.mjs",
+    "modules/recharge/codexdaichong/workspace-invoice.mjs",
+    "modules/recharge/codexdaichong/workspace-redemption.mjs", "modules/recharge/codexdaichong/gateway.mjs",
     "modules/recharge/codexdaichong/native-routing.mjs", "modules/recharge/codexdaichong/native-routing.test.mjs",
     "modules/recharge/codexdaichong/routing-admin.js",
     "modules/recharge/codexdaichong/shell.css", "modules/recharge/codexdaichong/shell.js",
@@ -283,7 +295,11 @@ PAYMENT_APPROVAL_CORE = PAYMENT_APPROVAL_PATCH | {
     "deploy/recharge-core/canary.py", "modules/recharge/codexdaichong/prepare.mjs",
     "modules/recharge/codexdaichong/payment-approval.mjs", "modules/recharge/codexdaichong/payment-approval-api.mjs",
     "modules/recharge/codexdaichong/runtime.mjs", "modules/recharge/codexdaichong/native-adapter.mjs",
-    "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
+    "modules/recharge/codexdaichong/assets.mjs",
+    "modules/recharge/codexdaichong/renewal-management.mjs",
+    "modules/recharge/codexdaichong/workspace-guide.mjs",
+    "modules/recharge/codexdaichong/workspace-invoice.mjs",
+    "modules/recharge/codexdaichong/workspace-redemption.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
     "modules/recharge/codexdaichong/routing-admin-ui.mjs", "modules/recharge/codexdaichong/routing-admin.js",
 }
 NATIVE_RELEASE_FILES = tuple(sorted(PAYMENT_APPROVAL_CORE | NATIVE_CORE_SCOPE | PROXY_TYPE_CORE_SCOPE | set(ADAPTER_FILES) | {
