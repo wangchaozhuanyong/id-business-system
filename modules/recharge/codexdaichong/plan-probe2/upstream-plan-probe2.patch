@@ -1,0 +1,34 @@
+diff --git a/index.js b/index.js
+index 06a07ca..22c5153 100644
+--- a/index.js
++++ b/index.js
+@@ -567,17 +567,19 @@ async function run() {
+                 planProbe.accountPlan = 'error:' + String(error.message).slice(0, 30);
+             }
+             try {
+-                await page.goto('https://chatgpt.com/#pricing', { waitUntil: 'domcontentloaded', timeout: 20000 });
+-                await page.waitForTimeout(800);
++                planProbe.planType = String(planType || '');
++                // 优惠号判定看首页左侧栏底部：有「获取优惠」就是优惠号，
++                // 只有「升级订阅」则是普通免费号。不必打开定价页。
++                const sidebar = page.locator('nav, aside, [role="navigation"]').last();
++                const sidebarText = String(await sidebar.innerText().catch(() => ''))
++                    .replace(/\s+/g, ' ').slice(0, 200);
++                planProbe.plusText = sidebarText;
+                 planProbe.crossedPrices = await page.locator('s, del, [style*="line-through"]').count();
+-                const plusCard = page.locator('div, section, article')
+-                    .filter({ hasText: /^Plus$/m })
+-                    .filter({ has: page.locator('button') })
+-                    .last();
+-                planProbe.plusText = String(await plusCard.innerText().catch(() => ''))
+-                    .replace(/\s+/g, ' ').slice(0, 240);
+-                planProbe.offerPlus = planProbe.crossedPrices > 0
+-                    || /领取免费优惠|Claim free offer/i.test(planProbe.plusText);
++                // 多语言模糊匹配：中/繁/英都可能出现，不能要求文案完全一致。
++                // 优惠号：left sidebar 会出现「获取优惠 / 领取优惠 / Claim offer / Get offer / Redeem offer」。
++                // 普通免费号只有「升级订阅 / Upgrade」，因此只认优惠类词，不认「免费版」。
++                const offerPattern = /获取优惠|领取优惠|領取優惠|获取[^\s]{0,4}优惠|Claim (?:free )?offer|Redeem (?:the )?offer|Get offer|Claim discount/i;
++                planProbe.offerPlus = offerPattern.test(sidebarText);
+             } catch (error) {
+                 planProbe.plusText = 'error:' + String(error.message).slice(0, 30);
+             }
