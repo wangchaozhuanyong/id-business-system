@@ -1,0 +1,50 @@
+diff --git a/index.js b/index.js
+index 79f7cc4..06a07ca 100644
+--- a/index.js
++++ b/index.js
+@@ -547,6 +547,45 @@ async function run() {
+             console.log(`[Info] 账号邮箱: ${loginInfo.email}`);
+         }
+ 
++        // 只读探测：当前订阅类型与定价页价格形态，用于免费号/优惠号分流规则的取样。
++        // 不参与任何执行决策，失败只记录一行日志。
++        try {
++            const planProbe = { accountPlan: '', offerPlus: false, crossedPrices: 0, plusText: '' };
++            try {
++                const payload = await page.evaluate(async () => {
++                    const response = await fetch('/backend-api/accounts/check/v4-2023-04-27', {
++                        credentials: 'include',
++                        headers: { accept: 'application/json' }
++                    });
++                    return response.ok ? await response.json() : null;
++                });
++                const account = payload && payload.accounts && payload.accounts.default && payload.accounts.default.account;
++                planProbe.accountPlan = String(
++                    (account && (account.plan_type || (account.plan && account.plan.id))) || ''
++                );
++            } catch (error) {
++                planProbe.accountPlan = 'error:' + String(error.message).slice(0, 30);
++            }
++            try {
++                await page.goto('https://chatgpt.com/#pricing', { waitUntil: 'domcontentloaded', timeout: 20000 });
++                await page.waitForTimeout(800);
++                planProbe.crossedPrices = await page.locator('s, del, [style*="line-through"]').count();
++                const plusCard = page.locator('div, section, article')
++                    .filter({ hasText: /^Plus$/m })
++                    .filter({ has: page.locator('button') })
++                    .last();
++                planProbe.plusText = String(await plusCard.innerText().catch(() => ''))
++                    .replace(/\s+/g, ' ').slice(0, 240);
++                planProbe.offerPlus = planProbe.crossedPrices > 0
++                    || /领取免费优惠|Claim free offer/i.test(planProbe.plusText);
++            } catch (error) {
++                planProbe.plusText = 'error:' + String(error.message).slice(0, 30);
++            }
++            console.log('[PlanProbe] ' + JSON.stringify(planProbe));
++        } catch (error) {
++            console.log('[PlanProbe] 跳过: ' + String(error.message).slice(0, 80));
++        }
++
+         // 诊断：记录页面自己发出的建单请求头名与 payload 键，用于对比 API 请求缺了什么。
+         // 只记录头名与键名，不记录 Authorization / Cookie / 头的值。
+         try {
