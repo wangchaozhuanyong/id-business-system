@@ -14,11 +14,8 @@ export function createPage(A, definition) {
   let busy = false, identityGeneration = 0;
 
   function render() {
-    return `<section class="panel recharge-partner-page" data-partner-page>
-      <div class="panel-heading">
-        <div class="section-title-row"><h2>${e(definition.label)}</h2>${A.titleInfo(definition.label, definition.description, pageId + '-help')}</div>
-        ${A.button('刷新', 'recharge-partner-refresh', '', 'return')}
-      </div>
+    return A.header(definition.label, definition.description) +
+      `<section class="panel recharge-partner-page" data-partner-page>
       <p class="finance-feedback" data-partner-progress role="status" hidden></p>
       <p class="finance-feedback field-error" data-partner-error role="alert" hidden></p>
       <div data-partner-content hidden>
@@ -33,6 +30,7 @@ export function createPage(A, definition) {
             <input id="recharge-partner-name" name="name" maxlength="80" required placeholder="输入合作方名称" value="${e(draft.name)}">
             <button class="button primary" type="submit">创建合作方</button>
           </form>
+          ${A.button('刷新', 'recharge-partner-refresh', '', 'return')}
         </div>
         <div class="panel-body recharge-partner-secret" data-partner-secret hidden>
           <p>API 密钥仅显示一次，请复制给该合作方。</p>

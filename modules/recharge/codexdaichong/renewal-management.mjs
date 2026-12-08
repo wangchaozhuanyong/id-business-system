@@ -1,14 +1,17 @@
 export const renewalManagementPanel = `
   <div class="renewal-management">
     <section class="renewal-management__form" aria-labelledby="renewal-setup-title">
-      <div class="renewal-management__heading title-with-help">
-        <h2 id="renewal-setup-title">自动续费设置</h2>
-        <details class="title-help">
-          <summary aria-label="查看自动续费设置说明">ⓘ</summary>
-          <div class="title-description" role="note">使用目标账号的 Session JSON 或 AccessToken 管理 ChatGPT Plus 或 Pro 的自动续费。通过 App Store 或 Google Play 订阅的账号，请到对应平台办理。</div>
-        </details>
+      <div class="renewal-management__heading">
+        <div class="title-with-help">
+          <h2 id="renewal-setup-title">自动续费设置</h2>
+          <details class="title-help">
+            <summary aria-label="查看自动续费设置说明">ⓘ</summary>
+            <div class="title-description" role="note">使用目标账号的 Session JSON 或 AccessToken 管理 ChatGPT Plus 或 Pro 的自动续费。通过 App Store 或 Google Play 订阅的账号，请到对应平台办理。</div>
+          </details>
+        </div>
+        <p id="cancel_renewal_hint" class="renewal-management__feedback" role="status" aria-live="polite"></p>
       </div>
-      <label for="cancel_renewal_session">账号资料</label>
+      <label for="cancel_renewal_session" class="workspace-sr-only">账号资料</label>
       <textarea id="cancel_renewal_session" class="import-textarea" rows="5" autocomplete="off" spellcheck="false"
         placeholder="粘贴目标账号的 Session JSON 或 AccessToken" disabled></textarea>
       <div class="renewal-management__actions">
@@ -16,7 +19,6 @@ export const renewalManagementPanel = `
         <button type="button" id="enable_renewal_btn" class="btn btn-success" disabled>开启自动续费</button>
         <button type="button" id="clear_renewal_btn" class="btn btn-secondary" disabled>清空</button>
       </div>
-      <p id="cancel_renewal_hint" class="renewal-management__feedback" role="status" aria-live="polite"></p>
     </section>
     <section id="cancel_renewal_result" class="renewal-management__result" aria-labelledby="renewal-result-title" hidden>
       <h3 id="renewal-result-title">操作结果</h3>
@@ -35,7 +37,7 @@ export function setupRenewalManagement({ cancel, enable }) {
   const cancelButton = find('cancel_renewal_btn'), enableButton = find('enable_renewal_btn');
   const clearButton = find('clear_renewal_btn'), hint = find('cancel_renewal_hint');
   const result = find('cancel_renewal_result'), status = find('cancel_renewal_status'), details = find('cancel_renewal_detail');
-  const restricted = '仅超级管理员可管理自动续费。';
+  const restricted = '请先登录后台账号后再管理自动续费。';
   let allowed = false, accessHint = restricted, revision = 0, pending;
 
   function updateControls() {

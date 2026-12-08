@@ -1313,7 +1313,7 @@
     frame.dataset.viewGroup = group;
     frame.dataset.view = selected[0];
     if (workspace || group === 'admin') {
-      frame.dataset.renewalRole = onlineAdmin ? (state.actor?.role || (!localData?.authRequired ? 'admin' : '')) : '';
+      frame.dataset.renewalRole = state.actor?.role || (onlineAdmin && !localData?.authRequired ? 'admin' : '');
     }
     frame.referrerPolicy = 'no-referrer';
     frame.hidden = true;

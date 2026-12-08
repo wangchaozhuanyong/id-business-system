@@ -43,7 +43,6 @@ import { claudeGoogleSubscriptionRoutes, createClaudeGoogleSubscriptionsHandler 
 import { createSubscriptionHandler, subscriptionRoutes } from './subscription-management.mjs';
 import { createCustomerQueryHandler, customerQueryRoutes } from './customer-query.mjs';
 import { createRechargeCodeHandler, rechargeCodesRoute } from './recharge-code-requests.mjs';
-import { createCustomerRechargeRead, customerRechargePage, customerRechargeStatusPath } from './recharge-customer-read.mjs';
 import {
   createRechargePartnerHandlers, partnerAdminRoute, partnerApiPrefix, partnerAuthorizationPage, partnerAuthorizationRoute,
   storefrontReviewRoute
@@ -303,10 +302,7 @@ export async function startPreview(
       })
     )
   );
-  const customerPage = await readFile(new URL('../frontend/recharge-customer/index.html', import.meta.url), 'utf8');
   for (const [route, source, type] of [
-    ['/recharge/customer.js', '../frontend/recharge-customer/customer.js', 'text/javascript; charset=utf-8'],
-    ['/recharge/customer.css', '../frontend/recharge-customer/customer.css', 'text/css; charset=utf-8'],
     ['/modules/recharge/codexdaichong/redemption-presentation.mjs',
       '../modules/recharge/codexdaichong/redemption-presentation.mjs', 'text/javascript; charset=utf-8']
   ]) {
@@ -386,7 +382,7 @@ export async function startPreview(
   let financeCollection = null, handleFinanceCollection = null, handleOrderExpense = null;
   let handleOrderAuxiliary, handleCardManagement, handleClaudeGoogleSubscriptions, handleSubscriptions, handleRechargeCodes, orderSync;
   const runBackgroundOrderSync = () => void orderSync?.run({ apply: true }).catch(() => {});
-  let partnerRecharge, partnerPage, handleCustomerRecharge;
+  let partnerRecharge, partnerPage;
   let rechargeActivity, rechargeEvents, approvalNotices, reviewFallbackTimer;
   let handleEmployeeStatistics, handleCustomerQuery;
   let handleStaffWorkspaces, handleRenewalHandoff;
@@ -542,14 +538,6 @@ export async function startPreview(
         transport: orderRechargeClient,
         publicOrigin: secureOrigin
       });
-      if (rechargeConfig && secureOrigin && loginSecurity.proxyKey) {
-        handleCustomerRecharge = createCustomerRechargeRead({
-          readIssued: () => store.featureDocument('recharge-codes').data,
-          transport: orderRechargeClient,
-          origin: secureOrigin,
-          readSource: request => verifiedAddress(request, loginSecurity)
-        });
-      }
       handleWebsiteVisits = createWebsiteVisits({ store, secret: websiteVisitsSecret, publicOrigin: secureOrigin });
       microsoftMailbox = createMicrosoftMailbox({
         store, config: microsoftMailboxConfig, publicOrigin: secureOrigin,
@@ -749,19 +737,6 @@ export async function startPreview(
     }
     if (route === readyPath && handleReadiness) return handleReadiness(request, response);
     if (route === monitorReportPath && handleProbeReport) return void handleProbeReport(request, response);
-    if (route === customerRechargeStatusPath)
-      return handleCustomerRecharge ? void handleCustomerRecharge(request, response)
-        : response.writeHead(publicUrl ? 503 : 404, { 'Cache-Control': 'no-store' }).end();
-    if (route === customerRechargePage) {
-      if (!['GET', 'HEAD'].includes(request.method)) return response.writeHead(405, { Allow: 'GET, HEAD' }).end();
-      const body = publicUrl ? customerPage.replace('<body>', '<body data-customer-read>') : customerPage;
-      response.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
-        'X-Frame-Options': 'DENY', 'X-Robots-Tag': 'noindex, nofollow',
-        'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-      });
-      return response.end(request.method === 'HEAD' ? undefined : body);
-    }
     if (vendureRehearsal && route.startsWith(vendureRechargePrefix + '/'))
       return void vendureRehearsal.handle(request, response);
     if (route === partnerApiPrefix || route.startsWith(partnerApiPrefix + '/'))

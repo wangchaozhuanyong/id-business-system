@@ -70,21 +70,18 @@ test('两个续费入口的权限、动作和数据范围一致', { timeout: 90_
     const f = await fixture(browser, role);
     t.after(() => f.context.close());
     if (role === 'employee') {
-      for (const route of Object.values(routes)) {
-        await f.page.goto(origin + '/#/' + route);
-        await f.page.locator('#main').waitFor();
-        await settle(f.page);
-        assert.equal(await f.page.locator(region + ' [data-view="cancel_renewal"]').count(), 0);
-        for (const frame of f.page.frames()) assert.equal(await frame.locator('[data-tab="renewal"]:visible').count(), 0);
-      }
+      await f.page.goto(origin + '/#/' + routes.online);
+      await f.page.locator('#main').waitFor();
+      await settle(f.page);
+      assert.equal(await f.page.locator(region + ' [data-view="cancel_renewal"]').count(), 0);
       const knownRole = f.page.waitForResponse(origin + '/api/local/auth/session');
       await f.page.goto(origin + mount + '/workspace?tab=renewal');
       await knownRole;
       await f.page.locator('body[data-standalone]').waitFor();
       await settle(f.page);
-      assert(await f.page.locator('[data-tab="renewal"]').isHidden());
-      assert(await f.page.locator('#workspaceRenewal').isHidden());
-      assert(await f.page.locator('#cancel_renewal_session').isDisabled());
+      assert(await f.page.locator('[data-tab="renewal"]').isVisible(), '员工账号应显示续费管理页签');
+      assert(await f.page.locator('#workspaceRenewal').isVisible(), '员工账号应可打开续费管理面板');
+      assert.equal(await f.page.locator('#cancel_renewal_session').isDisabled(), false, '员工账号可使用续费管理');
     } else for (const entry of Object.keys(routes)) {
       const { form, frame } = await openPage(f.page, entry);
       const input = form.locator('#cancel_renewal_session');
@@ -93,8 +90,7 @@ test('两个续费入口的权限、动作和数据范围一致', { timeout: 90_
       assert.equal(await input.inputValue(), '', '不要从另一入口转移 Session');
       assert(await cancel.isDisabled() && await enable.isDisabled(), '空输入不能提交');
       if (role === 'admin') {
-        assert(await input.isDisabled(), '查看权限不能粘贴账号资料');
-        await form.getByText(/超级管理员/).waitFor();
+        assert.equal(await input.isDisabled(), false, '管理员账号可使用续费管理');
         continue;
       }
       const before = f.writes.length;
@@ -191,15 +187,13 @@ test('续费表单和兑换开通页签在宽窄屏与深浅主题下可操作',
         await help.locator('.title-description').waitFor({ state: 'hidden' });
         if (entry === 'workspace') {
           assert.deepEqual(await frame.locator('.tab-nav [data-tab]:visible').allTextContents()
-            .then(values => values.map(value => value.trim())), ['自助充值', '兑换码查询', '续费管理', '使用说明']);
-          await frame.getByRole('link', { name: '发票助手' }).waitFor();
+            .then(values => values.map(value => value.trim())), ['自助充值', '兑换码查询', '续费管理', '使用说明', '发票助手']);
+          assert.equal(await frame.getByRole('link', { name: '发票助手' }).count(), 0);
           const tabsFit = await frame.locator('.workspace-recharge-heading').evaluate(heading => {
             const tabs = [...heading.querySelectorAll('[data-tab]:not([hidden])')];
-            const last = tabs.at(-1).getBoundingClientRect();
-            const invoice = heading.querySelector('a').getBoundingClientRect();
-            return tabs.every(tab => getComputedStyle(tab).fontSize === '14px') && last.right <= invoice.left + 1;
+            return tabs.every(tab => getComputedStyle(tab).fontSize === '14px');
           });
-          assert(tabsFit, '四个页签应保持系统字号，与发票助手分开显示');
+          assert(tabsFit, '五个页签应保持系统字号');
         }
         const geometry = await form.evaluate(form => {
           const bounds = node => node.getBoundingClientRect().toJSON();

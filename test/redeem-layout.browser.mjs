@@ -24,13 +24,13 @@ async function checkMobileTicket(container) {
     const range = document.createRange();
     range.selectNodeContents(step.querySelector('#workspace-code-title'));
     return { ticket: step.getBoundingClientRect().toJSON(), change: box('#backToStep1'),
-      title: range.getBoundingClientRect().toJSON(), help: box('.title-help summary'),
+      title: range.getBoundingClientRect().toJSON(), help: step.querySelector('.title-help summary')?.getBoundingClientRect().toJSON() || null,
       code: box('#cdkInput'), plan: box('#workspaceVerifiedPlan') };
   });
   assert(change.width >= 44 && change.height >= 44 && change.x >= ticket.x && change.right <= ticket.right &&
     change.y >= ticket.y && change.bottom <= ticket.bottom,
     '更换按钮应留在票券内并保有触控空间');
-  for (const other of [title, help, code, plan]) {
+  for (const other of [title, help, code, plan].filter(Boolean)) {
     assert(change.left >= other.right || change.right <= other.left || change.bottom <= other.top || change.top >= other.bottom,
       `更换按钮不能遮挡票券标题、说明、兑换码或套餐（${JSON.stringify({ change, other })}）`);
   }
@@ -83,7 +83,7 @@ test('兑换开通允许先填账号或先验码，在独立页和嵌入页验�
     page.setDefaultTimeout(6000);
     await page.goto(origin + prefix + '/workspace');
     await page.locator('body[data-standalone]').waitFor();
-    await page.locator('#step1 .title-with-help').waitFor();
+    await page.locator('#step1 .workspace-step-header').waitFor();
     await settle(page);
     const measure = () => page.evaluate(() => {
       const rect = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
@@ -108,9 +108,6 @@ test('兑换开通允许先填账号或先验码，在独立页和嵌入页验�
     if (baseline || [1440, 390, 320].includes(width)) await page.screenshot({ path: path.join(output, `${baseline ? 'before' : 'after'}-${width}-${theme}.png`), fullPage: true });
     results.push({ width, theme, initial });
     if (baseline) { await context.close(); continue; }
-    const help = page.locator('#step2 .title-with-help summary');
-    await help.click();
-    assert.equal((await measure()).step2.height, initial.step2.height, 'Help must not change layout');
     await page.getByRole('link', { name: '如何获取账号资料？', exact: true }).click();
     await page.locator('#workspaceGuide:not([hidden])').waitFor();
     assert(await page.locator('#flowStatusBadge').isHidden());

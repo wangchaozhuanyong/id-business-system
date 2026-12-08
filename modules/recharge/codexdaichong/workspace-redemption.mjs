@@ -4,22 +4,6 @@ export function setupRedemptionWorkspace({ labels, presentation, readTask, decod
   const logTab = byId('workspaceLogTab'), resultTab = byId('workspaceResultTab');
   const dialog = byId('workspaceReceiptDialog'), copyEmail = byId('workspaceCopyEmail');
   const stockList = byId('workspaceStockList');
-  const copyLink = byId('workspaceCopyCustomerLink'), manualLink = byId('workspaceManualCustomerLink');
-  copyLink.addEventListener('click', async () => {
-    const address = byId('workspaceCustomerLink').href;
-    const status = copyLink.querySelector('[role="status"]');
-    try {
-      await navigator.clipboard.writeText(address);
-      manualLink.hidden = true;
-      status.textContent = '链接已复制';
-    } catch {
-      manualLink.value = address;
-      manualLink.hidden = false;
-      manualLink.focus();
-      manualLink.select();
-      status.textContent = '请手动复制';
-    }
-  });
   const { textTime, planLabel, accountSummary } = presentation;
   let result, email = '', stockDirty = true, stockRequest, lastStockRead = 0;
   const visible = () => window.idRechargeVisible && !document.hidden && byId('redeemSection').checkVisibility();
@@ -156,7 +140,7 @@ export function setupRedemptionWorkspace({ labels, presentation, readTask, decod
   byId('workspaceResultReset').addEventListener('click', () => { reset(); byId('cdkInput').focus(); });
 
   async function refreshStock() {
-    if (stockRequest || !visible() || (!stockDirty && Date.now() - lastStockRead < 60_000)) return;
+    if (!stockList || stockRequest || !visible() || (!stockDirty && Date.now() - lastStockRead < 60_000)) return;
     lastStockRead = Date.now();
     stockDirty = false;
     stockRequest = true;

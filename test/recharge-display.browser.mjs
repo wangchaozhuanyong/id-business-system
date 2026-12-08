@@ -302,18 +302,9 @@ test('recharge shortcuts and server-reported progress work on desktop and touch 
       const advancePoll = () => page.clock.runFor(5200);
 
       await pasteCode.waitFor();
-      const clientLink = frame.getByRole('link', { name: '预览客户充值页（新标签页）' });
-      const copyClientLink = frame.getByRole('button', { name: '复制客户充值链接' });
-      assert.equal(await clientLink.getAttribute('href'), '/recharge/redeem');
-      await press(copyClientLink);
-      await waitForText(copyClientLink, '链接已复制');
-      assert.equal(await frame.locator('html').evaluate(() => window.clipboardFixture.copied), origin + '/recharge/redeem');
-      await clipboard('', true);
-      await press(copyClientLink);
-      const manualClientLink = frame.getByRole('textbox', { name: '手动复制客户充值链接' });
-      assert.equal(await manualClientLink.inputValue(), origin + '/recharge/redeem');
-      await clipboard('');
-      await press(copyClientLink);
+      assert.equal(await frame.getByRole('link', { name: '预览客户充值页（新标签页）' }).count(), 0);
+      assert.equal(await frame.getByRole('button', { name: '复制客户充值链接' }).count(), 0);
+      assert.equal(await frame.getByRole('textbox', { name: '手动复制客户充值链接' }).count(), 0);
       assert(await pasteAccount.isVisible() && await pasteAccount.isEnabled());
       assert(await clearAccount.isVisible() && await clearAccount.isDisabled());
       assert(await submit.isDisabled());

@@ -1244,8 +1244,9 @@ input[type='radio'] {
 .recharge-partner-page .toolbar { padding-block: var(--toolbar-padding-block); }
 .recharge-partner-setup {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  gap: 16px 24px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px 20px;
 }
 .recharge-partner-endpoint,
 .recharge-partner-create,
@@ -7245,4 +7246,28 @@ td { color: var(--text); border-color: var(--line); }
 }
 @media (max-width: 359px) {
   .order-submission-entry .entry-record-actions { grid-area: 3 / 1 / 4 / -1; }
+}
+@media (min-width: 901px) {
+  [data-finance-reconciliation] .finance-toolbar {
+    align-items: center;
+  }
+  [data-finance-reconciliation] .finance-toolbar .toolbar-left {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  [data-finance-reconciliation] .finance-toolbar .list-filter-fields > .field {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+  }
+  [data-finance-reconciliation] .finance-toolbar .list-filter-fields > .field > label {
+    margin: 0;
+    white-space: nowrap;
+  }
+  [data-finance-reconciliation] .finance-toolbar #billing-last4 {
+    width: 7.5rem;
+  }
 }
