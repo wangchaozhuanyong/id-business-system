@@ -1,0 +1,29 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 7cb7098..7b05825 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -591,6 +591,24 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+         }
+ 
+         console.log('[Stripe] Step 2: 填写信用卡字段（iframe 自动识别）...');
++        // 账号里有保存卡时 Stripe 默认选中「已保存」，不渲染卡号输入框；
++        // 这里先切到「银行卡」，用本次预留的卡付款，账单地址沿用页面上已填好的。
++        try {
++            const savedTab = page.getByRole('tab', { name: /已保存|^saved$/i })
++                .or(page.getByRole('button', { name: /已保存|^saved$/i }));
++            const cardTab = page.getByRole('tab', { name: /^银行卡$|^card$/i })
++                .or(page.getByRole('button', { name: /^银行卡$|^card$/i }));
++            const savedCount = await savedTab.count();
++            const savedSelected = savedCount > 0
++                && /true/i.test(String(await savedTab.first().getAttribute('aria-selected') || ''));
++            if ((savedSelected || savedCount > 0) && await cardTab.count() > 0) {
++                await cardTab.first().click({ timeout: 5000 }).catch(() => { });
++                await page.waitForTimeout(600);
++                console.log('[Stripe] 已从「已保存」切换到「银行卡」，使用本次预留卡');
++            }
++        } catch (e) {
++            console.log('[Stripe] 保存卡切换跳过:', String(e.message).slice(0, 60));
++        }
+         const fillResult = await fillCardFieldsOpenAiCheckout(page, cardInfo, ELEMENT_TIMEOUT);
+         if (!fillResult.ok) {
+             const screenshotPath = await saveDebugScreenshot(page, 'card_fields_not_found');
