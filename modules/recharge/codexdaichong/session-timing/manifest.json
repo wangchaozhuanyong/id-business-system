@@ -1,0 +1,10 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "21a4767c61108e37bb2931437d9429a44ab6905e4cc44c37431a8e7c5390da0c",
+  "files": {
+    "session-auth.js": {
+      "original": "41385d536c66abae16e4f4725ddbf308e74160ba",
+      "approved": "dda6a636766a5e8b060e5d737a6cb115ca650e33"
+    }
+  }
+}
