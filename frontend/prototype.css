@@ -7257,17 +7257,32 @@ td { color: var(--text); border-color: var(--line); }
     align-items: center;
     gap: 10px 14px;
   }
-  [data-finance-reconciliation] .finance-toolbar .list-filter-fields > .field {
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields:has(> .field) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields > .field {
     display: inline-flex;
+    flex: 0 0 auto;
+    width: auto;
+    min-inline-size: max-content;
     align-items: center;
     gap: 6px;
     margin: 0;
   }
-  [data-finance-reconciliation] .finance-toolbar .list-filter-fields > .field > label {
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields > .field > label {
     margin: 0;
     white-space: nowrap;
   }
-  [data-finance-reconciliation] .finance-toolbar #billing-last4 {
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar .list-filter-fields .field :is(select, input) {
+    inline-size: auto;
+    min-width: max-content;
+  }
+  [data-finance-reconciliation] .toolbar.list-filter-toolbar #billing-last4 {
+    inline-size: 7.5rem;
     width: 7.5rem;
+    min-width: 7.5rem;
   }
 }
