@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { WriteOperationError } from './write-operation.mjs';
-import { hasInlineOrderCustomerContact, matchInlineOrderCustomer, orderCustomerChanges, orderCustomerCalibrateAction,
+import { matchInlineOrderCustomer, orderCustomerChanges, orderCustomerCalibrateAction,
   orderCustomerCreateAction, orderPhoneKey, validOrderPhone, orderWhatsAppKey } from '../modules/orders/order-opening.mjs';
 
 const fail = (message, status = 409) => { throw new WriteOperationError(status, message); };
@@ -57,7 +57,6 @@ export function applyInlineOrderCustomer(previous, next, action, actor, checkedA
   }
 
   const saved = next.customers.find(row => row.id === id);
-  if (!hasInlineOrderCustomerContact(saved)) fail('请至少填写一种联系方式', 400);
   for (const field of ['wechat', 'phone', 'qq', 'whatsapp', 'telegram']) {
     const snapshotField = field === 'phone' ? 'customerPhone' : field;
     if (Object.keys(orderCustomerChanges(saved, { [field]: order[snapshotField] })).length) reviewRequired();

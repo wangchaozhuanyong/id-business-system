@@ -6,7 +6,7 @@
   const S = A.state;
   const { manualBusinessOrder, manualOrderDetailsMissing, orderOpeningConfirmed, orderTerminationTime, orderNeedsAccount,
     validOrderEmail, validOrderXHandle, subscriptionPeriodState, subscriptionStateLabels, subscriptionTime,
-    matchInlineOrderCustomer, hasInlineOrderCustomerContact, orderCustomerChanges, orderCustomerCreateAction, orderCustomerCalibrateAction,
+    matchInlineOrderCustomer, orderCustomerChanges, orderCustomerCreateAction, orderCustomerCalibrateAction,
     duplicateCustomerContact, normalizeCustomerNumbers,
     orderCallingCodes, splitOrderWhatsApp, formatOrderWhatsApp, validOrderWhatsApp, orderWhatsAppKey, orderFieldChanged,
     splitOrderPhone, formatOrderPhone, validOrderPhone, orderPhoneKey,
@@ -4643,7 +4643,7 @@
       else control = orderCustomerSuggestionControl(label, id, initial, data,
         key === 'name' ? 'maxlength="80" required' : 'maxlength="60"');
       return field(label, id, control, key === 'name', key === 'wechat'
-        ? '微信、联系电话、QQ、WhatsApp 和 Telegram 至少填写一项。' : '') + (key === 'whatsapp'
+        ? '微信、联系电话、QQ、WhatsApp 和 Telegram 均选填；填写任意渠道可用于匹配已有客户。' : '') + (key === 'whatsapp'
         ? '<div id="order-customer-status" class="order-customer-status commerce-span-all" role="status" hidden></div>' : '');
     }).join('');
     return '<div class="order-customer-fields commerce-field-grid commerce-span-all">' +
@@ -4687,8 +4687,7 @@
     const customer = candidate && !staleEdit && (selection?.editing || !Object.keys(changes).length) ? candidate : null;
     const create = !selection && (match.kind === 'new' || (canSeparate && choice === 'new'));
     const decision = create ? 'new' : customer ? (Object.keys(changes).length ? 'calibrate' : 'matched') : '';
-    const hasContact = hasInlineOrderCustomerContact(customer ? { ...customer, ...changes } : values);
-    return { entered, values, match, profile, selection, staleEdit, customer, changes, decision, canSeparate, choice, hasContact };
+    return { entered, values, match, profile, selection, staleEdit, customer, changes, decision, canSeparate, choice };
   }
   function customerDifferenceHtml(customer, changes, updating) {
     const rows = Object.entries(changes);
@@ -4706,8 +4705,7 @@
     const statusRow = (body, actions = '') => '<div class="order-customer-row"><div class="order-customer-copy">' +
       body + '</div>' + (actions ? '<div class="order-customer-actions">' + actions + '</div>' : '') + '</div>';
     if (decision === 'new') {
-      const next = !values.name ? '填写客户姓名后可随订单新增。'
-        : !lookup.hasContact ? '填写任一种联系方式后可随订单新增。' : '提交订单时将新增客户。';
+      const next = !values.name ? '填写客户姓名后可随订单新增。' : '提交订单时将新增客户。';
       return lookup.choice === 'new' ? statusRow('<p>已选择另建同名客户。' + next + '</p>', reselect)
         : '<p>未精确匹配到已有客户。' + next + '</p>';
     }
@@ -4836,7 +4834,7 @@
       A.setError('commerce-customerName', '', form);
       A.setError('commerce-customerPhone', '', form);
       A.setError('commerce-whatsapp', '', form);
-      if (lookup.hasContact) A.setError('commerce-wechat', '', form);
+      A.setError('commerce-wechat', '', form);
     }
     return lookup;
   }
@@ -6637,7 +6635,7 @@
       (route === claudeOrderRoute ? 'Claude Pro' : 'GPT');
     const back = renewal ? renewalReturnAction() : fromCustomer
       ? routeButton('返回客户查询', 'workspace/customer-query', '', 'return') : '';
-    const header = A.header('订单提交', '已收款并开通后登记。填写客户、两笔金额和订阅周期，邮箱及银行卡可留空。',
+    const header = A.header('订单提交', '已收款并开通后登记。填写客户姓名、两笔金额和订阅周期，联系方式、邮箱及银行卡均可留空。',
       back, renewal ? '续费录单' : '订单工作台');
     const receipt = (renewal || fromCustomer) && orderReceiptAction();
     if (receipt) return header + `<section class="panel panel-body">${receipt}</section>`;
@@ -8906,8 +8904,7 @@
         error('whatsapp', whatsapp && !validOrderWhatsApp(whatsapp) ? '请填写带国际区号的有效 WhatsApp 号码' : '');
         const hasName = form.elements['commerce-customerName'].value.trim();
         error('customerName', !hasName ? '请填写客户姓名' : !customerLookup.decision ? '请核对上方匹配结果并选择客户' : '');
-        error('wechat', customerLookup.decision && !customerLookup.hasContact
-          ? '请至少填写一种联系方式（微信、联系电话、QQ、WhatsApp 或 Telegram）' : '');
+        error('wechat', '');
       } else error('customerId', hasCustomer ? '' : '请选择或核对客户');
     }
     if (changed('paidAmount', 'paidCurrency') && !auto)

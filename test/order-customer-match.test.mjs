@@ -191,12 +191,10 @@ test('录单复核只更新已确认客户，客户与订单同存，过期版�
     assert.equal(store.load('commerce').version, seed.version);
   }
   for (const [input, decision, id, action] of [
-    [{ name: '无联系方式的新客户', wechat: '  ' }, 'new', 'new-no-contact', orderCustomerCreateAction],
-    [{ name: '微信空缺' }, 'matched', 'unverified', '新增独立订单'],
-    [{ name: '微信空缺', source: '网站' }, 'calibrate', 'unverified', orderCustomerCalibrateAction]
+    [{ name: '  ', source: '网站' }, 'new', 'new-no-name', orderCustomerCreateAction],
+    [{ source: '网站' }, 'matched', 'unverified', '新增独立订单']
   ]) {
-    assert.throws(() => save(seed.version, pending(seed, input, decision, id), action),
-      { status: 400, message: '请至少填写一种联系方式' });
+    assert.throws(() => save(seed.version, pending(seed, input, decision, id), action), { status: 400 });
     assert.deepEqual(store.load('commerce'), { version: seed.version, data: seed.data });
   }
   const proposal = pending(seed, updated, 'calibrate');
@@ -233,4 +231,31 @@ test('录单复核只更新已确认客户，客户与订单同存，过期版�
   assert.equal(chosen.data.orders[0].customerId, 'first');
   assert.equal(chosen.data.orders[0].customerPhone, '+86' + shared.phone);
   assert.deepEqual(chosen.data.customers, unchanged.data.customers);
+
+  const noContactNew = save(chosen.version,
+    pending(chosen, { name: '无联系方式的新客户', wechat: '  ' }, 'new', 'new-no-contact'),
+    orderCustomerCreateAction);
+  assert.equal(noContactNew.data.customers[0].id, 'new-no-contact');
+  assert.equal(noContactNew.data.customers[0].name, '无联系方式的新客户');
+  assert.equal(Object.hasOwn(noContactNew.data.customers[0], 'wechat'), false);
+  assert.equal(noContactNew.data.orders[0].customerId, 'new-no-contact');
+
+  assert.throws(() => save(noContactNew.version,
+    pending(noContactNew, { name: '无联系方式的新客户' }, 'new', 'second-no-contact'),
+    orderCustomerCreateAction), { status: 409 });
+  const sameNameNoContact = save(noContactNew.version,
+    pending(noContactNew, { name: '无联系方式的新客户' }, 'new', 'second-no-contact', true),
+    orderCustomerCreateAction);
+  assert.equal(sameNameNoContact.data.customers[0].id, 'second-no-contact');
+
+  const noContactMatched = save(sameNameNoContact.version,
+    pending(sameNameNoContact, { name: '微信空缺' }, 'matched', 'unverified'),
+    '新增独立订单');
+  assert.equal(noContactMatched.data.orders[0].customerId, 'unverified');
+
+  const noContactCalibrate = save(noContactMatched.version,
+    pending(noContactMatched, { name: '微信空缺', source: '网站' }, 'calibrate', 'unverified'),
+    orderCustomerCalibrateAction);
+  assert.equal(noContactCalibrate.data.customers.find(row => row.id === 'unverified').source, '网站');
+  assert.equal(noContactCalibrate.data.orders[0].customerId, 'unverified');
 });
