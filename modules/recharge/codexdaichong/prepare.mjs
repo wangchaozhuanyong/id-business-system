@@ -45,6 +45,10 @@ const addrFastPatch = new URL('./addr-fast/upstream-addr-fast.patch', import.met
 const addrFastFiles = ['stripe-payment.js'];
 const sessionTimingPatch = new URL('./session-timing/upstream-session-timing.patch', import.meta.url);
 const sessionTimingFiles = ['session-auth.js'];
+const cardTabPatch = new URL('./card-tab/upstream-card-tab.patch', import.meta.url);
+const cardTabFiles = ['stripe-payment.js'];
+const planProbePatch = new URL('./plan-probe/upstream-plan-probe.patch', import.meta.url);
+const planProbeFiles = ['index.js'];
 const retryPatch = new URL('./retry/upstream-retry.patch', import.meta.url);
 const paymentPatch = new URL('./payment-approval/upstream-payment-approval.patch', import.meta.url);
 const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.meta.url);
@@ -172,6 +176,34 @@ async function approvedProTier(plusTrial) {
       manifest.files['pricing-checkout.js'].original !== plusTrial.files['pricing-checkout.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('Pro 档位补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedPlanProbe(probePayload) {
+  const manifest = JSON.parse(await readFile(new URL('./plan-probe/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(planProbePatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(planProbeFiles) ||
+      JSON.stringify(names) !== JSON.stringify(planProbeFiles) ||
+      // 只读探测接在建单诊断取值之后。
+      manifest.files['index.js'].original !== probePayload.files['index.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('订阅探测补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedCardTab(addrFast) {
+  const manifest = JSON.parse(await readFile(new URL('./card-tab/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(cardTabPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(cardTabFiles) ||
+      JSON.stringify(names) !== JSON.stringify(cardTabFiles) ||
+      // 保存卡切换接在地址快速选择之后。
+      manifest.files['stripe-payment.js'].original !== addrFast.files['stripe-payment.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('保存卡切换补丁与审查清单不符');
   return manifest;
 }
 
@@ -457,6 +489,16 @@ export async function applyApprovedRechargeRouting(directory) {
   const sessionTimingPath = fileURLToPath(sessionTimingPatch);
   await exec('git', [...args, '--check', sessionTimingPath], { cwd: directory });
   await exec('git', [...args, sessionTimingPath], { cwd: directory });
+  const cardTab = await approvedCardTab(addrFast);
+  await verifyPatchPreimage(directory, cardTab);
+  const cardTabPath = fileURLToPath(cardTabPatch);
+  await exec('git', [...args, '--check', cardTabPath], { cwd: directory });
+  await exec('git', [...args, cardTabPath], { cwd: directory });
+  const planProbe = await approvedPlanProbe(probePayload);
+  await verifyPatchPreimage(directory, planProbe);
+  const planProbePath = fileURLToPath(planProbePatch);
+  await exec('git', [...args, '--check', planProbePath], { cwd: directory });
+  await exec('git', [...args, planProbePath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -516,6 +558,8 @@ export async function verifyCodexdaichongSource(directory) {
   const proPlanName = await approvedProPlanName();
   const addrFast = await approvedAddrFast(fastCheckout);
   const sessionTiming = await approvedSessionTiming(sessionRefresh);
+  const cardTab = await approvedCardTab(addrFast);
+  const planProbe = await approvedPlanProbe(probePayload);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -597,6 +641,14 @@ export async function verifyCodexdaichongSource(directory) {
     if (sessionTimingFile && sessionTimingFile.original !== expectedFinal)
       throw new Error('会话等待收紧补丁基准不符：' + name);
     const verifiedFinal = sessionTimingFile?.approved || expectedFinal;
+    const cardTabFile = cardTab.files[name];
+    if (cardTabFile && cardTabFile.original !== verifiedFinal)
+      throw new Error('保存卡切换补丁基准不符：' + name);
+    const acceptedFinal = cardTabFile?.approved || verifiedFinal;
+    const planProbeFile = planProbe.files[name];
+    if (planProbeFile && planProbeFile.original !== acceptedFinal)
+      throw new Error('订阅探测补丁基准不符：' + name);
+    const expectedOutcome = planProbeFile?.approved || acceptedFinal;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -610,7 +662,7 @@ export async function verifyCodexdaichongSource(directory) {
       throw new Error('原版充值文件权限改变：' + name);
     const content = mode === '120000' ? Buffer.from(await readlink(path)) : await readFile(path);
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');
-    if (actual !== verifiedFinal) throw new Error('原版充值文件被改写：' + name);
+    if (actual !== expectedOutcome) throw new Error('原版充值文件被改写：' + name);
     files++;
   }
   if (!files) throw new Error('锁定充值仓库没有可核验的源码');
@@ -636,6 +688,8 @@ export async function verifyCodexdaichongSource(directory) {
     proPlanNameFiles: [...proPlanNameFiles], proPlanNamePatchSha256: proPlanName.patchSha256,
     addrFastFiles: [...addrFastFiles], addrFastPatchSha256: addrFast.patchSha256,
     sessionTimingFiles: [...sessionTimingFiles], sessionTimingPatchSha256: sessionTiming.patchSha256,
+    cardTabFiles: [...cardTabFiles], cardTabPatchSha256: cardTab.patchSha256,
+    planProbeFiles: [...planProbeFiles], planProbePatchSha256: planProbe.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };
 }
 
