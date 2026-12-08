@@ -1,0 +1,17 @@
+diff --git a/index.js b/index.js
+index 06a07ca..9e41446 100644
+--- a/index.js
++++ b/index.js
+@@ -570,9 +570,11 @@ async function run() {
+                 await page.goto('https://chatgpt.com/#pricing', { waitUntil: 'domcontentloaded', timeout: 20000 });
+                 await page.waitForTimeout(800);
+                 planProbe.crossedPrices = await page.locator('s, del, [style*="line-through"]').count();
++                // 卡片标题可能是「Plus 限时」，不能用整行精确匹配；用包含匹配并排除 Pro 卡。
+                 const plusCard = page.locator('div, section, article')
+-                    .filter({ hasText: /^Plus$/m })
++                    .filter({ hasText: /\bPlus\b/ })
+                     .filter({ has: page.locator('button') })
++                    .filter({ hasNotText: /\bPro\b/ })
+                     .last();
+                 planProbe.plusText = String(await plusCard.innerText().catch(() => ''))
+                     .replace(/\s+/g, ' ').slice(0, 240);

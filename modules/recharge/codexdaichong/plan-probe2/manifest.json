@@ -1,0 +1,10 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "c0c33ac7cf3f24e885626592529b97cc42cdd1157907a12f83f5c68e8086313a",
+  "files": {
+    "index.js": {
+      "original": "06a07caa08fade3f847ff614d32ba4677741268b",
+      "approved": "9e41446f0478d252025d0a3c313b2ec80fc0aa83"
+    }
+  }
+}
