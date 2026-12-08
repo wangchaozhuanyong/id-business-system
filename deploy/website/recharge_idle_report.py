@@ -37,6 +37,10 @@ try {
   const [holds] = await db.query(`SELECT id, failed_job_key, resolved_at FROM activation_manual_holds
     WHERE resolved_at IS NULL LIMIT 10`);
   out.holds = holds;
+  const [timing] = await db.query(`SELECT job_key, status, created_at, updated_at,
+      TIMESTAMPDIFF(SECOND, created_at, updated_at) AS seconds
+    FROM task_logs ORDER BY created_at DESC LIMIT 8`);
+  out.timing = timing;
 } finally {
   await db.end();
 }
