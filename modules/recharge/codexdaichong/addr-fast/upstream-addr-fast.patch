@@ -1,0 +1,49 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 277ec41..7cb7098 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -1872,6 +1872,23 @@ async function selectBillingCountry(page, optionLabels) {
+                 console.log('  [Stripe] ⚠️ 国家字段未找到');
+                 return false;
+             }
++            // 键盘优先：Stripe 自定义 combobox 的选项列表渲染很慢，直接键入 + 回车通常 2 秒内完成。
++            try {
++                await field.click({ timeout: 4000 });
++                await page.waitForTimeout(300);
++                await page.keyboard.type('United States', { delay: 40 });
++                await page.waitForTimeout(700);
++                await page.keyboard.press('ArrowDown').catch(() => {});
++                await page.waitForTimeout(150);
++                if (await acceptHighlightedBillingOption(field)) {
++                    await page.waitForTimeout(600);
++                    const quick = await getCurrentBillingCountryValue(page).catch(() => ({ value: '', label: '' }));
++                    if (quick.value === 'US' || /united states/i.test(quick.label)) {
++                        console.log('  [Stripe] 键盘选择国家成功（快速路径）');
++                        return true;
++                    }
++                }
++            } catch (_) { /* 落到原有路径 */ }
+             const picked = await selectBillingComboboxItem(page, { el: field }, optionLabels, '国家');
+             if (picked) return true;
+ 
+@@ -1925,6 +1942,20 @@ async function selectBillingState(page, stateFullName, stateRaw) {
+                 console.log('  [Stripe] ⚠️ 州字段未找到');
+                 return false;
+             }
++            // 键盘优先：州列表渲染同样慢，键入州名 + 回车通常 2 秒内完成。
++            try {
++                await field.click({ timeout: 4000 });
++                await page.waitForTimeout(300);
++                await page.keyboard.type(String(stateFullName || stateRaw || 'Oregon'), { delay: 40 });
++                await page.waitForTimeout(700);
++                await page.keyboard.press('ArrowDown').catch(() => {});
++                await page.waitForTimeout(150);
++                if (await acceptHighlightedBillingOption(field)) {
++                    await page.waitForTimeout(500);
++                    console.log('  [Stripe] 键盘选择州成功（快速路径）');
++                    return true;
++                }
++            } catch (_) { /* 落到原有路径 */ }
+             const picked = await selectBillingComboboxItem(page, { el: field }, [stateFullName, stateRaw].filter(Boolean), '州/省');
+             if (picked) return true;
+ 
