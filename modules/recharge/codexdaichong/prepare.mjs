@@ -742,7 +742,7 @@ export async function verifyCodexdaichongSource(directory) {
     const probePayloadFile = probePayload.files[name];
     if (probePayloadFile && probePayloadFile.original !== afterProbe)
       throw new Error('建单诊断取值补丁基准不符：' + name);
-    const expected = probePayloadFile?.approved || afterAutoCancel;
+    const expected = probePayloadFile?.approved || afterTierGuard;
     const proPlanNameFile = proPlanName.files[name];
     if (proPlanNameFile && proPlanNameFile.original !== expected)
       throw new Error('Pro plan_name 补丁基准不符：' + name);
