@@ -1,0 +1,23 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index a784065..3fa5ee1 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -276,6 +276,18 @@ async function fillCardFieldsOpenAiCheckout(page, cardInfo, timeout = 45000) {
+             console.log('[Stripe] ✅ 卡号/有效期/CVC 已填写 (单 iframe 多 input)');
+             return { ok: true };
+         }
++        if (count === 1) {
++            // Stripe 合并卡输入框（Plus 的 UI 结账页常见）：卡号、有效期、CVC 在同一个 input，
++            // 依次键入即可，框架会自动分段格式化。
++            const single = inputs.first();
++            await single.click();
++            await single.fill('').catch(() => { });
++            await single.pressSequentially(cardNumber, { delay: 60 });
++            await single.pressSequentially(cardExpiry, { delay: 60 });
++            await single.pressSequentially(cardCvc, { delay: 60 });
++            console.log('[Stripe] ✅ 合并卡输入框已填写（卡号+有效期+CVC 同一框）');
++            return { ok: true };
++        }
+     }
+ 
+     // 回退：discoverCardInputs 扫描所有 frame
