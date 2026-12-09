@@ -38,6 +38,8 @@ before(async () => {
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', planProbe2Patch], { cwd: beforeApproval });
   const planProbePatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/plan-probe/upstream-plan-probe.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', planProbePatch], { cwd: beforeApproval });
+  const cardTab2Patch = fileURLToPath(new URL('../modules/recharge/codexdaichong/card-tab2/upstream-card-tab2.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', cardTab2Patch], { cwd: beforeApproval });
   const cardTabPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/card-tab/upstream-card-tab.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', cardTabPatch], { cwd: beforeApproval });
   const sessionTimingPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/session-timing/upstream-session-timing.patch', import.meta.url));

@@ -1,0 +1,29 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 7b05825..6a6ca38 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -594,17 +594,15 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+         // 账号里有保存卡时 Stripe 默认选中「已保存」，不渲染卡号输入框；
+         // 这里先切到「银行卡」，用本次预留的卡付款，账单地址沿用页面上已填好的。
+         try {
+-            const savedTab = page.getByRole('tab', { name: /已保存|^saved$/i })
+-                .or(page.getByRole('button', { name: /已保存|^saved$/i }));
+-            const cardTab = page.getByRole('tab', { name: /^银行卡$|^card$/i })
+-                .or(page.getByRole('button', { name: /^银行卡$|^card$/i }));
++            // Saved / Card 是普通文本块（不是 tab 角色），按可见文案定位更稳。
++            const savedTab = page.getByText(/^(?:Saved|已保存)$/i).first();
++            const cardTab = page.getByText(/^(?:Card|银行卡)$/i).first();
+             const savedCount = await savedTab.count();
+-            const savedSelected = savedCount > 0
+-                && /true/i.test(String(await savedTab.first().getAttribute('aria-selected') || ''));
+-            if ((savedSelected || savedCount > 0) && await cardTab.count() > 0) {
+-                await cardTab.first().click({ timeout: 5000 }).catch(() => { });
++            const cardCount = await cardTab.count();
++            if (savedCount > 0 && cardCount > 0) {
++                await cardTab.click({ timeout: 5000 }).catch(() => { });
+                 await page.waitForTimeout(600);
+-                console.log('[Stripe] 已从「已保存」切换到「银行卡」，使用本次预留卡');
++                console.log('[Stripe] 已从「保存卡」切换到「银行卡」，使用本次预留卡');
+             }
+         } catch (e) {
+             console.log('[Stripe] 保存卡切换跳过:', String(e.message).slice(0, 60));
