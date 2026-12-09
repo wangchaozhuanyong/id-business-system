@@ -152,6 +152,7 @@ WORKSPACE_UI_POLISH_CORE_FILES = (
     *WORKSPACE_UI_POLISH_ADDED_FILES,
 )
 WORKSPACE_UI_POLISH_PRESENTATION_FILES = WORKSPACE_UI_POLISH_CORE_FILES
+WORKSPACE_STOCK_LAYOUT_FILES = ("modules/recharge/codexdaichong/shell.css",)
 SECURITY_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
 )
@@ -190,6 +191,10 @@ PRESENTATION_SCOPES = {
         WORKSPACE_UI_POLISH_PRESENTATION_FILES,
         {"/redeem", "/workspace", "/admin", "/subscription", "/shell.js", "/shell.css"},
     ),
+    "workspaceStockLayoutPresentation": (
+        WORKSPACE_STOCK_LAYOUT_FILES,
+        {"/redeem", "/workspace", "/admin", "/shell.css"},
+    ),
 }
 PRESENTATION_MOUNT_ERRORS = {
     "paymentModePresentation": "recharge_presentation_mount_mismatch",
@@ -204,6 +209,7 @@ PRESENTATION_MOUNT_ERRORS = {
     "rechargeRedemptionCardImportPresentation": "recharge_presentation_mount_mismatch",
     "rechargePeripheralUiPresentation": "recharge_presentation_mount_mismatch",
     "workspaceUiPolishPresentation": "recharge_presentation_mount_mismatch",
+    "workspaceStockLayoutPresentation": "recharge_presentation_mount_mismatch",
 }
 ADAPTER_MOUNTS = ("modules", "deploy/recharge-core")
 LAUNCHERS = ("run-app", "app-entry.mjs", "check-app.mjs")
