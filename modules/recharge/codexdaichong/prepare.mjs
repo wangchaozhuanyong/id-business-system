@@ -53,6 +53,8 @@ const cardTab3Patch = new URL('./card-tab3/upstream-card-tab3.patch', import.met
 const cardTab3Files = ['stripe-payment.js'];
 const addrPickPatch = new URL('./addr-pick/upstream-addr-pick.patch', import.meta.url);
 const addrPickFiles = ['stripe-payment.js'];
+const singleCardPatch = new URL('./single-card/upstream-single-card.patch', import.meta.url);
+const singleCardFiles = ['stripe-payment.js'];
 const tierGuardPatch = new URL('./tier-guard/upstream-tier-guard.patch', import.meta.url);
 const tierGuardFiles = ['pricing-checkout.js'];
 const planProbePatch = new URL('./plan-probe/upstream-plan-probe.patch', import.meta.url);
@@ -228,6 +230,20 @@ async function approvedTierGuard(proAmountDiag) {
       manifest.files['pricing-checkout.js'].original !== proAmountDiag.files['pricing-checkout.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('档位回读补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedSingleCard(addrPick) {
+  const manifest = JSON.parse(await readFile(new URL('./single-card/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(singleCardPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(singleCardFiles) ||
+      JSON.stringify(names) !== JSON.stringify(singleCardFiles) ||
+      // 合并卡输入框接在国家/州选项点击之后。
+      manifest.files['stripe-payment.js'].original !== addrPick.files['stripe-payment.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('合并卡输入框补丁与审查清单不符');
   return manifest;
 }
 
@@ -594,6 +610,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const addrPickPath = fileURLToPath(addrPickPatch);
   await exec('git', [...args, '--check', addrPickPath], { cwd: directory });
   await exec('git', [...args, addrPickPath], { cwd: directory });
+  const singleCard = await approvedSingleCard(addrPick);
+  await verifyPatchPreimage(directory, singleCard);
+  const singleCardPath = fileURLToPath(singleCardPatch);
+  await exec('git', [...args, '--check', singleCardPath], { cwd: directory });
+  await exec('git', [...args, singleCardPath], { cwd: directory });
   const planProbe = await approvedPlanProbe(probePayload);
   await verifyPatchPreimage(directory, planProbe);
   const planProbePath = fileURLToPath(planProbePatch);
@@ -668,6 +689,7 @@ export async function verifyCodexdaichongSource(directory) {
   const cardTab2 = await approvedCardTab2(cardTab);
   const cardTab3 = await approvedCardTab3(cardTab2);
   const addrPick = await approvedAddrPick(cardTab3);
+  const singleCard = await approvedSingleCard(addrPick);
   const planProbe = await approvedPlanProbe(probePayload);
   const planProbe2 = await approvedPlanProbe2(planProbe);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
@@ -773,10 +795,14 @@ export async function verifyCodexdaichongSource(directory) {
     if (addrPickFile && addrPickFile.original !== afterCardTab3)
       throw new Error('国家/州选项点击补丁基准不符：' + name);
     const afterAddrPick = addrPickFile?.approved || afterCardTab3;
+    const singleCardFile = singleCard.files[name];
+    if (singleCardFile && singleCardFile.original !== afterAddrPick)
+      throw new Error('合并卡输入框补丁基准不符：' + name);
+    const afterSingleCard = singleCardFile?.approved || afterAddrPick;
     const planProbeFile = planProbe.files[name];
-    if (planProbeFile && planProbeFile.original !== afterAddrPick)
+    if (planProbeFile && planProbeFile.original !== afterSingleCard)
       throw new Error('订阅探测补丁基准不符：' + name);
-    const expectedOutcome = planProbeFile?.approved || afterAddrPick;
+    const expectedOutcome = planProbeFile?.approved || afterSingleCard;
     const planProbe2File = planProbe2.files[name];
     if (planProbe2File && planProbe2File.original !== expectedOutcome)
       throw new Error('订阅探测放宽补丁基准不符：' + name);
@@ -825,6 +851,7 @@ export async function verifyCodexdaichongSource(directory) {
     cardTab2Files: [...cardTab2Files], cardTab2PatchSha256: cardTab2.patchSha256,
     cardTab3Files: [...cardTab3Files], cardTab3PatchSha256: cardTab3.patchSha256,
     addrPickFiles: [...addrPickFiles], addrPickPatchSha256: addrPick.patchSha256,
+    singleCardFiles: [...singleCardFiles], singleCardPatchSha256: singleCard.patchSha256,
     planProbeFiles: [...planProbeFiles], planProbePatchSha256: planProbe.patchSha256,
     planProbe2Files: [...planProbe2Files], planProbe2PatchSha256: planProbe2.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };

@@ -1,0 +1,10 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "e0399cd0f160d8b0a6683f36d95c6dfe1385d79a0c5b347aedfb66394d44a04a",
+  "files": {
+    "stripe-payment.js": {
+      "original": "a78406558cf81d29b6b2d508eaaa88b530fb8f6e",
+      "approved": "3fa5ee13902cacf5d2afeb21bddb00ecea5e9197"
+    }
+  }
+}
