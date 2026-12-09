@@ -7,26 +7,27 @@ import time
 INSTANCE = "i-0838cebf64f0e2a89"
 
 BASH = r"""
-set -eu
+set -u
 root=/opt/id-business-independent
 echo "=== DISK ==="
-df -B1 "$root" | tail -1
+df -B1 "$root" 2>&1 | tail -2 || true
+echo "=== FREE_BYTES ==="
+python3 -c "import shutil;print(shutil.disk_usage('$root').free)" 2>&1 || true
 echo "=== DROPIN ==="
-drop=/etc/systemd/system/id-business-independent-website.service.d/*.conf
-cat $drop 2>/dev/null | head -20
+ls -la /etc/systemd/system/id-business-independent-website.service.d/ 2>&1 || true
+cat /etc/systemd/system/id-business-independent-website.service.d/*.conf 2>&1 | head -30 || true
 echo "=== CONTAINERS ==="
-docker ps --format '{{.Names}}|{{.Image}}|{{.Status}}' 2>/dev/null | sort
-echo "=== APP REVISION ==="
-docker inspect id-business-independent-website --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || true
+docker ps --format '{{.Names}}|{{.Status}}' 2>&1 | sort || true
 echo "=== SIDECAR REVISIONS ==="
-for c in $(docker ps --format '{{.Names}}' 2>/dev/null); do
-  rev=$(docker inspect "$c" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || echo none)
+for c in id-business-independent-app id-business-independent-drive-backup id-business-independent-sheets-sync id-business-independent-recharge id-business-independent-recharge-native; do
+  rev=$(docker inspect "$c" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' 2>/dev/null || echo missing)
   echo "$c=$rev"
 done
-echo "=== GATE ==="
-grep -c '# BEGIN ID CORE RELEASE ' /opt/id-business-independent/formal/private/gateway.caddyfile 2>/dev/null || echo "gateway-missing"
-echo "=== LAUNCHER ==="
-ls -la "$root/releases" | tail -5
+echo "=== GATEWAY FILES ==="
+ls -la /opt/id-business-independent/formal/private/ 2>&1 | head -20 || true
+grep -rl '# BEGIN ID CORE RELEASE ' /opt/id-business-independent/formal/private/ 2>/dev/null || echo "no-gate-file"
+echo "=== RELEASES ==="
+ls -1 "$root/releases" 2>&1 | tail -6 || true
 """
 
 
