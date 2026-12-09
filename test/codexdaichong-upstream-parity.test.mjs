@@ -38,6 +38,8 @@ before(async () => {
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', planProbe2Patch], { cwd: beforeApproval });
   const planProbePatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/plan-probe/upstream-plan-probe.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', planProbePatch], { cwd: beforeApproval });
+  const addrPickPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/addr-pick/upstream-addr-pick.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', addrPickPatch], { cwd: beforeApproval });
   const cardTab3Patch = fileURLToPath(new URL('../modules/recharge/codexdaichong/card-tab3/upstream-card-tab3.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', cardTab3Patch], { cwd: beforeApproval });
   const cardTab2Patch = fileURLToPath(new URL('../modules/recharge/codexdaichong/card-tab2/upstream-card-tab2.patch', import.meta.url));

@@ -51,6 +51,8 @@ const cardTab2Patch = new URL('./card-tab2/upstream-card-tab2.patch', import.met
 const cardTab2Files = ['stripe-payment.js'];
 const cardTab3Patch = new URL('./card-tab3/upstream-card-tab3.patch', import.meta.url);
 const cardTab3Files = ['stripe-payment.js'];
+const addrPickPatch = new URL('./addr-pick/upstream-addr-pick.patch', import.meta.url);
+const addrPickFiles = ['stripe-payment.js'];
 const planProbePatch = new URL('./plan-probe/upstream-plan-probe.patch', import.meta.url);
 const planProbeFiles = ['index.js'];
 const planProbe2Patch = new URL('./plan-probe2/upstream-plan-probe2.patch', import.meta.url);
@@ -210,6 +212,20 @@ async function approvedPlanProbe(probePayload) {
       manifest.files['index.js'].original !== probePayload.files['index.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('订阅探测补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedAddrPick(cardTab3) {
+  const manifest = JSON.parse(await readFile(new URL('./addr-pick/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(addrPickPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(addrPickFiles) ||
+      JSON.stringify(names) !== JSON.stringify(addrPickFiles) ||
+      // 国家/州选项点击接在容器点击版之后。
+      manifest.files['stripe-payment.js'].original !== cardTab3.files['stripe-payment.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('国家/州选项点击补丁与审查清单不符');
   return manifest;
 }
 
@@ -552,6 +568,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const cardTab3Path = fileURLToPath(cardTab3Patch);
   await exec('git', [...args, '--check', cardTab3Path], { cwd: directory });
   await exec('git', [...args, cardTab3Path], { cwd: directory });
+  const addrPick = await approvedAddrPick(cardTab3);
+  await verifyPatchPreimage(directory, addrPick);
+  const addrPickPath = fileURLToPath(addrPickPatch);
+  await exec('git', [...args, '--check', addrPickPath], { cwd: directory });
+  await exec('git', [...args, addrPickPath], { cwd: directory });
   const planProbe = await approvedPlanProbe(probePayload);
   await verifyPatchPreimage(directory, planProbe);
   const planProbePath = fileURLToPath(planProbePatch);
@@ -624,6 +645,7 @@ export async function verifyCodexdaichongSource(directory) {
   const cardTab = await approvedCardTab(addrFast);
   const cardTab2 = await approvedCardTab2(cardTab);
   const cardTab3 = await approvedCardTab3(cardTab2);
+  const addrPick = await approvedAddrPick(cardTab3);
   const planProbe = await approvedPlanProbe(probePayload);
   const planProbe2 = await approvedPlanProbe2(planProbe);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
@@ -719,10 +741,14 @@ export async function verifyCodexdaichongSource(directory) {
     if (cardTab3File && cardTab3File.original !== beforeProbe)
       throw new Error('保存卡切换（容器点击）补丁基准不符：' + name);
     const afterCardTab3 = cardTab3File?.approved || beforeProbe;
+    const addrPickFile = addrPick.files[name];
+    if (addrPickFile && addrPickFile.original !== afterCardTab3)
+      throw new Error('国家/州选项点击补丁基准不符：' + name);
+    const afterAddrPick = addrPickFile?.approved || afterCardTab3;
     const planProbeFile = planProbe.files[name];
-    if (planProbeFile && planProbeFile.original !== afterCardTab3)
+    if (planProbeFile && planProbeFile.original !== afterAddrPick)
       throw new Error('订阅探测补丁基准不符：' + name);
-    const expectedOutcome = planProbeFile?.approved || afterCardTab3;
+    const expectedOutcome = planProbeFile?.approved || afterAddrPick;
     const planProbe2File = planProbe2.files[name];
     if (planProbe2File && planProbe2File.original !== expectedOutcome)
       throw new Error('订阅探测放宽补丁基准不符：' + name);
@@ -769,6 +795,7 @@ export async function verifyCodexdaichongSource(directory) {
     cardTabFiles: [...cardTabFiles], cardTabPatchSha256: cardTab.patchSha256,
     cardTab2Files: [...cardTab2Files], cardTab2PatchSha256: cardTab2.patchSha256,
     cardTab3Files: [...cardTab3Files], cardTab3PatchSha256: cardTab3.patchSha256,
+    addrPickFiles: [...addrPickFiles], addrPickPatchSha256: addrPick.patchSha256,
     planProbeFiles: [...planProbeFiles], planProbePatchSha256: planProbe.patchSha256,
     planProbe2Files: [...planProbe2Files], planProbe2PatchSha256: planProbe2.patchSha256,
     sessionRefreshFiles: [...sessionFiles], sessionRefreshPatchSha256: sessionRefresh.patchSha256 };

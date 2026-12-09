@@ -1,0 +1,48 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 29117ac..a784065 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -1912,6 +1912,21 @@ async function selectBillingCountry(page, optionLabels) {
+                     }
+                 }
+             } catch (_) { /* 落到原有路径 */ }
++            // 点开下拉后直接按 role=option 命中目标，避免扫描整张列表导致的 25s 超时。
++            try {
++                await field.click({ timeout: 4000 });
++                await page.waitForTimeout(500);
++                for (const label of optionLabels) {
++                    const escaped = String(label).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
++                    const option = page.getByRole('option', { name: new RegExp(`^${escaped}$`, 'i') }).first();
++                    if (await option.count() > 0) {
++                        await option.click({ timeout: 3000 });
++                        await page.waitForTimeout(500);
++                        console.log(`  [Stripe] 直接点选国家: ${label}`);
++                        return true;
++                    }
++                }
++            } catch (_) { /* 落回原有路径 */ }
+             const picked = await selectBillingComboboxItem(page, { el: field }, optionLabels, '国家');
+             if (picked) return true;
+ 
+@@ -1979,6 +1994,21 @@ async function selectBillingState(page, stateFullName, stateRaw) {
+                     return true;
+                 }
+             } catch (_) { /* 落到原有路径 */ }
++            // 州同样：点开下拉直接命中选项，避免逐条扫描。
++            try {
++                await field.click({ timeout: 4000 });
++                await page.waitForTimeout(500);
++                for (const label of [stateFullName, stateRaw].filter(Boolean)) {
++                    const escaped = String(label).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
++                    const option = page.getByRole('option', { name: new RegExp(`^${escaped}$`, 'i') }).first();
++                    if (await option.count() > 0) {
++                        await option.click({ timeout: 3000 });
++                        await page.waitForTimeout(500);
++                        console.log(`  [Stripe] 直接点选州: ${label}`);
++                        return true;
++                    }
++                }
++            } catch (_) { /* 落回原有路径 */ }
+             const picked = await selectBillingComboboxItem(page, { el: field }, [stateFullName, stateRaw].filter(Boolean), '州/省');
+             if (picked) return true;
+ 
