@@ -54,6 +54,8 @@ before(async () => {
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', proPlanNamePatch], { cwd: beforeApproval });
   const probePayloadPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/probe-payload/upstream-probe-payload.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', probePayloadPatch], { cwd: beforeApproval });
+  const tierGuardPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/tier-guard/upstream-tier-guard.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', tierGuardPatch], { cwd: beforeApproval });
   const proAmountDiagPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', proAmountDiagPatch], { cwd: beforeApproval });
   const autoCancelPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/auto-cancel/upstream-auto-cancel.patch', import.meta.url));

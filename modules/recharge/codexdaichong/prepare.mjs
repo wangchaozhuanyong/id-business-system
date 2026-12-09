@@ -53,6 +53,8 @@ const cardTab3Patch = new URL('./card-tab3/upstream-card-tab3.patch', import.met
 const cardTab3Files = ['stripe-payment.js'];
 const addrPickPatch = new URL('./addr-pick/upstream-addr-pick.patch', import.meta.url);
 const addrPickFiles = ['stripe-payment.js'];
+const tierGuardPatch = new URL('./tier-guard/upstream-tier-guard.patch', import.meta.url);
+const tierGuardFiles = ['pricing-checkout.js'];
 const planProbePatch = new URL('./plan-probe/upstream-plan-probe.patch', import.meta.url);
 const planProbeFiles = ['index.js'];
 const planProbe2Patch = new URL('./plan-probe2/upstream-plan-probe2.patch', import.meta.url);
@@ -212,6 +214,20 @@ async function approvedPlanProbe(probePayload) {
       manifest.files['index.js'].original !== probePayload.files['index.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('订阅探测补丁与审查清单不符');
+  return manifest;
+}
+
+async function approvedTierGuard(proAmountDiag) {
+  const manifest = JSON.parse(await readFile(new URL('./tier-guard/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(tierGuardPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(tierGuardFiles) ||
+      JSON.stringify(names) !== JSON.stringify(tierGuardFiles) ||
+      // 档位回读接在 Pro 金额诊断之后。
+      manifest.files['pricing-checkout.js'].original !== proAmountDiag.files['pricing-checkout.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('档位回读补丁与审查清单不符');
   return manifest;
 }
 
@@ -533,6 +549,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const proAmountDiagPath = fileURLToPath(proAmountDiagPatch);
   await exec('git', [...args, '--check', proAmountDiagPath], { cwd: directory });
   await exec('git', [...args, proAmountDiagPath], { cwd: directory });
+  const tierGuard = await approvedTierGuard(proAmountDiag);
+  await verifyPatchPreimage(directory, tierGuard);
+  const tierGuardPath = fileURLToPath(tierGuardPatch);
+  await exec('git', [...args, '--check', tierGuardPath], { cwd: directory });
+  await exec('git', [...args, tierGuardPath], { cwd: directory });
   const probePayload = await approvedProbePayload(checkoutProbe);
   await verifyPatchPreimage(directory, probePayload);
   const probePayloadPath = fileURLToPath(probePayloadPatch);
@@ -638,6 +659,7 @@ export async function verifyCodexdaichongSource(directory) {
   const proTier = await approvedProTier(plusTrial);
   const proTierAmount = await approvedProTierAmount(proTier);
   const proAmountDiag = await approvedProAmountDiag(proTierAmount);
+  const tierGuard = await approvedTierGuard(proAmountDiag);
   const probePayload = await approvedProbePayload(checkoutProbe);
   const proPlanName = await approvedProPlanName();
   const addrFast = await approvedAddrFast(fastCheckout);
@@ -709,6 +731,10 @@ export async function verifyCodexdaichongSource(directory) {
     if (proAmountDiagFile && proAmountDiagFile.original !== afterProTierAmount)
       throw new Error('Pro 金额诊断补丁基准不符：' + name);
     const afterProAmountDiag = proAmountDiagFile?.approved || afterProTierAmount;
+    const tierGuardFile = tierGuard.files[name];
+    if (tierGuardFile && tierGuardFile.original !== afterProAmountDiag)
+      throw new Error('档位回读补丁基准不符：' + name);
+    const afterTierGuard = tierGuardFile?.approved || afterProAmountDiag;
     const autoCancelFile = autoCancel.files[name];
     if (autoCancelFile && autoCancelFile.original !== afterSession)
       throw new Error('自动取消续费补丁基准不符：' + name);
@@ -716,7 +742,9 @@ export async function verifyCodexdaichongSource(directory) {
     const probePayloadFile = probePayload.files[name];
     if (probePayloadFile && probePayloadFile.original !== afterProbe)
       throw new Error('建单诊断取值补丁基准不符：' + name);
-    const expected = probePayloadFile?.approved || afterAutoCancel;
+    // 两条链并行：pricing-checkout 走 tierGuard，server.js 走 autoCancel。
+    const expected = probePayloadFile?.approved
+      || (autoCancelFile ? afterAutoCancel : afterTierGuard);
     const proPlanNameFile = proPlanName.files[name];
     if (proPlanNameFile && proPlanNameFile.original !== expected)
       throw new Error('Pro plan_name 补丁基准不符：' + name);
@@ -788,6 +816,7 @@ export async function verifyCodexdaichongSource(directory) {
     proTierAmountFiles: [...proTierAmountFiles], proTierAmountPatchSha256: proTierAmount.patchSha256,
     autoCancelFiles: [...autoCancelFiles], autoCancelPatchSha256: autoCancel.patchSha256,
     proAmountDiagFiles: [...proAmountDiagFiles], proAmountDiagPatchSha256: proAmountDiag.patchSha256,
+    tierGuardFiles: [...tierGuardFiles], tierGuardPatchSha256: tierGuard.patchSha256,
     probePayloadFiles: [...probePayloadFiles], probePayloadPatchSha256: probePayload.patchSha256,
     proPlanNameFiles: [...proPlanNameFiles], proPlanNamePatchSha256: proPlanName.patchSha256,
     addrFastFiles: [...addrFastFiles], addrFastPatchSha256: addrFast.patchSha256,
