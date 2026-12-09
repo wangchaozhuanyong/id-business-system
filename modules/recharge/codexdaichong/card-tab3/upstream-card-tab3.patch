@@ -1,0 +1,24 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 6a6ca38..29117ac 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -600,9 +600,16 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+             const savedCount = await savedTab.count();
+             const cardCount = await cardTab.count();
+             if (savedCount > 0 && cardCount > 0) {
+-                await cardTab.click({ timeout: 5000 }).catch(() => { });
+-                await page.waitForTimeout(600);
+-                console.log('[Stripe] 已从「保存卡」切换到「银行卡」，使用本次预留卡');
++                // 文本本身不一定可点击：先点它的卡片容器，再兜底点文本本身。
++                const cardBox = cardTab.locator('xpath=..');
++                const boxClicked = await cardBox.click({ timeout: 4000 }).then(() => true).catch(() => false);
++                if (!boxClicked) await cardTab.click({ timeout: 4000 }).catch(() => { });
++                await page.waitForTimeout(900);
++                // 回读卡号输入框数量，用于确认切换是否真的生效。
++                const cardInputs = await page
++                    .locator('input[autocomplete="cc-number"], input[name="cardnumber"], input[aria-label*="card" i]')
++                    .count().catch(() => 0);
++                console.log(`[Stripe] 已尝试切到「银行卡」（容器点击=${boxClicked}，卡号输入框=${cardInputs} 个）`);
+             }
+         } catch (e) {
+             console.log('[Stripe] 保存卡切换跳过:', String(e.message).slice(0, 60));
