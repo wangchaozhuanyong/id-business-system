@@ -1,0 +1,30 @@
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+index 242c8a8..c64d4c1 100644
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -859,6 +859,25 @@ async function verifyProPricingCheckout(page, { tier, currency, amount }) {
+     if (!selectedCents && !labelCents) {
+         throw new Error(`结账页未能读出 Pro ${tier} 的金额，已停止开通`);
+     }
++    // 档位回读：Pro 组内顺序固定为 100 / 200 / 500，必须选中目标那一项。
++    // 有的账号某些档位是禁用（灰化）的，点不动时页面仍停在其他档位——
++    // 这种情况必须停，否则会用错档位的金额去付款。
++    const tierIndex = { '100': 0, '200': 1, '500': 2 }[String(tier).replace(/\D/g, '')];
++    if (tierIndex !== undefined) {
++        const radios = group.getByRole('radio').filter({ visible: true });
++        const radioCount = await radios.count().catch(() => 0);
++        let checkedIndex = -1;
++        for (let i = 0; i < radioCount; i += 1) {
++            if (await radios.nth(i).isChecked().catch(() => false)) { checkedIndex = i; break; }
++        }
++        if (radioCount >= 3 && checkedIndex !== tierIndex) {
++            const checkedText = checkedIndex >= 0
++                ? String(await radios.nth(checkedIndex).innerText().catch(() => '')).replace(/\s+/g, ' ')
++                : '(未选中任何档位)';
++            throw new Error(`结账页选中的档位与目标 Pro ${tier} 不一致（当前: ${checkedText.slice(0, 40)}），已停止开通`);
++        }
++        console.log(`  [Stripe] 档位回读: 目标 Pro ${tier} → 选中第 ${checkedIndex + 1} 项`);
++    }
+     console.log(`✅ [步骤] 已核对 Pro ${tier} 结账档位与金额 (${currency} ${(amount / 100).toFixed(2)})`);
+ }
+ 
