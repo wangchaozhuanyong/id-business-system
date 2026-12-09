@@ -28,6 +28,7 @@ from remote import (ACTION_PASSWORD_PRESENTATION_FILES, ASSET_METADATA_REPAIR_BA
                     RECHARGE_PERIPHERAL_UI_PRESENTATION_FILES,
                     WORKSPACE_INVOICE_SOURCE, WORKSPACE_UI_POLISH_ADDED_FILES,
                     WORKSPACE_UI_POLISH_CORE_FILES, WORKSPACE_UI_POLISH_PRESENTATION_FILES,
+                    WORKSPACE_STOCK_LAYOUT_FILES,
                     PRESENTATION_MOUNT_ERRORS, asset_bundle_summary, is_payment_approval_recovery,
                     PAYMENT_APPROVAL_RECOVERY_ADAPTER, PAYMENT_APPROVAL_RECOVERY_SITE)
 
@@ -72,6 +73,8 @@ RECHARGE_PERIPHERAL_UI_MANIFEST = "recharge-peripheral-ui-20261204.json"
 RECHARGE_PERIPHERAL_UI_MANIFEST_PATH = f"deploy/website/{RECHARGE_PERIPHERAL_UI_MANIFEST}"
 WORKSPACE_UI_POLISH_MANIFEST = "workspace-ui-polish-20261209.json"
 WORKSPACE_UI_POLISH_MANIFEST_PATH = f"deploy/website/{WORKSPACE_UI_POLISH_MANIFEST}"
+WORKSPACE_STOCK_LAYOUT_MANIFEST = "workspace-stock-layout-20261209.json"
+WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH = f"deploy/website/{WORKSPACE_STOCK_LAYOUT_MANIFEST}"
 CORE_PATHS = ("deploy/recharge-core", "deploy/caddy", "modules/recharge/codexdaichong", "package.json",
               PROXY_TYPE_CATALOG, TASK_HISTORY_MANIFEST_PATH, ADMIN_WORKSPACE_MANIFEST_PATH,
               SUBSCRIPTION_INVOICE_MANIFEST_PATH, ACTION_PASSWORD_MANIFEST_PATH, CARD_NUMBER_MANIFEST_PATH,
@@ -79,7 +82,7 @@ CORE_PATHS = ("deploy/recharge-core", "deploy/caddy", "modules/recharge/codexdai
               RECHARGE_REDEMPTION_CARD_IMPORT_MANIFEST_PATH, ORBITCARD_LAYOUT_MANIFEST_PATH,
               CARD_POOL_LIMIT_MANIFEST_PATH, CARD_POOL_TOGGLE_MANIFEST_PATH,
               CARD_REUSE_LIMITS_MANIFEST_PATH, MOBILE_LAYOUT_MANIFEST_PATH, PAYMENT_MODE_MANIFEST_PATH,
-              RECHARGE_PERIPHERAL_UI_MANIFEST_PATH, WORKSPACE_UI_POLISH_MANIFEST_PATH)
+              RECHARGE_PERIPHERAL_UI_MANIFEST_PATH, WORKSPACE_UI_POLISH_MANIFEST_PATH, WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH)
 ADAPTER_SCOPE = {
     "modules/recharge/codexdaichong/gateway.mjs", "modules/recharge/codexdaichong/local-gateway.mjs",
     "modules/recharge/codexdaichong/native-adapter.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
@@ -279,6 +282,7 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "modules/recharge/codexdaichong/session/manifest.json",
     "modules/recharge/codexdaichong/session/upstream-session-refresh.patch",
     WORKSPACE_UI_POLISH_MANIFEST_PATH,
+    WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH,
 }
 PROXY_TYPE_CORE_SCOPE = {
     PROXY_TYPE_CATALOG, "deploy/recharge-core/canary.py", "deploy/recharge-core/card-plans-canary.mjs",
@@ -684,6 +688,9 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
         return "workspaceUiPolishPresentation", require_presentation_approval(
             base, sha, WORKSPACE_UI_POLISH_MANIFEST, WORKSPACE_UI_POLISH_PRESENTATION_FILES,
             added_files=WORKSPACE_UI_POLISH_ADDED_FILES)
+    elif changed == {*WORKSPACE_STOCK_LAYOUT_FILES, WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH}:
+        return "workspaceStockLayoutPresentation", require_presentation_approval(
+            base, sha, WORKSPACE_STOCK_LAYOUT_MANIFEST, WORKSPACE_STOCK_LAYOUT_FILES)
     elif changed == set(CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES):
         return "checkoutDiagnosticPresentation", require_presentation_approval(
             base, sha, "checkout-diagnostic-20261114.json", CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES)
@@ -1174,6 +1181,8 @@ def main(sample_backup_resources=False):
         files += (RECHARGE_PERIPHERAL_UI_MANIFEST_PATH,)
     if presentation_scope == "workspaceUiPolishPresentation":
         files += (WORKSPACE_UI_POLISH_MANIFEST_PATH, "frontend/recharge-partners.mjs")
+    if presentation_scope == "workspaceStockLayoutPresentation":
+        files += (WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH,)
     if presentation_scope == "rechargeAdminWorkspacePresentation":
         files += ("frontend/finance-collection.js", "server/finance/collection-route.mjs", "server/card-management.mjs",
                   "deploy/website/check-business-action.mjs")

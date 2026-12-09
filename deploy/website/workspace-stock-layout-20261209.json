@@ -1,0 +1,11 @@
+{
+  "baseWebsiteSha": "3a654319ff8c0fa974bb5b556fb59f0be8ca17b1",
+  "beforeAssetsSha256": "1f6871d25bdaaa55beba48a46f0aad4fbf643b4bc4a43d9188190e667c794575",
+  "assetsSha256": "380ff38f1076033a78fbb94752ebe8591f55cde187b66a9dbd4a6b8337c794575",
+  "files": {
+    "modules/recharge/codexdaichong/shell.css": {
+      "before": "6799736ec3d68c627895ede9afda3b5cc714f9795ae62c87ef5a0b669838458a",
+      "after": "7282676a3f4f24293e4884418408369dab1211324a4228624844cc8e33fe2d4a"
+    }
+  }
+}
