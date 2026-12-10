@@ -270,7 +270,7 @@ export function createStaffWorkspaces({ store, client, publicOrigin, getAuth, re
       return { ...current, pending };
     }
     if (route !== 'finance/cards' || request.method !== 'POST') fail(405, '此操作不可用');
-    if (Object.hasOwn(cardActions, body.action)) requireRecent(getAuth(), request);
+    if (body.action !== 'import' && Object.hasOwn(cardActions, body.action)) requireRecent(getAuth(), request);
     const operation = describeWriteOperation(request.headers['x-id-operation'], actor, [route, body]);
     const reconciling = body.action === 'reconcile';
     if (!reconciling && !operation) fail(400, '请从当前页面提交银行卡维护');

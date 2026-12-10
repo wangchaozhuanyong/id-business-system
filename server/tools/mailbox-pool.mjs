@@ -131,12 +131,13 @@ export function mailboxRotationProblem(item) {
 }
 
 export function planMailboxRotations(snapshot, inventory, body, now = Date.now()) {
+  const byEmailLookup = body.mode === 'single' && !body.ids && typeof body.email === 'string' && body.email.trim();
   if (!['google', 'pool'].includes(body.scope) || !['single', 'selected', 'all'].includes(body.mode) ||
-      (body.mode !== 'all' && (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 10000 ||
+      (body.mode !== 'all' && !byEmailLookup && (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 10000 ||
         (body.mode === 'single' && body.ids.length !== 1) || new Set(body.ids).size !== body.ids.length ||
         body.ids.some(id => typeof id !== 'string' || !id || id.length > 160))))
     throw new MailboxPoolError(400, '请选择要重置的邮箱');
-  if (body.version !== snapshot.version || body.inventoryVersion !== inventory.version)
+  if (!byEmailLookup && (body.version !== snapshot.version || body.inventoryVersion !== inventory.version))
     throw new MailboxPoolError(409, '邮箱池或库存资料已更新，请刷新后重新选择');
   const view = inventoryMailboxPool(mailboxPoolMetadata(snapshot), inventory);
   const byEmail = new Map(view.items.map(row => [emailKey(row.email), row]));
@@ -144,12 +145,13 @@ export function planMailboxRotations(snapshot, inventory, body, now = Date.now()
     (inventory.data?.mailboxes || []).filter(asset => asset.type === 'google' && !asset.deleted)
       .map(asset => ({ id: asset.id, row: byEmail.get(emailKey(asset.email)), asset }));
   const index = new Map(targets.map(target => [target.id, target]));
-  const selected = body.mode === 'all' ? targets : body.ids.map(id => index.get(id) || { id });
+  const resolvedIds = byEmailLookup ? [byEmail.get(emailKey(byEmailLookup))?.id || ''] : body.ids;
+  const selected = body.mode === 'all' ? targets : resolvedIds.map(id => index.get(id) || { id, ...(byEmailLookup && { email: emailKey(byEmailLookup) }) });
   const items = mailboxPoolItems(snapshot);
   const credentials = new Map(items.map(row => [row.id, row]));
   const updates = new Map();
   const counts = queryCodeCounts(items);
-  const validDays = view.defaultValidDays;
+  const validDays = body.validDays === 30 ? 30 : view.defaultValidDays;
   const updatedAt = new Date(now).toISOString();
   const expiresAt = new Date(now + validDays * 86_400_000).toISOString();
   const results = selected.map(({ id, row, asset }) => {

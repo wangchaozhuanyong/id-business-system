@@ -45,17 +45,17 @@ async function assertProxyLayout(frame, width) {
     assert(field.label.bottom <= field.control.top + 1, '字段名称应位于控件上方 ' + reason);
   }
   if (width > 900) {
-    assert(country.control.bottom <= type.label.top && type.control.right < address.control.left, '国家和类型位于左栏 ' + reason);
-    assert(Math.abs(country.label.top - address.label.top) <= 2 &&
-      Math.abs(country.control.top - address.control.top) <= 2, '左右栏标签和控件起点应对齐 ' + reason);
-    assert(Math.abs(type.control.bottom - address.control.bottom) <= 2, '上下两项与右侧地址框底边应对齐 ' + reason);
+    assert(entry.right < list.left && Math.abs(entry.top - list.top) <= 2, '操作面板位于左侧，数据表位于右侧 ' + reason);
+    assert(country.control.bottom <= type.label.top && type.control.bottom <= address.label.top + 1,
+      '左侧操作栏内国家、类型与地址依次纵向排列 ' + reason);
   } else {
     assert(Math.max(country.control.bottom, type.control.bottom) <= address.label.top + 1,
       '窄屏批量地址应位于国家与类型下方 ' + reason);
+    assert(entry.bottom <= list.top + 1 && Math.abs(entry.left - list.left) <= 1 && Math.abs(entry.right - list.right) <= 1,
+      '窄屏操作面板应在列表上方 ' + reason);
   }
-  assert(address.control.bottom <= save.top + 1 && save.bottom <= entry.bottom &&
-    entry.bottom <= list.top + 1 && Math.abs(entry.left - list.left) <= 1 && Math.abs(entry.right - list.right) <= 1,
-  '保存操作应在表单内，记录完整占据下方宽度 ' + reason);
+  assert(address.control.bottom <= save.top + 1 && save.bottom <= entry.bottom,
+  '保存操作应在表单内 ' + reason);
 }
 
 test('代理国家和类型必选，批量保存、补录类型及慢响应保留后续输入', { timeout: 90_000 }, async t => {
@@ -110,6 +110,17 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
         checkedAt: '2026-11-11T02:05:00.000Z' };
       checks.push(result);
       return route.fulfill({ json: { success: true, ok: true, latencyMs: 30, ...result } });
+    });
+    const deletedIds = [];
+    await context.route(api + 'proxies/*', async route => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      const id = Number(new URL(route.request().url()).pathname.split('/').at(-1));
+      deletedIds.push(id);
+      const index = rows.findIndex(item => item.id === id);
+      if (index >= 0) rows.splice(index, 1);
+      labels.delete(id);
+      types.delete(id);
+      return route.fulfill({ json: { success: true } });
     });
     await context.route(api + 'proxies', async route => {
       if (route.request().method() === 'GET') return route.fulfill({ json: { success: true, proxies: rows } });
@@ -270,6 +281,32 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
     assert.equal(await country.inputValue(), 'EG');
     assert.equal(await type.inputValue(), 'mobile');
     assert.equal(writes.length, 3, '返回保留录入状态，不能重复保存');
+    const search = frame.locator('#proxy_pool_search');
+    const batchDelete = frame.locator('#proxy_pool_batch_delete_btn');
+    const selectedCount = frame.locator('#proxy_pool_selected_count');
+    assert.equal(await batchDelete.isDisabled(), true);
+    await search.fill('203.0.113.42');
+    await search.press('Enter');
+    await frame.locator('#proxy_pool_body tr').first().waitFor();
+    assert.equal(await frame.locator('#proxy_pool_body tr').count(), 1);
+    assert(await frame.locator('#proxy_row_2').isVisible());
+    await search.fill('菲律宾');
+    await search.press('Enter');
+    await frame.locator('#proxy_row_3').waitFor();
+    assert.equal(await frame.locator('#proxy_pool_body tr').count(), 2);
+    if (width > 900) await frame.locator('#proxy_select_all').check();
+    else await frame.locator('#proxy_select_all_btn').click();
+    await selectedCount.filter({ hasText: '已选 2 条' }).waitFor();
+    assert.equal(await batchDelete.isDisabled(), false);
+    page.once('dialog', dialog => dialog.accept());
+    await batchDelete.click();
+    await frame.locator('#proxy_pool_body').getByText('没有匹配的代理，请调整搜索关键词').waitFor();
+    assert.deepEqual(deletedIds.sort((a, b) => a - b), [2, 3]);
+    await selectedCount.filter({ hasText: '已选 0 条' }).waitFor();
+    assert.equal(await batchDelete.isDisabled(), true);
+    await search.fill('');
+    await frame.locator('#proxy_row_1').waitFor();
+    assert.equal(await frame.locator('#proxy_pool_body tr').count(), 3);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(await input.evaluate(node => node.ownerDocument.documentElement.scrollWidth <= node.ownerDocument.defaultView.innerWidth), true);
     assert.deepEqual(errors, []);

@@ -529,6 +529,155 @@ loadRegionConfig = async function () {
         syncRechargeCheckoutRoute();
     }
 };
+const selectedProxyIds = new Set();
+let proxyPoolSearchQuery = '';
+let batchDeletingProxies = false;
+
+function matchesProxyPoolSearch(item, query) {
+    if (!query) return true;
+    const view = rechargeRoutingView;
+    const id = Number(item.id);
+    const labelCode = view?.proxyLabels?.find(entry => entry.proxyId === id)?.countryCode;
+    const typeCode = view?.proxyTypes?.find(entry => entry.proxyId === id)?.proxyType;
+    const check = view?.checks?.find(entry => entry.proxyId === id);
+    const checkOk = check ? check.status === 'verified' : Boolean(item.last_check_ok);
+    const exitIp = check?.status === 'verified' ? check.ip : (item.last_check_ok ? item.last_check_ip : '');
+    const exitCountry = check?.status === 'verified' ? check.countryCode : '';
+    const tokens = [
+        String(id),
+        item.protocol,
+        item.proxy_url_masked,
+        item.proxy_url,
+        item.last_check_error,
+        labelCode || (labelCode === null ? '待标注' : ''),
+        labelCode ? proxyCountryLabel(labelCode) : '',
+        typeCode,
+        typeCode && Object.hasOwn(rechargeProxyTypeLabels, typeCode) ? rechargeProxyTypeLabels[typeCode] : '未设置',
+        exitIp,
+        exitCountry,
+        exitCountry ? proxyCountryLabel(exitCountry) : '',
+        checkOk ? '活跃' : (check?.status === 'failed' || item.last_check_ok === false ? '不可用' : '未检测'),
+        item.is_active ? '启用' : '停用'
+    ];
+    return tokens.some(value => value && String(value).toLowerCase().includes(query));
+}
+
+function getFilteredProxyPoolList() {
+    const query = proxyPoolSearchQuery.trim().toLowerCase();
+    if (!query) return proxyPoolList;
+    return proxyPoolList.filter(item => matchesProxyPoolSearch(item, query));
+}
+
+function isProxySelected(id) {
+    return selectedProxyIds.has(Number(id));
+}
+
+function syncProxyPoolSelectionUI(pageRows = []) {
+    const rows = Array.isArray(pageRows) ? pageRows : [];
+    const filteredIds = new Set(getFilteredProxyPoolList().map(item => Number(item.id)));
+    const selectedVisibleCount = [...selectedProxyIds].filter(id => filteredIds.has(id)).length;
+    const countEl = document.getElementById('proxy_pool_selected_count');
+    if (countEl) countEl.textContent = `已选 ${selectedVisibleCount} 条`;
+    const batchBtn = document.getElementById('proxy_pool_batch_delete_btn');
+    if (batchBtn) {
+        batchBtn.disabled = batchDeletingProxies || selectedVisibleCount === 0;
+    }
+    const selectAll = document.getElementById('proxy_select_all');
+    const selectAllBtn = document.getElementById('proxy_select_all_btn');
+    const pageIds = rows.map(item => Number(item.id));
+    const selectedOnPage = pageIds.filter(id => selectedProxyIds.has(id)).length;
+    const allOnPageSelected = pageIds.length > 0 && selectedOnPage === pageIds.length;
+    if (selectAll) {
+        selectAll.disabled = pageIds.length === 0 || batchDeletingProxies;
+        selectAll.checked = allOnPageSelected;
+        selectAll.indeterminate = selectedOnPage > 0 && selectedOnPage < pageIds.length;
+    }
+    if (selectAllBtn) {
+        selectAllBtn.disabled = pageIds.length === 0 || batchDeletingProxies;
+        selectAllBtn.textContent = allOnPageSelected ? '取消全选' : '全选本页';
+    }
+}
+
+function toggleSelectAllProxiesButton() {
+    const body = document.getElementById('proxy_pool_body');
+    const pageIds = [...(body?.querySelectorAll('.proxy-row-checkbox') || [])]
+        .map(input => Number(input.dataset.proxySelect))
+        .filter(id => Number.isFinite(id));
+    const allSelected = pageIds.length > 0 && pageIds.every(id => selectedProxyIds.has(id));
+    toggleSelectAllProxies(!allSelected);
+}
+
+function toggleProxySelection(id, checked) {
+    const numId = Number(id);
+    if (!Number.isFinite(numId)) return;
+    if (checked) selectedProxyIds.add(numId);
+    else selectedProxyIds.delete(numId);
+    const body = document.getElementById('proxy_pool_body');
+    const visibleIds = [...(body?.querySelectorAll('.proxy-row-checkbox') || [])]
+        .map(input => ({ id: Number(input.dataset.proxySelect) }))
+        .filter(item => Number.isFinite(item.id));
+    syncProxyPoolSelectionUI(visibleIds);
+}
+
+function toggleSelectAllProxies(checked) {
+    const body = document.getElementById('proxy_pool_body');
+    const checkboxes = [...(body?.querySelectorAll('.proxy-row-checkbox') || [])];
+    const pageRows = [];
+    for (const box of checkboxes) {
+        const id = Number(box.dataset.proxySelect);
+        if (!Number.isFinite(id)) continue;
+        pageRows.push({ id });
+        box.checked = Boolean(checked);
+        if (checked) selectedProxyIds.add(id);
+        else selectedProxyIds.delete(id);
+    }
+    syncProxyPoolSelectionUI(pageRows);
+}
+
+async function batchDeleteSavedProxies() {
+    if (batchDeletingProxies) return;
+    const filteredIds = new Set(getFilteredProxyPoolList().map(item => Number(item.id)));
+    const targetIds = [...selectedProxyIds].filter(id => filteredIds.has(id));
+    if (!targetIds.length) return;
+    if (!confirm(`确定删除选中的 ${targetIds.length} 条代理？`)) return;
+    batchDeletingProxies = true;
+    const batchBtn = document.getElementById('proxy_pool_batch_delete_btn');
+    if (batchBtn) batchBtn.disabled = true;
+    let deleted = 0;
+    let failed = 0;
+    try {
+        for (const id of targetIds) {
+            try {
+                const res = await authFetch(`/api/admin/proxies/${id}`, { method: 'DELETE' });
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data?.success) throw new Error(data?.error || data?.message || '删除失败');
+                selectedProxyIds.delete(id);
+                deleted++;
+            } catch {
+                failed++;
+            }
+        }
+        if (deleted && !failed) showMessage(`已删除 ${deleted} 条代理`, 'success');
+        else if (deleted && failed) showMessage(`已删除 ${deleted} 条代理，${failed} 条删除失败`, 'warning');
+        else showMessage('批量删除代理失败', 'error');
+        await loadProxyPool().catch(() => {});
+    } finally {
+        batchDeletingProxies = false;
+        const body = document.getElementById('proxy_pool_body');
+        const currentRows = [...(body?.querySelectorAll('.proxy-row-checkbox') || [])]
+            .map(input => ({ id: Number(input.dataset.proxySelect) }))
+            .filter(item => Number.isFinite(item.id));
+        syncProxyPoolSelectionUI(currentRows);
+    }
+}
+
+document.addEventListener('input', event => {
+    if (event.target?.id !== 'proxy_pool_search') return;
+    proxyPoolSearchQuery = String(event.target.value || '');
+    if (paginationState?.proxy_pool) paginationState.proxy_pool.page = 1;
+    renderProxyPoolTable();
+});
+
 const originalRoutingLoadProxies = loadProxyPool;
 loadProxyPool = async function () {
     try { await originalRoutingLoadProxies(); }
@@ -543,8 +692,14 @@ loadProxyPool = async function () {
         }
         throw error;
     }
-    try { await loadRechargeRouting(true); }
-    catch (error) {
+    const existingIds = new Set(proxyPoolList.map(item => Number(item.id)));
+    for (const id of [...selectedProxyIds]) {
+        if (!existingIds.has(id)) selectedProxyIds.delete(id);
+    }
+    try {
+        await loadRechargeRouting(true);
+        if (proxyPoolSearchQuery.trim()) renderProxyPoolTable();
+    } catch (error) {
         const select = document.getElementById('proxy_add_country');
         if (select?.disabled) select.options[0].textContent = '国家选项暂不可用';
         throw error;

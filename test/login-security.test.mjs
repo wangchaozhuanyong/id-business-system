@@ -200,10 +200,10 @@ test('only own card pool changes, auto-renewal switches and IP bans need the act
     ['PUT', '/api/admin/recharge-routing'], ['POST', '/api/admin/recharge-routing/proxies'],
     ['PUT', '/api/admin/recharge-routing/proxies/1/country'], ['POST', '/api/admin/proxies'],
     ['DELETE', '/api/admin/addresses/1'], ['POST', '/api/admin/orbitcard/cards/1/restore'],
-    ['POST', '/api/external/cards/push']
+    ['POST', '/api/external/cards/push'], ['POST', '/api/admin/cards/import']
   ];
   const protectedActions = [
-    ['POST', '/api/admin/cards/import'], ['PUT', '/api/admin/cards/plan-policy'], ['DELETE', '/api/admin/cards/1'],
+    ['PUT', '/api/admin/cards/plan-policy'], ['DELETE', '/api/admin/cards/1'],
     ['POST', '/api/admin/subscription/cancel-auto-renew'], ['POST', '/api/admin/subscription/enable-auto-renew'],
     ['POST', '/api/admin/ip-bans'], ['DELETE', '/api/admin/ip-bans/1']
   ];

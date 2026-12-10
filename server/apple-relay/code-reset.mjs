@@ -154,18 +154,22 @@ export function createRelayDeliveryReconcile({ lookup, journal, now = Date.now }
 
 export function createRelayDeliveryReset({ lookup, mutate, journal, readAliases, now = Date.now }) {
   return async (body, actor, operationId) => {
-    const { mode, ids, inventoryVersion } = body;
+    const { mode, ids, inventoryVersion, email } = body;
+    const byEmail = mode === 'single' && !ids && typeof email === 'string' && email.trim();
     if (!['single', 'selected', 'all'].includes(mode) || !Number.isSafeInteger(inventoryVersion) || inventoryVersion < 0 ||
-        (mode !== 'all' && (!Array.isArray(ids) || !ids.length || ids.length > 10000 ||
+        (mode !== 'all' && !byEmail && (!Array.isArray(ids) || !ids.length || ids.length > 10000 ||
           (mode === 'single' && ids.length !== 1) || new Set(ids).size !== ids.length ||
           ids.some(id => typeof id !== 'string' || !/^[\w.:-]{1,180}$/.test(id)))))
       throw new RelayError(400, '请选择要重置的隐藏邮箱');
     let operation;
-    try { operation = describeWriteOperation(operationId, actor, [relayDeliveryDomain, mode, ids || [], inventoryVersion]); }
+    try { operation = describeWriteOperation(operationId, actor, [relayDeliveryDomain, mode, ids || (byEmail ? [byEmail.toLowerCase()] : []), inventoryVersion]); }
     catch (error) { throw new RelayError(error.status, error.message); }
     if (!operation || !journal) throw new RelayError(400, '重置操作编号无效，请重新打开页面');
     const { aliases, lookupBatch } = await readAliases();
-    const targets = mode === 'all' ? [...aliases.values()] : ids.map(id => aliases.get(id) || { id });
+    const resolvedIds = byEmail
+      ? [[...aliases.values()].find(row => String(row.email || '').trim().toLowerCase() === byEmail.toLowerCase())?.id || '']
+      : ids;
+    const targets = mode === 'all' ? [...aliases.values()] : resolvedIds.map(id => aliases.get(id) || { id });
     const started = journal.start(operation, inventoryVersion, targets);
     const receipts = started.rows.slice();
     const eligible = ({ local, owner }) => (!local.health || local.health === 'normal') &&

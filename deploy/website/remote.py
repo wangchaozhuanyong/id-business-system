@@ -153,6 +153,11 @@ WORKSPACE_UI_POLISH_CORE_FILES = (
 )
 WORKSPACE_UI_POLISH_PRESENTATION_FILES = WORKSPACE_UI_POLISH_CORE_FILES
 WORKSPACE_STOCK_LAYOUT_FILES = ("modules/recharge/codexdaichong/shell.css",)
+PROXY_POOL_LAYOUT_FILES = (
+    "modules/recharge/codexdaichong/assets.mjs",
+    "modules/recharge/codexdaichong/routing-admin.js",
+    "modules/recharge/codexdaichong/shell.css",
+)
 SECURITY_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
 )
@@ -194,6 +199,10 @@ PRESENTATION_SCOPES = {
     "workspaceStockLayoutPresentation": (
         WORKSPACE_STOCK_LAYOUT_FILES,
         {"/redeem", "/workspace", "/admin", "/shell.css"},
+    ),
+    "proxyPoolLayoutPresentation": (
+        PROXY_POOL_LAYOUT_FILES,
+        {"/admin", "/admin.js", "/shell.css"},
     ),
 }
 PRESENTATION_MOUNT_ERRORS = {

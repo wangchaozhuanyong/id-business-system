@@ -976,12 +976,42 @@ function adaptAdminScript(source, routingScript) {
   `);
   source = replaceSection(source, 'const TOKEN_KEY', 'const BUSINESS_PAGES', '');
   source = replaceOne(source,
+    "const pageRows = paginateAdminRows(tbody, 'proxy_pool', proxyPoolList);",
+    "const filteredProxyRows = typeof getFilteredProxyPoolList === 'function' ? getFilteredProxyPoolList() : proxyPoolList;\n            const pageRows = paginateAdminRows(tbody, 'proxy_pool', filteredProxyRows);");
+  source = replaceOne(source,
     '<td id="proxy_ip_${item.id}">${ipCell}</td>',
     '<td id="proxy_country_${item.id}" class="proxy-country-cell"></td>\n' +
       '                        <td id="proxy_type_${item.id}" class="proxy-type-cell"></td>\n' +
       '                        <td id="proxy_ip_${item.id}" class="proxy-exit-cell">${ipCell}</td>');
+  source = replaceOne(source,
+    '                    <tr id="proxy_row_${item.id}">',
+    '                    <tr id="proxy_row_${item.id}">\n' +
+      '                        <td class="proxy-select-cell" style="text-align:center;">\n' +
+      '                            <input type="checkbox" class="proxy-row-checkbox" data-proxy-select="${item.id}" aria-label="选择代理 ${item.id}" ${typeof isProxySelected === \'function\' && isProxySelected(item.id) ? \'checked\' : \'\'} onchange="toggleProxySelection(${item.id}, this.checked)">\n' +
+      '                        </td>');
   source = replaceOne(source, 'colspan="7">暂无代理，请在上方粘贴 URL 后点击「保存到代理池」',
-    'colspan="9">暂无代理，请选择国家和类型并录入代理');
+    'colspan="10">暂无代理，请选择国家和类型并录入代理');
+  source = replaceOne(source,
+    "                if (summary) summary.textContent = '共 0 条，启用 0 条';\n                return;",
+    "                if (summary) summary.textContent = '共 0 条，启用 0 条';\n                if (typeof syncProxyPoolSelectionUI === 'function') syncProxyPoolSelectionUI([]);\n                return;");
+  source = replaceOne(source,
+    '            const activeCount = proxyPoolList.filter((item) => item.is_active).length;\n            tbody.innerHTML = pageRows.map((item) => {',
+    '            const activeCount = proxyPoolList.filter((item) => item.is_active).length;\n' +
+      '            if (!filteredProxyRows.length) {\n' +
+      '                tbody.innerHTML = \'<tr><td colspan="10">没有匹配的代理，请调整搜索关键词</td></tr>\';\n' +
+      '                if (summary) summary.textContent = `匹配 0 条（共 ${proxyPoolList.length} 条，启用 ${activeCount} 条）`;\n' +
+      '                if (typeof syncProxyPoolSelectionUI === \'function\') syncProxyPoolSelectionUI([]);\n' +
+      '                return;\n' +
+      '            }\n' +
+      '            tbody.innerHTML = pageRows.map((item) => {');
+  source = replaceOne(source,
+    '            if (summary) {\n                summary.textContent = `共 ${proxyPoolList.length} 条，启用 ${activeCount} 条`;\n            }',
+    '            if (summary) {\n' +
+      '                summary.textContent = filteredProxyRows.length !== proxyPoolList.length\n' +
+      '                    ? `匹配 ${filteredProxyRows.length} 条（共 ${proxyPoolList.length} 条，启用 ${activeCount} 条）`\n' +
+      '                    : `共 ${proxyPoolList.length} 条，启用 ${activeCount} 条`;\n' +
+      '            }\n' +
+      '            if (typeof syncProxyPoolSelectionUI === \'function\') syncProxyPoolSelectionUI(pageRows);');
   source = replaceSection(source, 'function getAdminToken()', 'function formatDurationText(', '');
   source = replaceSection(
     source,
@@ -2989,16 +3019,43 @@ function adaptHtml(source, kind, renewalScript) {
       '<span id="proxy_add_hint" role="status">');
     source = replaceOne(source, `onclick="document.getElementById('proxy_add_input').value=''"`, 'onclick="clearProxyPoolEditor()"');
     source = replaceOne(source,
+      '<div class="panel" style="margin-bottom: 24px;">\n                <div class="panel-header">\n                    <h2 class="panel-title">添加代理</h2>',
+      '<div class="proxy-pool-workspace">\n            <div class="panel proxy-pool-entry-panel">\n                <div class="panel-header">\n                    <h2 class="panel-title">添加代理</h2>');
+    source = replaceOne(source,
+      '<div class="panel">\n                <div class="panel-header">\n                    <h2 class="panel-title">已保存代理</h2>',
+      '<div class="panel proxy-pool-list-panel">\n                <div class="panel-header">\n                    <h2 class="panel-title">已保存代理</h2>');
+    source = replaceOne(source,
       '<div class="table-container">\n                    <table class="admin-action-table proxy-pool-table">',
-      '<p id="proxy_pool_scroll_hint">左右滑动查看完整代理资料</p>\n' +
+      '<div class="proxy-pool-toolbar">\n' +
+        '                    <div class="proxy-pool-search">\n' +
+        '                        <label class="sr-only" for="proxy_pool_search">搜索代理</label>\n' +
+        '                        <input type="search" id="proxy_pool_search" class="asset-input" data-auto-search autocomplete="off" spellcheck="false" placeholder="搜索国家、IP、协议、类型或代理地址…" aria-label="搜索代理">\n' +
+        '                    </div>\n' +
+        '                    <div class="proxy-pool-batch-actions">\n' +
+        '                        <span id="proxy_pool_selected_count" class="proxy-pool-selected-count" role="status">已选 0 条</span>\n' +
+        '                        <button type="button" id="proxy_select_all_btn" class="btn btn-secondary proxy-select-all-btn" onclick="toggleSelectAllProxiesButton()" disabled>全选本页</button>\n' +
+        '                        <button type="button" id="proxy_pool_batch_delete_btn" class="btn btn-danger" onclick="batchDeleteSavedProxies()" disabled>\n' +
+        '                            <i data-lucide="trash-2"></i>\n' +
+        '                            批量删除\n' +
+        '                        </button>\n' +
+        '                    </div>\n' +
+        '                </div>\n' +
+        '                <p id="proxy_pool_scroll_hint">左右滑动查看完整代理资料</p>\n' +
         '                <div class="table-container" tabindex="0" role="region" aria-label="已保存代理，可横向滚动">\n' +
         '                    <table class="admin-action-table proxy-pool-table">');
+    source = replaceOne(source,
+      '<th width="72px" style="text-align:center">启用</th>',
+      '<th class="proxy-select-cell" style="width:44px; text-align:center"><input type="checkbox" id="proxy_select_all" aria-label="全选当前页代理" onchange="toggleSelectAllProxies(this.checked)"><span class="sr-only">选择</span></th>\n' +
+        '                                <th width="72px" style="text-align:center">启用</th>');
     source = replaceOne(source, '<th width="140px">出口 IP</th>',
       '<th scope="col" class="proxy-country-cell">标注国家</th>\n' +
         '                                <th scope="col" class="proxy-type-cell">代理类型</th>\n' +
         '                                <th scope="col" class="proxy-exit-cell">实测出口</th>');
     source = replaceOne(source, '<tbody id="proxy_pool_body">\n                            <tr><td colspan="7">',
-      '<tbody id="proxy_pool_body">\n                            <tr><td colspan="9">');
+      '<tbody id="proxy_pool_body">\n                            <tr><td colspan="10">');
+    source = replaceOne(source,
+      '<p id="proxy_pool_summary" style="font-size: 13px; color: var(--text-dim); margin-top: 12px;"></p>\n            </div>',
+      '<p id="proxy_pool_summary" style="font-size: 13px; color: var(--text-dim); margin-top: 12px;"></p>\n            </div>\n            </div>');
     source = source.replace('>支付地区设置</h2>', '>其他流程默认地区</h2>')
       .replace('选择支付地区后，系统将使用对应的币种进行 Stripe 支付。账单地址请在上方「免税地址」页面管理。',
         '此设置保留给其他原有流程。自动充值和支付页面调试统一使用上方套餐线路配置；账单地址仍沿用美国地址库。');
@@ -3071,6 +3128,7 @@ function adaptHtml(source, kind, renewalScript) {
       '/shell.css">\n' +
       '<link rel="stylesheet" href="/title-help.css">\n' +
       '<script src="/title-help.js" defer></script>\n' +
+      (kind === 'admin' ? '<script src="/search-input.js" defer></script>\n' : '') +
       '<script src="' +
       prefix +
       '/shell.js"></script>\n</head>'

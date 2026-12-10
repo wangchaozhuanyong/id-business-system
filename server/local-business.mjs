@@ -1254,7 +1254,8 @@ export function createLocalBusinessStore(databasePath) {
     };
   }
 
-  const deliveryKeys = ['relayQuery', 'googleCredentials', 'managedQuery'];
+  const deliveryKeys = ['relayQuery', 'googleCredentials', 'managedQuery',
+    'gptAccount', 'claudeAccount', 'appleBalance', 'geminiAccount', 'grokAccount'];
   const deliveryView = ({ version, data }) => ({ version, ...Object.fromEntries(deliveryKeys.map(key => [key, data?.delivery?.[key] || ''])) });
   const codeDigest = code => createHash('sha256').update(code).digest('hex');
 
@@ -1630,13 +1631,16 @@ export function createLocalBusinessStore(databasePath) {
       return deliveryView(readDocument(claudeGoogleCopyDomainPrefix + actor.id));
     },
     saveMailboxDeliverySettings(body, actor) {
-      if (!body || !deliveryKeys.every(key => typeof body[key] === 'string' && body[key].length <= 2000))
+      if (!body || !deliveryKeys.every(key => body[key] === undefined || (typeof body[key] === 'string' && body[key].length <= 2000)))
         throw new LocalDataError(400, '复制后缀最多 2000 字');
       return writeTransaction(() => {
         const domain = claudeGoogleCopyDomainPrefix + actor.id, current = readDocument(domain);
         if (current.version !== body.version) throw new LocalDataError(409, '复制设置已更新，请重新读取');
         const version = current.version + 1;
-        const delivery = Object.fromEntries(deliveryKeys.map(key => [key, body[key].replace(/\r\n?/g, '\n')]));
+        const delivery = Object.fromEntries(deliveryKeys.map(key => [
+          key,
+          (body[key] === undefined ? current.data?.delivery?.[key] || '' : body[key]).replace(/\r\n?/g, '\n')
+        ]));
         const data = { ...current.data, delivery };
         put.run(domain, version, encrypt(key, domain, version, JSON.stringify(data)));
         log.run(new Date().toISOString(), domain, 'mailbox_delivery_settings', auditSummary('保存邮箱复制设置', actor), version);

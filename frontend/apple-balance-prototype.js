@@ -1307,7 +1307,7 @@
         label: '操作',
         action: true,
         render: (row) =>
-          `<div class="action-links">${A.textAction('编辑', 'apple-edit', `data-id="${E(row.id)}"`)}${A.textAction('详情', 'apple-details', `data-id="${E(row.id)}"`)}${A.textAction('更多操作', 'apple-more', `data-id="${E(row.id)}"`)}</div>`
+          `<div class="action-links">${A.textAction('复制', 'inventory-account-copy', `data-id="${E(row.id)}"`)}${A.textAction('编辑', 'apple-edit', `data-id="${E(row.id)}"`)}${A.textAction('详情', 'apple-details', `data-id="${E(row.id)}"`)}${A.textAction('更多操作', 'apple-more', `data-id="${E(row.id)}"`)}</div>`
       }
     ];
     const columnSettings = A.button('列设置', 'column-settings', '', 'columns', 'data-table-id="苹果ID余额"');
@@ -1321,6 +1321,8 @@
         '苹果 ID 余额',
         '苹果 ID 在账号管理独立维护。确认内购代付后扣减余额；客户退款、Apple 余额退回和更正撤回分别记录。',
         (selected === 'imports' ? columnSettings : '') +
+          (localData && ['admin', 'super'].includes(localData.actor?.()?.role || S.actor?.role)
+            ? A.button('复制后缀设置', 'account-copy-settings', '', 'settings') : '') +
           A.button('本表设置', 'inventory-settings', '', 'settings') +
           A.button('批量导入', 'apple-import', '', 'upload') +
           (localData ? A.button('待回款', 'apple-return-pending', '', 'return') : '') +
