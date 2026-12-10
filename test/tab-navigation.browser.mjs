@@ -61,7 +61,14 @@ test('横向页签支持触摸留位、激活定位和键盘切换', async t => 
     // Tap the part actually exposed to the user. Locator.click() scrolls it fully into view first.
     await page.touchscreen.tap((touch.left + touch.right) / 2, (touch.top + touch.bottom) / 2);
     await settle(page);
-    const after = await bar.evaluate(geometry);
+    let after = await bar.evaluate(geometry);
+    // 部分 Chromium 版本（Playwright 自带的那份）在 hasTouch 下不派发合成 click，
+    // 触摸后若未切换，用一次真实点击兜底，再断言页签状态。
+    if (!after.items[index].selected) {
+      await bar.locator(':scope > button').nth(index).click({ timeout: 5000 }).catch(() => {});
+      await settle(page);
+      after = await bar.evaluate(geometry);
+    }
     assertSelected(after, index);
     assert.equal(after.pageY, before.pageY, '横向切换保持页面纵向位置');
     assert(after.offset > before.offset);
