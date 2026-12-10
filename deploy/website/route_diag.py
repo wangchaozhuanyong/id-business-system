@@ -13,14 +13,27 @@ echo "=== DISK ==="
 df -B1 "$root" 2>&1 | tail -2 || true
 echo "=== ROUTE ERRORS (APP LOG, 6h) ==="
 journalctl -u id-business-independent-app --since '6 hours ago' --no-pager 2>/dev/null \
-  | grep -aiE 'RechargeRouteError|充值线路|route|选路|proxy|proxy_assets' | tail -50 || true
-echo "=== ROUTE ERRORS (RECHARGE LOG, 6h) ==="
-journalctl -u id-business-independent-recharge --since '6 hours ago' --no-pager 2>/dev/null \
-  | grep -aiE 'RechargeRouteError|充值线路|route|选路' | tail -30 || true
-echo "=== PROXY TABLES ==="
-mysql -N -B -e "SHOW TABLES LIKE '%proxy%'" 2>&1 || true
-echo "=== ROUTE CONFIG ==="
-mysql -N -B -e "SELECT config_key, LEFT(config_value, 200) FROM app_config WHERE config_key LIKE '%route%' OR config_key LIKE '%region%'" 2>&1 || true
+  | grep -aiE 'RechargeRouteError|充值线路|route|选路|proxy' | tail -50 || true
+echo "=== ROUTE ERRORS (CONTAINER LOGS, 6h) ==="
+for c in id-business-independent-app id-business-independent-recharge id-business-independent-recharge-native; do
+  echo "--- $c ---"
+  docker logs --since 6h "$c" 2>&1 | grep -aiE 'RechargeRouteError|充值线路|route|选路|proxy_assets|代理池' | tail -25 || true
+done
+echo "=== ROUTE CONFIG (DB via container) ==="
+docker exec id-business-independent-recharge-native node -e '
+const fs=require("fs");
+const {createRequire}=require("module");
+const req=createRequire("/candidate/.runtime/codexdaichong/package.json");
+const mysql=req("mysql2/promise");
+(async()=>{
+  const db=await mysql.createConnection({host:process.env.DB_HOST||"172.17.0.2",port:+(process.env.DB_PORT||3306),user:process.env.DB_USER||"id_redesign_recharge",password:process.env.DB_PASSWORD,database:process.env.DB_NAME||"id_redesign_codexdaichong_prod",connectTimeout:4000});
+  const [rows]=await db.query("SELECT config_key, LEFT(config_value,200) AS v FROM app_config WHERE config_key LIKE \"%route%\" OR config_key LIKE \"%region%\"");
+  const [[counts]]=await db.query("SELECT COUNT(*) AS total, SUM(is_active=1) AS active FROM proxy_assets");
+  const [byCountry]=await db.query("SELECT l.country_code, COUNT(*) AS n, SUM(p.is_active=1) AS a FROM proxy_assets p LEFT JOIN id_recharge_proxy_country_labels l ON l.proxy_id=p.id GROUP BY l.country_code");
+  console.log(JSON.stringify({routeRows:rows,proxyTotals:counts,proxyByCountry:byCountry}));
+  await db.end();
+})().catch(e=>{console.log("ERR",e.message)});
+' 2>&1 | tail -5 || true
 """
 
 
