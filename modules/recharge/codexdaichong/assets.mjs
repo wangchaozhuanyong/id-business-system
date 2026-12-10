@@ -1330,7 +1330,7 @@ function adaptAdminScript(source, routingScript) {
   source = replaceOne(
     source,
     "            return '<span class=\"status-badge status-success\">正常</span>';",
-    "            if (card.is_enabled === 0 || card.is_enabled === false) return '<span class=\"status-badge\" style=\"background:rgba(107,114,128,0.15);color:var(--text-dim);border:1px solid rgba(107,114,128,0.3);\">已关闭</span>';\n            if (rechargeCardPlans.isExhausted(card)) return '<span class=\"status-badge status-exhausted\">已用满</span>';\n            return '<span class=\"status-badge status-success\">正常</span>';"
+    "            if (card.is_enabled === 0 || card.is_enabled === false || card.is_active === 0 || card.is_active === false) return '<span class=\"status-badge\" style=\"background:rgba(107,114,128,0.15);color:var(--text-dim);border:1px solid rgba(107,114,128,0.3);\">已关闭</span>';\n            if (rechargeCardPlans.isExhausted(card)) return '<span class=\"status-badge status-exhausted\">已用满</span>';\n            return '<span class=\"status-badge status-success\">正常</span>';"
   );
   const deleteCardButton = '<button class="btn-delete" onclick="deleteCardPoolItem(${card.id})" title="删除">\n' +
     '                            <i data-lucide="trash-2"></i>\n                        </button>';
@@ -1405,7 +1405,7 @@ function adaptAdminScript(source, routingScript) {
                 cardKey + '">修改</button>';
         }
         function renderCardToggleEnableButton(card) {
-            const isEnabled = !(card.is_enabled === 0 || card.is_enabled === false);
+            const isEnabled = !(card.is_enabled === 0 || card.is_enabled === false || card.is_active === 0 || card.is_active === false);
             return '<button type="button" class="btn btn-secondary card-toggle-enable-btn" data-toggle-card-id="' + card.id +
                 '" data-toggle-target="' + (isEnabled ? 0 : 1) + '" title="' + (isEnabled ? '点击关闭此卡（暂停调用）' : '点击开启此卡（允许调用）') +
                 '" style="padding: 2px 7px; font-size: 12px; margin-right: 4px; color: ' + (isEnabled ? 'var(--success,#10b981)' : 'var(--text-dim,#6b7280)') + ';">' +

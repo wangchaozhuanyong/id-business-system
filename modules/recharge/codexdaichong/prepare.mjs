@@ -35,6 +35,8 @@ const proTierAmountPatch = new URL('./pro-tier-amount/upstream-pro-tier-amount.p
 const proTierAmountFiles = ['pricing-checkout.js'];
 const autoCancelPatch = new URL('./auto-cancel/upstream-auto-cancel.patch', import.meta.url);
 const autoCancelFiles = ['server.js'];
+const cardTogglePatch = new URL('./card-toggle/upstream-card-toggle.patch', import.meta.url);
+const cardToggleFiles = ['server.js'];
 const proAmountDiagPatch = new URL('./pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url);
 const proAmountDiagFiles = ['pricing-checkout.js'];
 const probePayloadPatch = new URL('./probe-payload/upstream-probe-payload.patch', import.meta.url);
@@ -370,6 +372,19 @@ async function approvedAutoCancel(sessionRefresh) {
   return manifest;
 }
 
+async function approvedCardToggle(autoCancel) {
+  const manifest = JSON.parse(await readFile(new URL('./card-toggle/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(cardTogglePatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(cardToggleFiles) ||
+      JSON.stringify(names) !== JSON.stringify(cardToggleFiles) ||
+      manifest.files['server.js'].original !== autoCancel.files['server.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('银行卡启停开关补丁与审查清单不符');
+  return manifest;
+}
+
 async function approvedProTierAmount(proTier) {
   const manifest = JSON.parse(await readFile(new URL('./pro-tier-amount/manifest.json', import.meta.url), 'utf8'));
   const patch = await readFile(proTierAmountPatch);
@@ -544,6 +559,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const autoCancelPath = fileURLToPath(autoCancelPatch);
   await exec('git', [...args, '--check', autoCancelPath], { cwd: directory });
   await exec('git', [...args, autoCancelPath], { cwd: directory });
+  const cardToggle = await approvedCardToggle(autoCancel);
+  await verifyPatchPreimage(directory, cardToggle);
+  const cardTogglePath = fileURLToPath(cardTogglePatch);
+  await exec('git', [...args, '--check', cardTogglePath], { cwd: directory });
+  await exec('git', [...args, cardTogglePath], { cwd: directory });
   const proAmountDiag = await approvedProAmountDiag(proTierAmount);
   await verifyPatchPreimage(directory, proAmountDiag);
   const proAmountDiagPath = fileURLToPath(proAmountDiagPatch);
@@ -671,6 +691,7 @@ export async function verifyCodexdaichongSource(directory) {
   const planProbe = await approvedPlanProbe(probePayload);
   const planProbe2 = await approvedPlanProbe2(planProbe);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
+  const cardToggle = await approvedCardToggle(autoCancel);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -739,12 +760,16 @@ export async function verifyCodexdaichongSource(directory) {
     if (autoCancelFile && autoCancelFile.original !== afterSession)
       throw new Error('自动取消续费补丁基准不符：' + name);
     const afterAutoCancel = autoCancelFile?.approved || afterProAmountDiag;
+    const cardToggleFile = cardToggle.files[name];
+    if (cardToggleFile && cardToggleFile.original !== afterAutoCancel)
+      throw new Error('银行卡启停开关补丁基准不符：' + name);
+    const afterCardToggle = cardToggleFile?.approved || afterAutoCancel;
     const probePayloadFile = probePayload.files[name];
     if (probePayloadFile && probePayloadFile.original !== afterProbe)
       throw new Error('建单诊断取值补丁基准不符：' + name);
-    // 两条链并行：pricing-checkout 走 tierGuard，server.js 走 autoCancel。
+    // 两条链并行：pricing-checkout 走 tierGuard，server.js 走 autoCancel -> cardToggle。
     const expected = probePayloadFile?.approved
-      || (autoCancelFile ? afterAutoCancel : afterTierGuard);
+      || (cardToggleFile ? afterCardToggle : afterTierGuard);
     const proPlanNameFile = proPlanName.files[name];
     if (proPlanNameFile && proPlanNameFile.original !== expected)
       throw new Error('Pro plan_name 补丁基准不符：' + name);

@@ -317,6 +317,8 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH,
     PROXY_POOL_LAYOUT_MANIFEST_PATH,
     CARD_TOGGLE_PREFIX_MANIFEST_PATH,
+    "modules/recharge/codexdaichong/card-toggle/manifest.json",
+    "modules/recharge/codexdaichong/card-toggle/upstream-card-toggle.patch",
 }
 PROXY_TYPE_CORE_SCOPE = {
     PROXY_TYPE_CATALOG, "deploy/recharge-core/canary.py", "deploy/recharge-core/card-plans-canary.mjs",
