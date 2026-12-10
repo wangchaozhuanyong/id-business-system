@@ -42,6 +42,7 @@ function renderRechargeRouting() {
         ? '最近修改：' + new Date(view.audit.at(-1).at).toLocaleString() + '；累计 ' + view.auditCount + ' 条配置记录。' : '';
     syncRechargeCheckoutRoute();
     renderRechargeProxyCountries();
+    renderRoutePlanReadiness();
 }
 async function loadRechargeRouting(fresh = false) {
     if (fresh && rechargeRoutingLoading) await rechargeRoutingLoading.catch(() => {});
@@ -193,6 +194,47 @@ function proxyCountryOptions() {
         (rechargeRoutingView?.proxyCountries || []).map(({ code, name }) =>
             '<option value="' + escapeHtml(code) + '">' + escapeHtml(name + '（' + code + '）') + '</option>').join('');
 }
+function proxySupportsAutoSession(item, proxyType) {
+    if (proxyType !== 'dynamic_residential' && proxyType !== 'mobile') return true;
+    const raw = String(item?.proxy_url || item?.proxy_url_masked || '');
+    return /\{session\}/i.test(raw);
+}
+function renderRoutePlanReadiness() {
+    const container = document.getElementById('route_plan_readiness');
+    const view = rechargeRoutingView;
+    if (!container || !view || !Array.isArray(proxyPoolList)) return;
+    const labels = new Map((view.proxyLabels || []).map(entry => [entry.proxyId, entry.countryCode]));
+    const types = new Map(Array.isArray(view.proxyTypes) ? view.proxyTypes.map(entry => [entry.proxyId, entry.proxyType]) : []);
+    const checks = new Map((view.checks || []).map(entry => [entry.proxyId, entry]));
+    container.innerHTML = Object.entries(routingPlanLabels).map(([plan, label]) => {
+        const country = view.plans?.[plan];
+        const region = country && view.regions?.[country] ? view.regions[country].label + '（' + country + '）' : (country || '未配置');
+        const activeCandidates = country
+            ? proxyPoolList.filter(item => item.is_active && (labels.get(Number(item.id)) === country || labels.get(Number(item.id)) === null))
+            : [];
+        let autoCount = 0;
+        let verifiedCount = 0;
+        let missingSessionCount = 0;
+        for (const item of activeCandidates) {
+            const id = Number(item.id);
+            const proxyType = types.get(id) ?? null;
+            if (!proxySupportsAutoSession(item, proxyType)) {
+                missingSessionCount++;
+                continue;
+            }
+            autoCount++;
+            const check = checks.get(id);
+            if (check?.status === 'verified' && check.countryCode === country) verifiedCount++;
+        }
+        const tone = autoCount === 0 ? 'warning' : 'ok';
+        const detail = autoCount > 0
+            ? '自动可用 ' + autoCount + ' 条（已实测 ' + verifiedCount + ' 条）' + (missingSessionCount ? '；另 ' + missingSessionCount + ' 条缺 {session}' : '')
+            : (missingSessionCount > 0 ? '自动可用 0 条（' + missingSessionCount + ' 条缺 {session} 仅限手动）' : '自动可用 0 条');
+        return '<div class="route-plan-readiness-item" data-tone="' + tone + '">' +
+            '<strong>' + escapeHtml(label + ' · ' + region) + '</strong>' +
+            '<span>' + escapeHtml(detail) + '</span></div>';
+    }).join('');
+}
 function renderRechargeProxyCountries() {
     const view = rechargeRoutingView;
     const country = document.getElementById('proxy_add_country');
@@ -214,7 +256,7 @@ function renderRechargeProxyCountries() {
         const id = Number(item.id);
         const labelCell = document.getElementById('proxy_country_' + id);
         const exitCell = document.getElementById('proxy_ip_' + id);
-        renderRechargeProxyTypeCell(id, types.get(id), typesReady && labels.has(id));
+        renderRechargeProxyTypeCell(id, types.get(id), typesReady && labels.has(id), item);
         if (!labelCell || !exitCell) continue;
         const label = labels.get(id);
         const check = checks.get(id);
@@ -253,7 +295,7 @@ function renderRechargeProxyCountries() {
         }
     }
 }
-function renderRechargeProxyTypeCell(id, value, ready) {
+function renderRechargeProxyTypeCell(id, value, ready, item) {
     const cell = document.getElementById('proxy_type_' + id);
     if (!cell) return;
     if (!ready) {
@@ -262,9 +304,11 @@ function renderRechargeProxyTypeCell(id, value, ready) {
     }
     const label = Object.hasOwn(rechargeProxyTypeLabels, value) ? rechargeProxyTypeLabels[value] : '未设置';
     const edit = rechargeProxyTypeEdit?.id === id ? rechargeProxyTypeEdit : null;
+    const missingSession = Object.hasOwn(rechargeProxyTypeLabels, value) && !proxySupportsAutoSession(item, value);
     cell.innerHTML = '<div class="proxy-country-summary"><span>' + escapeHtml(label) + '</span>' +
         (edit ? '' : '<button type="button" class="btn btn-secondary" data-proxy-type-edit="' + id + '">' +
-            (label === '未设置' ? '设置类型' : '修改类型') + '</button>') + '</div>';
+            (label === '未设置' ? '设置类型' : '修改类型') + '</button>') + '</div>' +
+        (missingSession ? '<span class="status-badge status-warning proxy-country-mismatch">仅手动 · 缺 {session}</span>' : '');
     if (!edit) return;
     const disabled = edit.saving ? ' disabled' : '';
     const options = Object.entries(rechargeProxyTypeLabels).map(([code, name]) =>
@@ -553,6 +597,7 @@ function matchesProxyPoolSearch(item, query) {
         labelCode ? proxyCountryLabel(labelCode) : '',
         typeCode,
         typeCode && Object.hasOwn(rechargeProxyTypeLabels, typeCode) ? rechargeProxyTypeLabels[typeCode] : '未设置',
+        typeCode && !proxySupportsAutoSession(item, typeCode) ? '仅手动 缺 {session}' : '',
         exitIp,
         exitCountry,
         exitCountry ? proxyCountryLabel(exitCountry) : '',
@@ -578,9 +623,22 @@ function syncProxyPoolSelectionUI(pageRows = []) {
     const selectedVisibleCount = [...selectedProxyIds].filter(id => filteredIds.has(id)).length;
     const countEl = document.getElementById('proxy_pool_selected_count');
     if (countEl) countEl.textContent = `已选 ${selectedVisibleCount} 条`;
+    const batchBusy = batchDeletingProxies || rechargeRoutingChecking;
     const batchBtn = document.getElementById('proxy_pool_batch_delete_btn');
     if (batchBtn) {
-        batchBtn.disabled = batchDeletingProxies || selectedVisibleCount === 0;
+        batchBtn.disabled = batchBusy || selectedVisibleCount === 0;
+    }
+    const batchCheckBtn = document.getElementById('proxy_pool_batch_check_btn');
+    if (batchCheckBtn) {
+        batchCheckBtn.disabled = batchBusy || selectedVisibleCount === 0;
+    }
+    const batchTypeSelect = document.getElementById('proxy_pool_batch_type_select');
+    if (batchTypeSelect) {
+        batchTypeSelect.disabled = batchBusy || selectedVisibleCount === 0 || !Array.isArray(rechargeRoutingView?.proxyTypes);
+    }
+    const batchTypeBtn = document.getElementById('proxy_pool_batch_type_btn');
+    if (batchTypeBtn) {
+        batchTypeBtn.disabled = batchBusy || selectedVisibleCount === 0 || !batchTypeSelect?.value || !Array.isArray(rechargeRoutingView?.proxyTypes);
     }
     const selectAll = document.getElementById('proxy_select_all');
     const selectAllBtn = document.getElementById('proxy_select_all_btn');
@@ -588,12 +646,12 @@ function syncProxyPoolSelectionUI(pageRows = []) {
     const selectedOnPage = pageIds.filter(id => selectedProxyIds.has(id)).length;
     const allOnPageSelected = pageIds.length > 0 && selectedOnPage === pageIds.length;
     if (selectAll) {
-        selectAll.disabled = pageIds.length === 0 || batchDeletingProxies;
+        selectAll.disabled = pageIds.length === 0 || batchBusy;
         selectAll.checked = allOnPageSelected;
         selectAll.indeterminate = selectedOnPage > 0 && selectedOnPage < pageIds.length;
     }
     if (selectAllBtn) {
-        selectAllBtn.disabled = pageIds.length === 0 || batchDeletingProxies;
+        selectAllBtn.disabled = pageIds.length === 0 || batchBusy;
         selectAllBtn.textContent = allOnPageSelected ? '取消全选' : '全选本页';
     }
 }
@@ -671,6 +729,89 @@ async function batchDeleteSavedProxies() {
     }
 }
 
+function getSelectedVisibleProxyIds() {
+    const filteredIds = new Set(getFilteredProxyPoolList().map(item => Number(item.id)));
+    return [...selectedProxyIds].filter(id => filteredIds.has(id));
+}
+
+function currentProxyPageRowStubs() {
+    const body = document.getElementById('proxy_pool_body');
+    return [...(body?.querySelectorAll('.proxy-row-checkbox') || [])]
+        .map(input => ({ id: Number(input.dataset.proxySelect) }))
+        .filter(item => Number.isFinite(item.id));
+}
+
+async function batchCheckSavedProxies() {
+    if (batchDeletingProxies || rechargeRoutingChecking) return;
+    const targetIds = getSelectedVisibleProxyIds();
+    if (!targetIds.length) return;
+    rechargeRoutingChecking = true;
+    syncProxyPoolSelectionUI(currentProxyPageRowStubs());
+    let passed = 0;
+    try {
+        for (const id of targetIds) {
+            try {
+                const data = await rechargeRoutingRequest('/proxies/' + id + '/check', { method: 'POST' });
+                applyRechargeProxyCheck(id, data);
+                passed++;
+            } catch { /* Each failed check remains visible in the refreshed list. */ }
+        }
+        renderRechargeProxyCountries();
+        renderRoutePlanReadiness();
+        showMessage('检测完成：已核验 ' + passed + ' / ' + targetIds.length + ' 条选中出口', passed ? 'success' : 'warning');
+    } finally {
+        rechargeRoutingChecking = false;
+        await loadProxyPool().catch(() => {});
+        syncProxyPoolSelectionUI(currentProxyPageRowStubs());
+    }
+}
+
+async function batchUpdateSavedProxyTypes() {
+    if (batchDeletingProxies || rechargeRoutingChecking || !Array.isArray(rechargeRoutingView?.proxyTypes)) return;
+    const select = document.getElementById('proxy_pool_batch_type_select');
+    const proxyType = select?.value;
+    if (!proxyType || !Object.hasOwn(rechargeProxyTypeLabels, proxyType)) return;
+    const targetIds = getSelectedVisibleProxyIds();
+    if (!targetIds.length) return;
+    batchDeletingProxies = true;
+    syncProxyPoolSelectionUI(currentProxyPageRowStubs());
+    let updated = 0;
+    let failed = 0;
+    try {
+        for (const id of targetIds) {
+            const current = rechargeRoutingView.proxyTypes.find(item => item.proxyId === id)?.proxyType ?? null;
+            if (current === proxyType) { updated++; continue; }
+            try {
+                const receipt = await rechargeRoutingRequest('/proxies/' + id + '/type', {
+                    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ proxyType, expectedProxyType: current })
+                });
+                if (receipt.proxyId !== id || receipt.proxyType !== proxyType) throw new Error();
+                const saved = rechargeRoutingView.proxyTypes.find(item => item.proxyId === id);
+                if (saved) saved.proxyType = proxyType;
+                else rechargeRoutingView.proxyTypes.push({ proxyId: id, proxyType });
+                updated++;
+            } catch {
+                failed++;
+            }
+        }
+        if (updated && !failed) showMessage(`已将 ${updated} 条代理更新为「${rechargeProxyTypeLabels[proxyType]}」`, 'success');
+        else if (updated && failed) showMessage(`已更新 ${updated} 条代理，${failed} 条更新失败`, 'warning');
+        else showMessage('批量修改代理类型失败', 'error');
+        renderRechargeProxyCountries();
+        renderRoutePlanReadiness();
+        await loadRechargeRouting(true).catch(() => {});
+    } finally {
+        batchDeletingProxies = false;
+        syncProxyPoolSelectionUI(currentProxyPageRowStubs());
+    }
+}
+
+document.addEventListener('change', event => {
+    if (event.target?.id !== 'proxy_pool_batch_type_select') return;
+    syncProxyPoolSelectionUI(currentProxyPageRowStubs());
+});
+
 document.addEventListener('input', event => {
     if (event.target?.id !== 'proxy_pool_search') return;
     proxyPoolSearchQuery = String(event.target.value || '');
@@ -706,7 +847,7 @@ loadProxyPool = async function () {
     }
 };
 const originalRoutingRenderProxies = renderProxyPoolTable;
-renderProxyPoolTable = function () { originalRoutingRenderProxies(); renderRechargeProxyCountries(); };
+renderProxyPoolTable = function () { originalRoutingRenderProxies(); renderRechargeProxyCountries(); renderRoutePlanReadiness(); };
 const originalRoutingSyncPlan = syncCheckoutPlanName;
 syncCheckoutPlanName = function () { originalRoutingSyncPlan(); syncRechargeCheckoutRoute(); };
 onCheckoutRegionChange = syncRechargeCheckoutRoute;

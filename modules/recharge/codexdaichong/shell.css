@@ -216,30 +216,76 @@
     grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
   }
 }
-[data-recharge-view='admin'] .proxy-pool-toolbar {
+[data-recharge-view='admin'] .proxy-pool-list-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding-block: var(--toolbar-padding-block, 12px);
+  gap: 10px 12px;
+  padding-block: 0 var(--toolbar-padding-block, 12px);
   border-bottom: 1px solid var(--border);
   margin-bottom: 12px;
 }
-[data-recharge-view='admin'] .proxy-pool-search {
-  flex: 1 1 16rem;
+[data-recharge-view='admin'] .proxy-pool-list-header > .panel-title {
+  flex: none;
+  margin: 0;
+}
+[data-recharge-view='admin'] .proxy-pool-toolbar {
+  display: flex;
+  flex: 1 1 26rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 10px;
   min-width: 0;
-  max-width: 26rem;
+}
+[data-recharge-view='admin'] .proxy-pool-search {
+  flex: 1 1 12rem;
+  min-width: min(100%, 10rem);
+  max-width: 22rem;
 }
 [data-recharge-view='admin'] .proxy-pool-search .asset-input {
   width: 100%;
   min-width: 0;
 }
-[data-recharge-view='admin'] .proxy-pool-batch-actions {
+[data-recharge-view='admin'] .proxy-pool-batch-actions,
+[data-recharge-view='admin'] .proxy-pool-header-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+}
+[data-recharge-view='admin'] .proxy-pool-batch-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: var(--toolbar-padding-block, 12px);
+}
+[data-recharge-view='admin'] .proxy-pool-batch-bar .asset-input {
+  width: auto;
+  min-width: 11rem;
+}
+[data-recharge-view='admin'] .route-plan-readiness {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  min-width: 0;
+}
+[data-recharge-view='admin'] .route-plan-readiness-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+[data-recharge-view='admin'] .route-plan-readiness-item[data-tone='warning'] {
+  border-color: var(--warning-border, #f59e0b);
 }
 [data-recharge-view='admin'] .proxy-pool-selected-count {
   font-size: 13px;
@@ -3121,6 +3167,7 @@ body[data-recharge-workspace][data-recharge-view='redeem'] .tab-nav {
   margin: 0;
   text-align: end;
 }
+.sr-only,
 [data-recharge-workspace] .workspace-sr-only,
 [data-recharge-workspace] #step1 label[for='cdkInput'] {
   position: absolute;

@@ -33,14 +33,36 @@ async function assertProxyLayout(frame, width) {
       control: bounds(node.querySelector('#' + id))
     });
     const input = node.querySelector('#proxy_add_input');
+    const listPanel = node.querySelector('#proxy_pool_body').closest('.panel');
+    const listHeader = listPanel.querySelector('.proxy-pool-list-header');
+    const refreshBtn = listHeader.querySelector('[onclick*="loadProxyPool"]');
+    const checkBtn = listHeader.querySelector('[onclick*="testAllSavedProxies"]');
     return {
       country: field('proxy_add_country'), type: field('proxy_add_type'), address: field('proxy_add_input'),
       save: bounds(node.querySelector('[onclick*="saveProxyPool"]')),
-      entry: bounds(input.closest('.panel')), list: bounds(node.querySelector('#proxy_pool_body').closest('.panel'))
+      entry: bounds(input.closest('.panel')), list: bounds(listPanel),
+      listTitle: bounds(listHeader.querySelector('.panel-title')),
+      searchLabel: bounds(listHeader.querySelector('label[for="proxy_pool_search"]')),
+      searchInput: bounds(listHeader.querySelector('#proxy_pool_search')),
+      selectedCount: bounds(listHeader.querySelector('#proxy_pool_selected_count')),
+      batchDelete: bounds(listHeader.querySelector('#proxy_pool_batch_delete_btn')),
+      refreshBtn: bounds(refreshBtn),
+      checkBtn: bounds(checkBtn)
     };
   });
-  const { country, type, address, save, entry, list } = geometry;
+  const { country, type, address, save, entry, list, listTitle, searchLabel, searchInput, selectedCount, batchDelete, refreshBtn, checkBtn } = geometry;
   const reason = JSON.stringify({ width, geometry });
+  assert(searchLabel.right - searchLabel.left <= 2 && searchLabel.bottom - searchLabel.top <= 2,
+    '搜索代理 sr-only 标签应视觉隐藏 ' + reason);
+  if (width >= 1440) {
+    const items = [listTitle, searchInput, selectedCount, batchDelete, refreshBtn, checkBtn];
+    const centerY = b => (b.top + b.bottom) / 2;
+    const ys = items.map(centerY);
+    assert(Math.max(...ys) - Math.min(...ys) <= 4, '桌面端已保存代理头部与工具栏应在同一行 ' + reason);
+    for (let i = 1; i < items.length; i++) {
+      assert(items[i - 1].right <= items[i].left + 1, '桌面端单行控件不应重叠 ' + reason);
+    }
+  }
   for (const field of [country, type, address]) {
     assert(field.label.bottom <= field.control.top + 1, '字段名称应位于控件上方 ' + reason);
   }
@@ -167,6 +189,7 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
     await frame.getByRole('columnheader', { name: '代理类型', exact: true }).waitFor();
     await legacyType.getByText('未设置', { exact: true }).waitFor();
     await frame.locator('#proxy_type_2').getByText('动态住宅', { exact: true }).waitFor();
+    await frame.locator('#proxy_type_2').getByText('仅手动 · 缺 {session}', { exact: true }).waitFor();
     await frame.getByRole('columnheader', { name: '实测出口', exact: true }).waitFor();
     await frame.locator('#proxy_country_2').getByText('国家不一致', { exact: true }).waitFor();
     assert.deepEqual(await measured.locator(':scope > *').allTextContents(), ['203.0.113.42', '墨西哥（MX）']);
@@ -281,10 +304,18 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
     assert.equal(await country.inputValue(), 'EG');
     assert.equal(await type.inputValue(), 'mobile');
     assert.equal(writes.length, 3, '返回保留录入状态，不能重复保存');
+    await type.selectOption('mobile');
+    await hint.filter({ hasText: /仅可用于手动充值/ }).waitFor();
     const search = frame.locator('#proxy_pool_search');
     const batchDelete = frame.locator('#proxy_pool_batch_delete_btn');
+    const batchCheck = frame.locator('#proxy_pool_batch_check_btn');
+    const batchTypeSelect = frame.locator('#proxy_pool_batch_type_select');
+    const batchTypeBtn = frame.locator('#proxy_pool_batch_type_btn');
     const selectedCount = frame.locator('#proxy_pool_selected_count');
     assert.equal(await batchDelete.isDisabled(), true);
+    assert.equal(await batchCheck.isDisabled(), true);
+    assert.equal(await batchTypeSelect.isDisabled(), true);
+    assert.equal(await batchTypeBtn.isDisabled(), true);
     await search.fill('203.0.113.42');
     await search.press('Enter');
     await frame.locator('#proxy_pool_body tr').first().waitFor();
@@ -298,12 +329,22 @@ test('代理国家和类型必选，批量保存、补录类型及慢响应保�
     else await frame.locator('#proxy_select_all_btn').click();
     await selectedCount.filter({ hasText: '已选 2 条' }).waitFor();
     assert.equal(await batchDelete.isDisabled(), false);
+    assert.equal(await batchCheck.isDisabled(), false);
+    assert.equal(await batchTypeSelect.isDisabled(), false);
+    assert.equal(await batchTypeBtn.isDisabled(), true);
+    await batchTypeSelect.selectOption('static_residential');
+    assert.equal(await batchTypeBtn.isDisabled(), false);
+    await batchTypeSelect.selectOption('');
+    assert.equal(await batchTypeBtn.isDisabled(), true);
     page.once('dialog', dialog => dialog.accept());
     await batchDelete.click();
     await frame.locator('#proxy_pool_body').getByText('没有匹配的代理，请调整搜索关键词').waitFor();
     assert.deepEqual(deletedIds.sort((a, b) => a - b), [2, 3]);
     await selectedCount.filter({ hasText: '已选 0 条' }).waitFor();
     assert.equal(await batchDelete.isDisabled(), true);
+    assert.equal(await batchCheck.isDisabled(), true);
+    assert.equal(await batchTypeSelect.isDisabled(), true);
+    assert.equal(await batchTypeBtn.isDisabled(), true);
     await search.fill('');
     await frame.locator('#proxy_row_1').waitFor();
     assert.equal(await frame.locator('#proxy_pool_body tr').count(), 3);
@@ -344,4 +385,80 @@ test('代理池直达和侧栏沿用充值代理管理角色范围', async t => 
       assert.deepEqual(requests, []);
     });
   }
+});
+
+test('批量检测选中与批量修改代理类型按所选行执行并更新列表', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  t.after(() => context.close());
+  const actor = { id: 'proxy-admin', role: 'admin', name: '代理池管理员' };
+  await interceptDesign(context, { actor, localFixtures: {} });
+  const rows = [
+    { id: 1, is_active: true, protocol: 'socks5', proxy_url_masked: 'socks5://user-fixed-1:***@gate.example.test:8082' },
+    { id: 2, is_active: true, protocol: 'socks5', proxy_url_masked: 'socks5://user-{session}:***@gate.example.test:8082' }
+  ];
+  const labels = new Map([[1, 'PH'], [2, 'PH']]);
+  const types = new Map([[1, 'mobile'], [2, 'mobile']]);
+  const checks = [];
+  const checkedIds = [];
+  const typeUpdates = [];
+  const api = origin + '/integrations/codexdaichong/api/admin/';
+  await context.route(api + 'recharge-routing', route => route.fulfill({ json: {
+    success: true, version: 1, audit: [], auditCount: 0, checks,
+    regions: { PH: { label: '菲律宾', currency: 'PHP' }, EG: { label: '埃及', currency: 'EGP' } },
+    plans: { plus: 'PH', pro100: 'EG', pro200: 'PH', pro500: 'EG' },
+    proxyCountries: [{ code: 'PH', name: '菲律宾' }, { code: 'EG', name: '埃及' }],
+    proxyLabels: Array.from(labels, ([proxyId, countryCode]) => ({ proxyId, countryCode })),
+    proxyTypes: Array.from(types, ([proxyId, proxyType]) => ({ proxyId, proxyType }))
+  } }));
+  await context.route(api + 'proxies', route => route.fulfill({ json: { success: true, proxies: rows } }));
+  await context.route(api + 'recharge-routing/proxies/*/check', route => {
+    const id = Number(new URL(route.request().url()).pathname.split('/').at(-2));
+    checkedIds.push(id);
+    const entry = { proxyId: id, status: 'verified', countryCode: 'PH', ip: '203.0.113.10' + id,
+      checkedAt: '2026-12-10T15:00:00.000Z', latencyMs: 25 };
+    const next = checks.filter(item => item.proxyId !== id);
+    next.push(entry);
+    checks.splice(0, checks.length, ...next);
+    return route.fulfill({ json: { success: true, ok: true, ...entry } });
+  });
+  await context.route(api + 'recharge-routing/proxies/*/type', route => {
+    const id = Number(new URL(route.request().url()).pathname.split('/').at(-2));
+    const body = route.request().postDataJSON();
+    typeUpdates.push({ id, ...body });
+    types.set(id, body.proxyType);
+    return route.fulfill({ json: { success: true, proxyId: id, proxyType: body.proxyType } });
+  });
+
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(origin + '/' + proxyRoute);
+  const frame = page.frameLocator(activePage + ' iframe:not([hidden])');
+  await frame.locator('#proxy_type_1').getByText('仅手动 · 缺 {session}', { exact: true }).waitFor();
+  assert.equal(await frame.locator('#proxy_type_2').getByText('仅手动 · 缺 {session}', { exact: true }).count(), 0);
+
+  await frame.locator('input.proxy-row-checkbox[data-proxy-select="1"]').check();
+  await frame.locator('#proxy_pool_batch_check_btn').click();
+  await frame.locator('#proxy_ip_1').getByText('菲律宾（PH）', { exact: true }).waitFor();
+  assert.deepEqual(checkedIds, [1]);
+
+  await frame.locator('#proxy_pool_batch_type_select').selectOption('static_residential');
+  await frame.locator('#proxy_pool_batch_type_btn').click();
+  await frame.locator('#proxy_type_1').getByText('静态住宅', { exact: true }).waitFor();
+  assert.equal(await frame.locator('#proxy_type_1').getByText('仅手动 · 缺 {session}', { exact: true }).count(), 0);
+  assert.deepEqual(typeUpdates, [{ id: 1, proxyType: 'static_residential', expectedProxyType: 'mobile' }]);
+
+  await frame.locator('#proxy_add_type').selectOption('mobile');
+  const addInput = frame.locator('#proxy_add_input');
+  await addInput.fill(
+    'gate.ipdeep.com:8082:d7234158000-mob-country-ph-session-59195470-sessiontime-10:caFdUW06\n' +
+    'gate.ipdeep.com:8082:d7234158000-mob-country-ph-session-59195471-sessiontime-10:caFdUW06'
+  );
+  await addInput.dispatchEvent('paste');
+  await frame.locator('#proxy_add_hint').filter({ hasText: /已自动将 2 条固定会话转为 \{session\}），去重 1 条/ }).waitFor();
+  assert.equal(
+    await addInput.inputValue(),
+    'socks5://d7234158000-mob-country-ph-session-{session}-sessiontime-10:caFdUW06@gate.ipdeep.com:8082'
+  );
 });

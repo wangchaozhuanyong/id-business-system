@@ -868,14 +868,49 @@ function adaptAdminScript(source, routingScript) {
   `);
   source = replaceSection(source, '        async function saveProxyPool() {', '        function applyProxyTestResultToRow', `
         const normalizeRechargeProxyInput = ${normalizeRechargeProxyInput.toString()};
+        function autoTemplatizeDynamicProxies(proxies, proxyType) {
+            if (proxyType !== 'dynamic_residential' && proxyType !== 'mobile') {
+                return { proxies, convertedSessions: 0, dedupedSessions: 0 };
+            }
+            const next = [];
+            const seen = new Set();
+            let convertedSessions = 0;
+            let dedupedSessions = 0;
+            const sessionPattern = /([_-](?:session|sessid|sid)[_-])(?!\{session\})([a-z0-9]{4,})(?=[_-]|[:@]|$)/gi;
+            for (const url of proxies) {
+                const updated = /\{session\}/i.test(url) ? url : url.replace(sessionPattern, '$1{session}');
+                if (updated !== url) convertedSessions++;
+                if (seen.has(updated)) dedupedSessions++;
+                else {
+                    seen.add(updated);
+                    next.push(updated);
+                }
+            }
+            return { proxies: next, convertedSessions, dedupedSessions };
+        }
+        function missingProxySessionCount(proxies, proxyType) {
+            if (proxyType !== 'dynamic_residential' && proxyType !== 'mobile') return 0;
+            return proxies.filter(url => !/\{session\}/i.test(url)).length;
+        }
         function normalizeProxyPoolEditor(input) {
             const batch = normalizeRechargeProxyInput(input.value);
+            const proxyType = document.getElementById('proxy_add_type')?.value || '';
+            const templated = autoTemplatizeDynamicProxies(batch.proxies, proxyType);
+            batch.proxies = templated.proxies;
+            batch.duplicates += templated.dedupedSessions;
             input.value = batch.proxies.join('\\n');
             const hint = document.getElementById('proxy_add_hint');
             if (hint) {
+                const missingSession = missingProxySessionCount(batch.proxies, proxyType);
                 hint.setAttribute('role', 'status');
+                if (missingSession > 0) hint.dataset.tone = 'warning';
+                else hint.removeAttribute('data-tone');
                 hint.textContent = '已识别 ' + batch.proxies.length + ' 条代理，已自动整理格式' +
-                    (batch.duplicates ? '，去重 ' + batch.duplicates + ' 条' : '') + '，请点击保存。';
+                    (templated.convertedSessions ? '（已自动将 ' + templated.convertedSessions + ' 条固定会话转为 {session}）' : '') +
+                    (batch.duplicates ? '，去重 ' + batch.duplicates + ' 条' : '') + '，请点击保存。' +
+                    (missingSession > 0
+                        ? ' 注意：其中 ' + missingSession + ' 条未含 {session}，自动代充会跳过（仅可用于手动充值）；如需自动代充请改为 {session}。'
+                        : '');
             }
             return batch;
         }
@@ -884,7 +919,11 @@ function adaptAdminScript(source, routingScript) {
             try { normalizeProxyPoolEditor(input); }
             catch (error) {
                 const hint = document.getElementById('proxy_add_hint');
-                if (hint) { hint.setAttribute('role', 'alert'); hint.textContent = error.message; }
+                if (hint) {
+                    hint.setAttribute('role', 'alert');
+                    hint.removeAttribute('data-tone');
+                    hint.textContent = error.message;
+                }
             }
         }
         document.addEventListener('paste', event => {
@@ -893,7 +932,10 @@ function adaptAdminScript(source, routingScript) {
         });
         document.addEventListener('change', event => {
             if (event.target?.id === 'proxy_add_input') previewProxyPoolInput(event.target);
-            if (['proxy_add_country', 'proxy_add_type'].includes(event.target?.id)) event.target.removeAttribute('aria-invalid');
+            if (['proxy_add_country', 'proxy_add_type'].includes(event.target?.id)) {
+                event.target.removeAttribute('aria-invalid');
+                if (event.target.id === 'proxy_add_type') previewProxyPoolInput(document.getElementById('proxy_add_input'));
+            }
         });
         function clearProxyPoolEditor() {
             document.getElementById('proxy_add_input').value = '';
@@ -902,7 +944,11 @@ function adaptAdminScript(source, routingScript) {
                 select.value = '';
                 select.dispatchEvent(new Event('change', { bubbles: true }));
             }
-            document.getElementById('proxy_add_hint').textContent = '';
+            const hint = document.getElementById('proxy_add_hint');
+            if (hint) {
+                hint.textContent = '';
+                hint.removeAttribute('data-tone');
+            }
         }
         async function saveProxyPool() {
             const input = document.getElementById('proxy_add_input');
@@ -3009,7 +3055,7 @@ function adaptHtml(source, kind, renewalScript) {
         '<select id="proxy_add_type" class="asset-input" required disabled aria-describedby="proxy_add_hint">' +
         '<option value="">请选择代理类型</option>' + proxyTypes + '</select></div></div>' +
         '<div class="proxy-import-field proxy-import-batch"><label for="proxy_add_input">批量代理地址</label>' +
-        '<textarea id="proxy_add_input" rows="4" class="asset-input" aria-describedby="proxy_add_hint" autocomplete="off" spellcheck="false"');
+        '<textarea id="proxy_add_input" rows="4" class="asset-input" aria-describedby="proxy_add_hint" autocomplete="new-password" spellcheck="false"');
     source = replaceOne(source,
       '<div style="display:flex; gap:12px; margin-top: 14px; flex-wrap: wrap; align-items: center;">\n' +
         '                    <button type="button" class="btn btn-primary" onclick="saveProxyPool()">',
@@ -3022,25 +3068,45 @@ function adaptHtml(source, kind, renewalScript) {
       '<div class="panel" style="margin-bottom: 24px;">\n                <div class="panel-header">\n                    <h2 class="panel-title">添加代理</h2>',
       '<div class="proxy-pool-workspace">\n            <div class="panel proxy-pool-entry-panel">\n                <div class="panel-header">\n                    <h2 class="panel-title">添加代理</h2>');
     source = replaceOne(source,
-      '<div class="panel">\n                <div class="panel-header">\n                    <h2 class="panel-title">已保存代理</h2>',
-      '<div class="panel proxy-pool-list-panel">\n                <div class="panel-header">\n                    <h2 class="panel-title">已保存代理</h2>');
+      '<div class="panel">\n                <div class="panel-header">\n                    <h2 class="panel-title">已保存代理</h2>\n                    <div style="display:flex; gap:8px; flex-wrap:wrap;">',
+      '<div class="panel proxy-pool-list-panel">\n                <div class="panel-header proxy-pool-list-header">\n                    <h2 class="panel-title">已保存代理</h2>\n                    <div class="proxy-pool-toolbar">\n' +
+        '                        <div class="proxy-pool-search">\n' +
+        '                            <label class="sr-only" for="proxy_pool_search">搜索代理</label>\n' +
+        '                            <input type="search" id="proxy_pool_search" class="asset-input" data-auto-search autocomplete="off" spellcheck="false" placeholder="搜索国家、IP、协议、类型或代理地址…" aria-label="搜索代理">\n' +
+        '                        </div>\n' +
+        '                        <div class="proxy-pool-batch-actions">\n' +
+        '                            <span id="proxy_pool_selected_count" class="proxy-pool-selected-count" role="status">已选 0 条</span>\n' +
+        '                            <button type="button" id="proxy_select_all_btn" class="btn btn-secondary proxy-select-all-btn" onclick="toggleSelectAllProxiesButton()" disabled>全选本页</button>\n' +
+        '                            <button type="button" id="proxy_pool_batch_delete_btn" class="btn btn-danger" onclick="batchDeleteSavedProxies()" disabled>\n' +
+        '                                <i data-lucide="trash-2"></i>\n' +
+        '                                批量删除\n' +
+        '                            </button>\n' +
+        '                        </div>\n' +
+        '                        <div class="proxy-pool-header-actions">');
     source = replaceOne(source,
-      '<div class="table-container">\n                    <table class="admin-action-table proxy-pool-table">',
-      '<div class="proxy-pool-toolbar">\n' +
-        '                    <div class="proxy-pool-search">\n' +
-        '                        <label class="sr-only" for="proxy_pool_search">搜索代理</label>\n' +
-        '                        <input type="search" id="proxy_pool_search" class="asset-input" data-auto-search autocomplete="off" spellcheck="false" placeholder="搜索国家、IP、协议、类型或代理地址…" aria-label="搜索代理">\n' +
-        '                    </div>\n' +
-        '                    <div class="proxy-pool-batch-actions">\n' +
-        '                        <span id="proxy_pool_selected_count" class="proxy-pool-selected-count" role="status">已选 0 条</span>\n' +
-        '                        <button type="button" id="proxy_select_all_btn" class="btn btn-secondary proxy-select-all-btn" onclick="toggleSelectAllProxiesButton()" disabled>全选本页</button>\n' +
-        '                        <button type="button" id="proxy_pool_batch_delete_btn" class="btn btn-danger" onclick="batchDeleteSavedProxies()" disabled>\n' +
-        '                            <i data-lucide="trash-2"></i>\n' +
-        '                            批量删除\n' +
+      '<button type="button" class="btn btn-success" onclick="testAllSavedProxies()">\n' +
+        '                            <i data-lucide="zap"></i>\n' +
+        '                            批量检测活跃\n' +
         '                        </button>\n' +
         '                    </div>\n' +
-        '                </div>\n' +
-        '                <p id="proxy_pool_scroll_hint">左右滑动查看完整代理资料</p>\n' +
+        '                </div>',
+      '<button type="button" class="btn btn-success" onclick="testAllSavedProxies()">\n' +
+        '                                <i data-lucide="zap"></i>\n' +
+        '                                批量检测活跃\n' +
+        '                            </button>\n' +
+        '                        </div>\n' +
+        '                    </div>\n' +
+        '                </div>');
+    source = replaceOne(source,
+      '<div class="table-container">\n                    <table class="admin-action-table proxy-pool-table">',
+      '<div class="proxy-pool-batch-bar" role="toolbar" aria-label="选中代理批量操作">\n' +
+        '                        <button type="button" id="proxy_pool_batch_check_btn" class="btn btn-secondary" onclick="batchCheckSavedProxies()" disabled>批量检测选中</button>\n' +
+        '                        <select id="proxy_pool_batch_type_select" class="asset-input" aria-label="批量修改代理类型" disabled>\n' +
+        '                            <option value="">选择批量类型…</option>' + proxyTypes + '\n' +
+        '                        </select>\n' +
+        '                        <button type="button" id="proxy_pool_batch_type_btn" class="btn btn-secondary" onclick="batchUpdateSavedProxyTypes()" disabled>应用类型</button>\n' +
+        '                    </div>\n' +
+        '<p id="proxy_pool_scroll_hint">左右滑动查看完整代理资料</p>\n' +
         '                <div class="table-container" tabindex="0" role="region" aria-label="已保存代理，可横向滚动">\n' +
         '                    <table class="admin-action-table proxy-pool-table">');
     source = replaceOne(source,
