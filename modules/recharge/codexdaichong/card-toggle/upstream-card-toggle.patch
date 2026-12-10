@@ -1,0 +1,64 @@
+diff --git a/server.js b/server.js
+index fd1b996..aecf494 100644
+--- a/server.js
++++ b/server.js
+@@ -3792,6 +3792,59 @@ app.delete('/api/admin/cards/:id', requireSecondaryAuth, async (req, res) => {
+     }
+ });
+ 
++app.put('/api/admin/cards/:id/toggle', requireSecondaryAuth, async (req, res) => {
++    try {
++        await ensureStoreReady();
++        const cardId = Number(req.params.id);
++        if (!Number.isSafeInteger(cardId) || cardId <= 0) {
++            return res.status(400).json({ success: false, error: '无效的卡片 ID' });
++        }
++        const enabled = Number(req.body?.is_enabled) !== 0 && req.body?.is_enabled !== false;
++        const result = await store.runExecute(
++            `UPDATE card_assets SET is_active = ? WHERE id = ?`,
++            [enabled ? 1 : 0, cardId]
++        );
++        if (result.affectedRows === 0) {
++            return res.status(404).json({ success: false, error: '卡片不存在' });
++        }
++        res.json({ success: true, is_enabled: enabled ? 1 : 0, is_active: enabled ? 1 : 0 });
++    } catch (error) {
++        res.status(500).json({ success: false, message: error.message });
++    }
++});
++
++app.post('/api/admin/cards/batch-toggle', requireSecondaryAuth, async (req, res) => {
++    try {
++        await ensureStoreReady();
++        const enabled = Number(req.body?.is_enabled) !== 0 && req.body?.is_enabled !== false;
++        const all = req.body?.all === true;
++        let result;
++        if (all) {
++            result = await store.runExecute(
++                `UPDATE card_assets SET is_active = ?`,
++                [enabled ? 1 : 0]
++            );
++        } else {
++            const ids = Array.isArray(req.body?.ids)
++                ? [...new Set(req.body.ids.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))]
++                : [];
++            if (ids.length === 0) {
++                return res.json({ success: true, affected: 0, is_enabled: enabled ? 1 : 0 });
++            }
++            if (ids.length > 500) {
++                return res.status(400).json({ success: false, error: '单次批量操作上限 500 张' });
++            }
++            result = await store.runExecute(
++                `UPDATE card_assets SET is_active = ? WHERE id IN (${ids.map(() => '?').join(', ')})`,
++                [enabled ? 1 : 0, ...ids]
++            );
++        }
++        res.json({ success: true, affected: Number(result.affectedRows || 0), is_enabled: enabled ? 1 : 0 });
++    } catch (error) {
++        res.status(500).json({ success: false, message: error.message });
++    }
++});
++
+ // ─── Proxy Pool CRUD API ────────────────────────────────────────────────────
+ 
+ app.get('/api/admin/proxies', async (req, res) => {
