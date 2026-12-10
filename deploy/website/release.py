@@ -646,6 +646,13 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
                 return "routingStartupPublishedAssets", require_presentation_approval(
                     ROUTING_STARTUP_MANUAL_SITE, base, MOBILE_LAYOUT_MANIFEST, MOBILE_LAYOUT_PRESENTATION_FILES)
     elif include_adapter:
+        presentation_files = {*PROXY_POOL_LAYOUT_FILES, PROXY_POOL_LAYOUT_MANIFEST_PATH}
+        if presentation_files <= changed:
+            adapter_changed = changed - presentation_files
+            if not adapter_changed <= ADAPTER_SCOPE or not adapter_changed.intersection(ADAPTER_RUNTIME_FILES):
+                raise RuntimeError("recharge_adapter_release_scope_mismatch")
+            return "proxyPoolLayoutPresentation", require_presentation_approval(
+                base, sha, PROXY_POOL_LAYOUT_MANIFEST, PROXY_POOL_LAYOUT_FILES)
         if not changed <= ADAPTER_SCOPE or not changed.intersection(ADAPTER_RUNTIME_FILES):
             raise RuntimeError("recharge_adapter_release_scope_mismatch")
     elif changed == set(REDEEM_PRESENTATION_FILES):
