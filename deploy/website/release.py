@@ -730,6 +730,9 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     elif changed == {*PROXY_POOL_LAYOUT_FILES, PROXY_POOL_LAYOUT_MANIFEST_PATH}:
         return "proxyPoolLayoutPresentation", require_presentation_approval(
             base, sha, PROXY_POOL_LAYOUT_MANIFEST, PROXY_POOL_LAYOUT_FILES)
+    elif changed == {*PROXY_POOL_LAYOUT_FILES, PROXY_POOL_LAYOUT_MANIFEST_PATH, "modules/recharge/codexdaichong/gateway.mjs"}:
+        return "proxyPoolLayoutPresentation", require_presentation_approval(
+            base, sha, PROXY_POOL_LAYOUT_MANIFEST, PROXY_POOL_LAYOUT_FILES)
     elif changed == set(CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES):
         return "checkoutDiagnosticPresentation", require_presentation_approval(
             base, sha, "checkout-diagnostic-20261114.json", CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES)
