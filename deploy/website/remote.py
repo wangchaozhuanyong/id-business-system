@@ -158,6 +158,7 @@ PROXY_POOL_LAYOUT_FILES = (
     "modules/recharge/codexdaichong/routing-admin.js",
     "modules/recharge/codexdaichong/shell.css",
 )
+CARD_TOGGLE_PREFIX_FILES = ("modules/recharge/codexdaichong/assets.mjs",)
 SECURITY_PRESENTATION_FILES = (
     "modules/recharge/codexdaichong/assets.mjs", "modules/recharge/codexdaichong/gateway.mjs",
 )
@@ -203,6 +204,10 @@ PRESENTATION_SCOPES = {
     "proxyPoolLayoutPresentation": (
         PROXY_POOL_LAYOUT_FILES,
         {"/admin", "/admin.js", "/shell.css"},
+    ),
+    "cardTogglePrefixPresentation": (
+        CARD_TOGGLE_PREFIX_FILES,
+        {"/admin.js"},
     ),
 }
 PRESENTATION_MOUNT_ERRORS = {

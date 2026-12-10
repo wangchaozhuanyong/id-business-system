@@ -636,6 +636,7 @@ test('upstream pages retain the signed-in operations without their own login or 
   assert.doesNotMatch(script, /data-delete-task|deleteAdminTaskLog/);
   assert.match(script, /data-copy-session=/);
   assert.match(script, /data-export-session=/);
+  assert.match(script, /\/integrations\/codexdaichong\/api\/admin\/cards\/'\s*\+\s*cardId\s*\+\s*'\/toggle/);
   assert.match(script, /data-label="银行卡号">\$\{escapeHtml\(row.cardNumber/);
   assert.doesNotMatch(assets.get('/admin').body, /<th[^>]*>后四位<\/th>/);
   assert.match(script, /onclick="resolveActivationManualHold\(/);
