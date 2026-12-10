@@ -42,6 +42,7 @@ export const routingAdminPanel = `
   <p id="route_config_status" role="status">正在载入套餐线路配置…</p>
   <p id="route_local_status" role="status"></p>
   <p id="route_config_history"></p>
+  <div id="route_plan_readiness" class="route-plan-readiness" aria-label="各套餐可用线路概览"></div>
 </div>`;
 
 export const checkoutServerDiagnostic = `
