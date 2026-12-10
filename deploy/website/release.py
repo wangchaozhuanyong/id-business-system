@@ -30,6 +30,7 @@ from remote import (ACTION_PASSWORD_PRESENTATION_FILES, ASSET_METADATA_REPAIR_BA
                     WORKSPACE_UI_POLISH_CORE_FILES, WORKSPACE_UI_POLISH_PRESENTATION_FILES,
                     WORKSPACE_STOCK_LAYOUT_FILES,
                     PROXY_POOL_LAYOUT_FILES,
+                    CARD_TOGGLE_PREFIX_FILES,
                     PRESENTATION_MOUNT_ERRORS, asset_bundle_summary, is_payment_approval_recovery,
                     PAYMENT_APPROVAL_RECOVERY_ADAPTER, PAYMENT_APPROVAL_RECOVERY_SITE)
 
@@ -78,6 +79,8 @@ WORKSPACE_STOCK_LAYOUT_MANIFEST = "workspace-stock-layout-20261209.json"
 WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH = f"deploy/website/{WORKSPACE_STOCK_LAYOUT_MANIFEST}"
 PROXY_POOL_LAYOUT_MANIFEST = "proxy-pool-layout-20261210.json"
 PROXY_POOL_LAYOUT_MANIFEST_PATH = f"deploy/website/{PROXY_POOL_LAYOUT_MANIFEST}"
+CARD_TOGGLE_PREFIX_MANIFEST = "card-toggle-prefix-20261210.json"
+CARD_TOGGLE_PREFIX_MANIFEST_PATH = f"deploy/website/{CARD_TOGGLE_PREFIX_MANIFEST}"
 CORE_PATHS = ("deploy/recharge-core", "deploy/caddy", "modules/recharge/codexdaichong", "package.json",
               PROXY_TYPE_CATALOG, TASK_HISTORY_MANIFEST_PATH, ADMIN_WORKSPACE_MANIFEST_PATH,
               SUBSCRIPTION_INVOICE_MANIFEST_PATH, ACTION_PASSWORD_MANIFEST_PATH, CARD_NUMBER_MANIFEST_PATH,
@@ -86,7 +89,8 @@ CORE_PATHS = ("deploy/recharge-core", "deploy/caddy", "modules/recharge/codexdai
               CARD_POOL_LIMIT_MANIFEST_PATH, CARD_POOL_TOGGLE_MANIFEST_PATH,
               CARD_REUSE_LIMITS_MANIFEST_PATH, MOBILE_LAYOUT_MANIFEST_PATH, PAYMENT_MODE_MANIFEST_PATH,
               RECHARGE_PERIPHERAL_UI_MANIFEST_PATH, WORKSPACE_UI_POLISH_MANIFEST_PATH,
-              WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH, PROXY_POOL_LAYOUT_MANIFEST_PATH)
+              WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH, PROXY_POOL_LAYOUT_MANIFEST_PATH,
+              CARD_TOGGLE_PREFIX_MANIFEST_PATH)
 ADAPTER_SCOPE = {
     "modules/recharge/codexdaichong/gateway.mjs", "modules/recharge/codexdaichong/local-gateway.mjs",
     "modules/recharge/codexdaichong/native-adapter.mjs", "modules/recharge/codexdaichong/progress-presentation.mjs",
@@ -312,6 +316,7 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     WORKSPACE_UI_POLISH_MANIFEST_PATH,
     WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH,
     PROXY_POOL_LAYOUT_MANIFEST_PATH,
+    CARD_TOGGLE_PREFIX_MANIFEST_PATH,
 }
 PROXY_TYPE_CORE_SCOPE = {
     PROXY_TYPE_CATALOG, "deploy/recharge-core/canary.py", "deploy/recharge-core/card-plans-canary.mjs",
@@ -733,6 +738,9 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
     elif changed == {*PROXY_POOL_LAYOUT_FILES, PROXY_POOL_LAYOUT_MANIFEST_PATH, "modules/recharge/codexdaichong/gateway.mjs"}:
         return "proxyPoolLayoutPresentation", require_presentation_approval(
             base, sha, PROXY_POOL_LAYOUT_MANIFEST, PROXY_POOL_LAYOUT_FILES)
+    elif changed == {*CARD_TOGGLE_PREFIX_FILES, CARD_TOGGLE_PREFIX_MANIFEST_PATH}:
+        return "cardTogglePrefixPresentation", require_presentation_approval(
+            base, sha, CARD_TOGGLE_PREFIX_MANIFEST, CARD_TOGGLE_PREFIX_FILES)
     elif changed == set(CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES):
         return "checkoutDiagnosticPresentation", require_presentation_approval(
             base, sha, "checkout-diagnostic-20261114.json", CHECKOUT_DIAGNOSTIC_PRESENTATION_FILES)
@@ -1190,7 +1198,7 @@ def main(sample_backup_resources=False):
              "test/account-copy-and-gemini.browser.mjs",
              "test/recharge-proxy-import.browser.mjs",
              "test/staff-workspaces.test.mjs",
-             "deploy/website/proxy-pool-layout-20261210.json", "test/login-security.test.mjs",
+             "deploy/website/proxy-pool-layout-20261210.json", "deploy/website/card-toggle-prefix-20261210.json", "test/login-security.test.mjs",
              "frontend/renewal-handoff.js", "server/renewal-handoff.mjs", "server/backup/cloud-cli.mjs",
              "server/backup/cloud-worker.mjs", "server/backup/local-sqlite.mjs",
              "server/local-business.mjs", "server/native-browser-workbench.mjs",
@@ -1248,6 +1256,8 @@ def main(sample_backup_resources=False):
         files += (WORKSPACE_STOCK_LAYOUT_MANIFEST_PATH,)
     if presentation_scope == "proxyPoolLayoutPresentation":
         files += (PROXY_POOL_LAYOUT_MANIFEST_PATH,)
+    if presentation_scope == "cardTogglePrefixPresentation":
+        files += (CARD_TOGGLE_PREFIX_MANIFEST_PATH,)
     if presentation_scope == "rechargeAdminWorkspacePresentation":
         files += ("frontend/finance-collection.js", "server/finance/collection-route.mjs", "server/card-management.mjs",
                   "deploy/website/check-business-action.mjs")

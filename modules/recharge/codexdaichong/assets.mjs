@@ -1413,17 +1413,17 @@ function adaptAdminScript(source, routingScript) {
         }
         async function toggleCardEnabled(cardId, isEnabled) {
             try {
-                const res = await authFetch('/api/admin/cards/' + cardId + '/toggle', {
+                const res = await authFetch('${prefix}/api/admin/cards/' + cardId + '/toggle', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ is_enabled: isEnabled })
                 });
-                const data = await res.json();
-                if (res.ok && data.success) {
+                const data = await res.json().catch(() => null);
+                if (res.ok && data?.success) {
                     showMessage(isEnabled ? '银行卡已开启调用' : '银行卡已关闭调用', 'success');
                     await loadCardPoolList();
                 } else {
-                    showMessage(data.error || data.message || '操作失败', 'error');
+                    showMessage(data?.error || data?.message || '操作失败', 'error');
                 }
             } catch (e) {
                 showMessage('操作失败: ' + e.message, 'error');

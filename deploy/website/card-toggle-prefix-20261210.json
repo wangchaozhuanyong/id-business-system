@@ -1,0 +1,10 @@
+{
+  "beforeAssetsSha256": "54d3f4a4a089253ef29b972eb8f4e8b75532bcd0bf504f9d1ef122f430e779a2",
+  "assetsSha256": "5dcf6ed4ec2b2beef7da6e7b21e3152af3d69d766ab14a47e233cbfdf161270b",
+  "files": {
+    "modules/recharge/codexdaichong/assets.mjs": {
+      "before": "68af044914d95d7ce98d18652a6e40ab931b1743e05a68401222e4d541b75dc6",
+      "after": "0addebcb865758df4018f28a922b64806710d4530cdbfccc345c9f011e10980f"
+    }
+  }
+}
