@@ -47,8 +47,17 @@ function recordRechargeResponse(status, body, report) {
   if (isPlanCardRejection(status, body) || (status === 503 && body?.success === false &&
       body.message === '银行卡池暂无可用卡片，请先在后台「银行卡池」导入银行卡后再试'))
     outcome = 'recharge_cards';
-  if (status === 409 && body?.success === false && body.code === 'recharge_route_unavailable' && body.execution_started === false)
+  if (status === 409 && body?.success === false && body.code === 'recharge_route_unavailable' && body.execution_started === false) {
     outcome = 'recharge_route';
+    // 诊断：公开提示只有一句「线路暂不可用」，真实原因必须落日志才能排查。
+    try {
+      console.error('[RechargeRoute] ' + JSON.stringify({
+        message: String(body.message || '').slice(0, 300),
+        code: body.code,
+        detail: body.detail || body.reason || null,
+      }));
+    } catch { /* ignore */ }
+  }
   if (outcome) {
     try { report(outcome); } catch {}
   }
