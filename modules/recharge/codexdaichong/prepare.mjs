@@ -555,7 +555,6 @@ export async function applyApprovedRechargeRouting(directory) {
   await exec('git', [...args, '--check', proTierAmountPath], { cwd: directory });
   await exec('git', [...args, proTierAmountPath], { cwd: directory });
   const autoCancel = await approvedAutoCancel(sessionRefresh);
-  const cardToggle = await approvedCardToggle(autoCancel);
   await verifyPatchPreimage(directory, autoCancel);
   const autoCancelPath = fileURLToPath(autoCancelPatch);
   await exec('git', [...args, '--check', autoCancelPath], { cwd: directory });
