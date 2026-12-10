@@ -555,6 +555,7 @@ export async function applyApprovedRechargeRouting(directory) {
   await exec('git', [...args, '--check', proTierAmountPath], { cwd: directory });
   await exec('git', [...args, proTierAmountPath], { cwd: directory });
   const autoCancel = await approvedAutoCancel(sessionRefresh);
+  const cardToggle = await approvedCardToggle(autoCancel);
   await verifyPatchPreimage(directory, autoCancel);
   const autoCancelPath = fileURLToPath(autoCancelPatch);
   await exec('git', [...args, '--check', autoCancelPath], { cwd: directory });
@@ -691,6 +692,7 @@ export async function verifyCodexdaichongSource(directory) {
   const planProbe = await approvedPlanProbe(probePayload);
   const planProbe2 = await approvedPlanProbe2(planProbe);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
+  const cardToggle = await approvedCardToggle(autoCancel);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
