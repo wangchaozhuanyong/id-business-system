@@ -649,7 +649,7 @@ def require_website_scope(base, sha, include_adapter=False, include_core=False, 
         presentation_files = {*PROXY_POOL_LAYOUT_FILES, PROXY_POOL_LAYOUT_MANIFEST_PATH}
         if presentation_files <= changed:
             adapter_changed = changed - presentation_files
-            if not adapter_changed <= ADAPTER_SCOPE or not adapter_changed.intersection(ADAPTER_RUNTIME_FILES):
+            if not adapter_changed <= ADAPTER_SCOPE:
                 raise RuntimeError("recharge_adapter_release_scope_mismatch")
             return "proxyPoolLayoutPresentation", require_presentation_approval(
                 base, sha, PROXY_POOL_LAYOUT_MANIFEST, PROXY_POOL_LAYOUT_FILES)
