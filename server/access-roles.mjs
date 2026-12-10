@@ -61,7 +61,7 @@ export function nativeBrowserVerification(path, method) {
   const route = path.toLowerCase().replace(/\/+$/, '');
   switch (method) {
     case 'POST':
-      return /^\/api\/admin\/(?:cards\/import|ip-bans|subscription\/(?:cancel|enable)-auto-renew)$/.test(route);
+      return /^\/api\/admin\/(?:ip-bans|subscription\/(?:cancel|enable)-auto-renew)$/.test(route);
     case 'PUT':
       return route === '/api/admin/cards/plan-policy';
     case 'DELETE':

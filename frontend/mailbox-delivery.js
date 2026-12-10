@@ -2,13 +2,20 @@
   'use strict';
   const A = window.IDDesignAPI, data = window.IDLocalData, S = A.state;
   const { esc: E, button, tag } = A;
-  const settingsForm = 'mailbox-delivery-settings-form', validityForm = 'mailbox-delivery-validity-form';
+  const settingsForm = 'mailbox-delivery-settings-form', accountSettingsForm = 'account-copy-settings-form', validityForm = 'mailbox-delivery-validity-form';
   const validityDraft = 'mailbox-delivery-validity-draft';
   const validityViews = new WeakMap();
   const suffixes = [
     ['relayQuery', '隐藏邮箱查询', 'alias@example.test----BUY-DEMO-0001'],
     ['googleCredentials', '谷歌邮箱账密', 'google@example.test----演示密码----演示密钥'],
     ['managedQuery', '普通邮箱查询', 'mail@example.test----MBX-演示查询码']
+  ];
+  const accountSuffixes = [
+    ['gptAccount', 'GPT 账号', 'gpt@example.test----演示密码----演示2FA----BUY-DEMO-0001'],
+    ['claudeAccount', 'Claude 账号', 'claude@example.test----BUY-DEMO-0001'],
+    ['appleBalance', '苹果 ID 余额', 'apple@example.test 演示密码 13800000000 密保1 密保2 密保3'],
+    ['geminiAccount', 'Gemini 账号', 'christophercampbellkatb6@gmail.com----1rLoNKbhBhT----malakaireedmuvm@hotmail.com----FUUX3K2Z7H7MJJZOTH244MGUJWEF6O4D'],
+    ['grokAccount', 'Grok 账号', 'grok@example.test----演示密码----演示2FA']
   ];
   const resetStatuses = { success: '已重置', failed: '失败', skipped: '已跳过', pending: '待核对' };
   const dateFormat = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
@@ -260,25 +267,25 @@
       await copy(result.text, current, false, '谷歌邮箱账密已复制' + missing);
     }, { failure: '谷歌邮箱账密读取失败' });
   }
-  async function openSettings(node) {
+  async function openSettings(node, list = suffixes, formId = settingsForm) {
     if (!enabled()) return;
     const current = viewGuard(), request = ++settingsRequest;
     await A.withActionFeedback(node, async () => {
       const saved = await data.mailboxDeliverySettings();
       if (!current() || request !== settingsRequest) return;
-      const draft = S.drafts.get(settingsForm) || {};
-      const fields = suffixes.map(([key, label, example]) => {
+      const draft = S.drafts.get(formId) || {};
+      const fields = list.map(([key, label, example]) => {
         const value = draft[key] ?? saved[key];
         return `<div class="mailbox-delivery-suffix">${A.field(label, `mailbox-delivery-${key}`,
           `<textarea id="mailbox-delivery-${key}" name="${key}" maxlength="2000" rows="3" data-example="${E(example)}">${E(value)}</textarea>`)}
           <pre class="mailbox-delivery-preview" aria-label="${label}预览" data-suffix-preview="${key}">${E(append(example, value))}</pre></div>`;
       }).join('');
       A.openDrawer('复制后缀设置', '设置随当前登录账号保存。后缀从第二行开始添加。',
-        `<form id="${settingsForm}" novalidate data-version="${saved.version}">${fields}</form>`,
-        button('取消', 'drawer-close') + `<button class="button primary" type="submit" form="${settingsForm}">保存设置</button>`, settingsForm);
-      const form = document.getElementById(settingsForm);
+        `<form id="${formId}" novalidate data-version="${saved.version}">${fields}</form>`,
+        button('取消', 'drawer-close') + `<button class="button primary" type="submit" form="${formId}">保存设置</button>`, formId);
+      const form = document.getElementById(formId);
       form.addEventListener('input', event => {
-        S.drafts.set(settingsForm, A.readForm(form));
+        S.drafts.set(formId, A.readForm(form));
         const preview = form.querySelector(`[data-suffix-preview="${event.target.name}"]`);
         if (preview) preview.textContent = append(event.target.dataset.example, event.target.value);
       });
@@ -371,7 +378,7 @@
   }
 
   A.modules.mailboxDelivery = { enabled, selected, reset, batchMenu, copyCredentials, readPool, rememberPool, connection, canRotate, date, remaining, pendingResetButton,
-    openValiditySettings,
+    openValiditySettings, openAccountSettings: node => openSettings(node, accountSuffixes, accountSettingsForm), append,
     currentPool: () => pool, google: email => byEmail.get(String(email || '').trim().toLowerCase()) };
   window.IDDesignModules.push({
     id: 'mailbox-delivery-actions', matches: () => false,
@@ -379,6 +386,7 @@
     clearPageState() { pool = undefined; byEmail = new Map(); report = undefined; settingsRequest++; sessionVersion++; pending.clear(); S.drafts.delete(validityDraft); },
     onClick(action, node) {
       if (action === 'mailbox-delivery-settings') { void openSettings(node); return true; }
+      if (action === 'account-copy-settings') { void openSettings(node, accountSuffixes, accountSettingsForm); return true; }
       if (action === 'mailbox-delivery-validity') { void openValiditySettings(node); return true; }
       if (action === 'mailbox-delivery-validity-accept' || action === 'mailbox-delivery-validity-reload') {
         const form = node.closest('form'), view = validityViews.get(form);
@@ -411,7 +419,7 @@
     onSubmit(form) {
       if (!enabled()) return false;
       if (form.id === validityForm) { void saveValiditySettings(form); return true; }
-      if (form.id !== settingsForm) return false;
+      if (![settingsForm, accountSettingsForm].includes(form.id)) return false;
       const values = A.readForm(form), node = document.querySelector(`[form="${form.id}"]`);
       const version = Number(form.dataset.version);
       void A.withActionFeedback(node, async () => {

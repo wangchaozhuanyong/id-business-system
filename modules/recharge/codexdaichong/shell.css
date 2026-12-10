@@ -201,6 +201,70 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+[data-recharge-view='admin'] .proxy-pool-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+[data-recharge-view='admin'] :is(.proxy-pool-entry-panel, .proxy-pool-list-panel) {
+  min-width: 0;
+  margin-bottom: 0;
+}
+@media (min-width: 901px) {
+  [data-recharge-view='admin'] .proxy-pool-workspace {
+    grid-template-columns: minmax(17rem, 21rem) minmax(0, 1fr);
+  }
+}
+[data-recharge-view='admin'] .proxy-pool-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: var(--toolbar-padding-block, 12px);
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+[data-recharge-view='admin'] .proxy-pool-search {
+  flex: 1 1 16rem;
+  min-width: 0;
+  max-width: 26rem;
+}
+[data-recharge-view='admin'] .proxy-pool-search .asset-input {
+  width: 100%;
+  min-width: 0;
+}
+[data-recharge-view='admin'] .proxy-pool-batch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+[data-recharge-view='admin'] .proxy-pool-selected-count {
+  font-size: 13px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+[data-recharge-view='admin'] .proxy-select-all-btn {
+  display: none;
+}
+@media (max-width: 900px) {
+  [data-recharge-view='admin'] .proxy-select-all-btn {
+    display: inline-flex;
+  }
+}
+[data-recharge-view='admin'] .proxy-select-cell {
+  width: 44px;
+  text-align: center;
+}
+[data-recharge-view='admin'] :is(#proxy_select_all, .proxy-row-checkbox) {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+  cursor: pointer;
+  vertical-align: middle;
+}
 [data-recharge-view='admin'] .panel:has(> .proxy-import-layout) {
   container: proxy-import / inline-size;
 }

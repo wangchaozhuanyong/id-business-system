@@ -469,9 +469,142 @@
     }, label);
   }
 
+  function accountFieldValue(value) {
+    const text = String(value ?? '').trim();
+    return text && !['未填写', '未录入', '—'].includes(text) ? text : '';
+  }
+  function linkedGoogleMailbox(asset) {
+    if (asset?.type !== 'gemini') return null;
+    const email = accountFieldValue(asset.email).toLowerCase();
+    return collection('mail').find(row => row.type === 'google' && !row.deleted &&
+      ((asset.sourceMailboxId && row.id === asset.sourceMailboxId) || (email && accountFieldValue(row.email).toLowerCase() === email))) || null;
+  }
+  function canRegisterGemini(asset) {
+    return (!localData || admin()) && asset?.type === 'google' &&
+      personalSourceMailboxes('gemini').some(row => row.id === asset.id);
+  }
   function copyAssetLine(asset) {
     if (asset.type === 'microsoft') return asset.email;
     return `${displayIdentity(asset)}\t${asset.type === 'relay' ? asset.queryCode || '' : asset.password || ''}`;
+  }
+  async function resolveAccountQueryCode(asset, poolSnapshot) {
+    const email = accountFieldValue(asset.email).toLowerCase();
+    if (!email) return { code: '', skipped: true };
+    if (!localData) {
+      const mail = collection('mail').find(row => !row.deleted && accountFieldValue(row.email).toLowerCase() === email);
+      return { code: accountFieldValue(mail?.queryCode), skipped: !mail };
+    }
+    const poolItem = poolSnapshot?.items?.find(row => accountFieldValue(row.email).toLowerCase() === email);
+    if (poolItem && localData.resetMailboxDelivery) {
+      const opId = typeof localData.createOperationId === 'function' ? localData.createOperationId() : uid('OP');
+      const result = await localData.resetMailboxDelivery('pool', {
+        mode: 'single', email: asset.email, version: poolSnapshot.version,
+        inventoryVersion: poolSnapshot.inventoryVersion, validDays: 30
+      }, opId);
+      const row = result?.results?.[0];
+      if (row?.status === 'success' && result.issuedCode) return { code: result.issuedCode, reset: true };
+      if (row?.status === 'skipped') return { code: '', skipped: true };
+      throw new Error(row?.reason || '邮箱查询码重置失败，本次未复制');
+    }
+    if (localData.resetMailboxDelivery) {
+      const opId = typeof localData.createOperationId === 'function' ? localData.createOperationId() : uid('OP');
+      try {
+        const result = await localData.resetMailboxDelivery('relay', {
+          mode: 'single', email: asset.email,
+          inventoryVersion: Number(localData.version?.('inventory') ?? 0)
+        }, opId);
+        const row = result?.results?.[0];
+        if (row?.status === 'success' && result.issued?.queryCode) return { code: result.issued.queryCode, reset: true };
+        if (row?.status === 'skipped' || !row) return { code: '', skipped: true };
+        throw new Error(row?.reason || '隐藏邮箱查询码重置失败，本次未复制');
+      } catch (error) {
+        if (error?.status === 404) return { code: '', skipped: true };
+        throw error;
+      }
+    }
+    return { code: '', skipped: true };
+  }
+  async function copyAccountAssets(list, control) {
+    const items = (list || []).filter(Boolean);
+    if (!items.length) return;
+    const route = api.state.route;
+    const needsQueryReset = items.some(item => item.type === 'gpt' || item.type === 'claude');
+    if (control) control.disabled = true;
+    try {
+      let settings = {};
+      if (localData?.mailboxDeliverySettings) {
+        try { settings = await localData.mailboxDeliverySettings(); } catch { /* Non-fatal if suffix settings unavailable. */ }
+      }
+      let poolSnapshot = null;
+      if (needsQueryReset && localData) {
+        try {
+          poolSnapshot = await (api.modules.mailboxDelivery?.readPool?.() || localData.managedMailboxPool?.());
+        } catch { /* Fallback to relay lookup if managed pool is unavailable. */ }
+      }
+      const missing = new Set();
+      let resetCount = 0;
+      const lines = [];
+      for (const asset of items) {
+        if (api.state.route !== route) return;
+        const email = accountFieldValue(asset.email);
+        const linked = linkedGoogleMailbox(asset);
+        const password = accountFieldValue(asset.password) || accountFieldValue(linked?.password);
+        const totp = accountFieldValue(asset.totp) || accountFieldValue(linked?.totp);
+        if (asset.type === 'gpt') {
+          const query = await resolveAccountQueryCode(asset, poolSnapshot);
+          if (query.reset) resetCount++;
+          if (!email) missing.add('账号');
+          if (!password) missing.add('密码');
+          if (!totp) missing.add('2FA');
+          if (!query.code) missing.add('邮箱查询码');
+          lines.push([email || '无', password || '无', totp || '无', query.code || '无'].join('----'));
+        } else if (asset.type === 'claude') {
+          const query = await resolveAccountQueryCode(asset, poolSnapshot);
+          if (query.reset) resetCount++;
+          if (!email) missing.add('账号');
+          if (!query.code) missing.add('邮箱查询码');
+          lines.push([email || '无', query.code || '无'].join('----'));
+        } else if (asset.type === 'apple') {
+          const phone = accountFieldValue(asset.phone);
+          const s1 = accountFieldValue(asset.security1);
+          const s2 = accountFieldValue(asset.security2);
+          const s3 = accountFieldValue(asset.security3);
+          if (!email) missing.add('账号');
+          if (!password) missing.add('密码');
+          if (!phone) missing.add('电话');
+          if (!s1) missing.add('密保1');
+          if (!s2) missing.add('密保2');
+          if (!s3) missing.add('密保3');
+          lines.push([email || '无', password || '无', phone || '无', s1 || '无', s2 || '无', s3 || '无'].join(' '));
+        } else if (asset.type === 'gemini') {
+          const auxiliary = accountFieldValue(asset.auxiliary) || accountFieldValue(linked?.auxiliary);
+          if (!email) missing.add('账号');
+          if (!password) missing.add('密码');
+          if (!auxiliary) missing.add('辅助邮箱');
+          if (!totp) missing.add('2FA');
+          lines.push([email || '无', password || '无', auxiliary || '无', totp || '无'].join('----'));
+        } else if (asset.type === 'grok') {
+          if (!email) missing.add('账号');
+          if (!password) missing.add('密码');
+          if (!totp) missing.add('2FA');
+          lines.push([email || '无', password || '无', totp || '无'].join('----'));
+        } else {
+          lines.push(copyAssetLine(asset));
+        }
+      }
+      if (api.state.route !== route) return;
+      const suffixKeys = { gpt: 'gptAccount', claude: 'claudeAccount', apple: 'appleBalance', gemini: 'geminiAccount', grok: 'grokAccount' };
+      const uniqueTypes = new Set(items.map(item => suffixKeys[item.type]).filter(Boolean));
+      const suffix = uniqueTypes.size === 1 ? settings?.[uniqueTypes.values().next().value] : '';
+      const text = lines.join('\n') + (suffix?.trim() ? '\n' + suffix : '');
+      const baseNote = resetCount ? '已复制并刷新 30 天查询码' : '所选资料已复制';
+      const missingNote = missing.size ? `（缺少：${[...missing].join('、')}，已填“无”）` : '';
+      await api.copyText(text, baseNote + missingNote);
+    } catch (error) {
+      if (api.state.route === route) api.notify(error?.message || '复制失败，请重试');
+    } finally {
+      if (control?.isConnected) control.disabled = false;
+    }
   }
   function currentActor() {
     return (
@@ -1245,6 +1378,9 @@
     const actions = canManage ?
       (googleDelivery ? button('复制设置', 'mailbox-delivery-settings', '', 'settings') +
         button('查询码设置', 'mailbox-delivery-validity', '', 'key') : '') +
+      (localData && ['admin', 'super'].includes(currentActor().role) &&
+        (['gpt', 'claude', 'gemini', 'grok'].includes(type) || fundingAppleRoute())
+        ? button('复制后缀设置', 'account-copy-settings', '', 'settings') : '') +
       (pendingArchives ? button(`待核对归档（${pendingArchives}）`, 'inventory-archive-pending', '', 'orders') : '') +
       (paged ? result?.hasReview ? button('核对使用关联', 'inventory-usage-review', '', 'check') : '' : usageReviewButton()) +
       button('本表设置', 'inventory-settings', '', 'settings') +
@@ -1263,7 +1399,7 @@
       }));
       const totpColumn = {
         id: 'totp', label: '2FA 密钥', class: 'mono wide-cell', long: true,
-        render: (asset) => esc(asset.totp || '未录入')
+        render: (asset) => esc(asset.totp || (asset.type === 'gemini' ? linkedGoogleMailbox(asset)?.totp : '') || '未录入')
       };
       const appPasswordColumn = {
         id: 'appPassword', label: '应用专用密码', class: 'mono wide-cell', long: true,
@@ -1299,10 +1435,17 @@
           class: 'mono',
           long: true,
           render: (asset) => esc(asset.password ||
+            (asset.type === 'gemini' ? linkedGoogleMailbox(asset)?.password : '') ||
             (microsoft && asset.microsoftSecurity?.loginMode === 'passwordless' ? '无密码登录' : '未录入'))
         },
         ...(personalAccount(type) ? [
-          { id: 'loginMethod', label: '登录方式', render: asset => esc(choiceLabel(grokLoginOptions, asset.loginMethod)) },
+          ...(type === 'gemini' ? [
+            { id: 'auxiliary', label: '辅助邮箱', class: 'wide-cell', long: true,
+              render: asset => esc(asset.auxiliary || linkedGoogleMailbox(asset)?.auxiliary || '未录入') },
+            { id: 'phone', label: '绑定电话', render: asset => phoneValue(asset.phone || linkedGoogleMailbox(asset)?.phone) }
+          ] : [
+            { id: 'loginMethod', label: '登录方式', render: asset => esc(choiceLabel(grokLoginOptions, asset.loginMethod)) }
+          ]),
           { id: 'customer', label: '当前客户', render: asset => esc(listSummary(asset)?.customer || '未分配') }
         ] : []),
         ...(microsoft ? [
@@ -1316,7 +1459,7 @@
           { id: 'phone', label: '绑定手机号', render: (asset) => phoneValue(asset.phone) },
           appPasswordColumn
         ] : []),
-        ...(['google', 'gpt'].includes(type) ? [totpColumn] : []),
+        ...(['google', 'gpt', 'gemini'].includes(type) ? [totpColumn] : []),
         ...(type === 'google'
           ? [
               { id: 'auxiliary', label: '辅助邮箱', class: 'wide-cell', long: true },
@@ -1461,8 +1604,10 @@
             const attrs = `data-id="${esc(asset.id)}"`;
             const row = googleDelivery && deliveryRow(asset);
             const ready = delivery?.canRotate(row) && asset.health === 'normal' && asset.status === '正常';
+            const accountCopy = ['gpt', 'claude', 'gemini', 'grok'].includes(type) || fundingAppleRoute();
+            const registerGemini = type === 'google' && canRegisterGemini(asset);
             return `<div class="action-links">${googleDelivery ? textAction('复制账密', 'inventory-google-credentials', attrs) +
-              textAction('复制查询', 'inventory-google-query-copy', `${attrs} ${ready ? 'title="生成新码并复制，旧码失效"' : 'disabled'}`) : ''}${canManage ? textAction('编辑', 'inventory-edit', attrs) : ''}${textAction('详情', 'inventory-detail', attrs)}${canManage ? textAction('更多操作', 'inventory-more', `${attrs} aria-haspopup="menu" aria-expanded="false"`, '', 'down') : ''}</div>`;
+              textAction('复制查询', 'inventory-google-query-copy', `${attrs} ${ready ? 'title="生成新码并复制，旧码失效"' : 'disabled'}`) : ''}${registerGemini ? textAction('注册 Gemini', 'inventory-register-gemini', attrs) : ''}${accountCopy ? textAction('复制', 'inventory-account-copy', attrs) : ''}${canManage ? textAction('编辑', 'inventory-edit', attrs) : ''}${textAction('详情', 'inventory-detail', attrs)}${canManage ? textAction('更多操作', 'inventory-more', `${attrs} aria-haspopup="menu" aria-expanded="false"`, '', 'down') : ''}</div>`;
           }
         }
       ];
@@ -1765,6 +1910,8 @@
         '提取批次明细',
         `${number} · ${batch.actorName} · ${batch.time} · ${batch.purpose}`,
         button('返回提取与归还', 'inventory-center') +
+          (localData && ['admin', 'super'].includes(currentActor().role)
+            ? button('复制后缀设置', 'account-copy-settings', '', 'settings') : '') +
           button(copyItems.every(item => item.type === 'google') ? '复制所选邮箱及密码' : '复制所选',
             'inventory-claim-copy', '', 'copy', selected.size ? '' : 'disabled') +
           button('登记使用', 'inventory-claim-use', '', 'check',
@@ -4411,7 +4558,12 @@
     const assets = claims.map(({ item }) => assetById(item.assetId));
     if (assets.some((asset) => !asset)) return;
     const relayClaims = localData ? claims.filter(({ item }) => item.type === 'relay') : [];
+    const accountTypes = new Set(['gpt', 'claude', 'gemini', 'grok', 'apple']);
     if (!relayClaims.length) {
+      if (assets.every(asset => accountTypes.has(asset.type))) {
+        await copyAccountAssets(assets, control);
+        return;
+      }
       await api.copyText(assets.map(copyAssetLine).join('\n'));
       return;
     }
@@ -5097,6 +5249,53 @@
       submitImport(document.getElementById('inventory-import-form'), false, null, true);
     else if (action === 'inventory-personal-registration' && personalAccount(node.dataset.type))
       assetEditor('', node.dataset.type, id);
+    else if (action === 'inventory-register-gemini') {
+      const mailbox = assetById(id);
+      if (!canRegisterGemini(mailbox)) { api.notify('当前谷歌邮箱不可注册 Gemini'); return true; }
+      api.confirmAction('确认注册 Gemini', `确认将谷歌邮箱 ${mailbox.email} 注册并加入「Gemini 账号」列表？`, () => {
+        saveInventoryChange('inventory_save', () => {
+          const current = assetById(id);
+          if (!canRegisterGemini(current)) { api.notify('确认期间邮箱状态已变化，请核对'); return; }
+          const createdAt = inventoryNow();
+          const geminiAsset = normalize({
+            type: 'gemini',
+            email: current.email,
+            password: current.password || '',
+            totp: current.totp || '',
+            auxiliary: current.auxiliary || '',
+            phone: current.phone || '',
+            country: current.country || '',
+            loginMethod: 'google',
+            sourceMailboxId: current.id,
+            acquisitionMethod: 'self',
+            source: current.source || '自己注册',
+            registered: createdAt,
+            id: uid('gemini'),
+            createdById: currentActor().id,
+            createdBy: currentActor().name,
+            createdAt,
+            importedAt: createdAt,
+            used: false,
+            health: 'normal',
+            version: 1,
+            inventoryState: 'available'
+          });
+          collection('account').unshift(geminiAsset);
+          log(geminiAsset, '谷歌邮箱注册 Gemini');
+          const claim = pendingClaim(current), registrationId = uid('REGISTER');
+          if (!localData) {
+            registrationRecords.unshift({ id: registrationId, assetId: current.id, accountId: geminiAsset.id,
+              email: current.email, product: 'Gemini', state: '成功',
+              actorId: currentActor().id, actor: currentActor().name, time: createdAt });
+          }
+          consume(current, claim, { kind: 'registration', registrationId, accountId: geminiAsset.id, label: '注册 Gemini' });
+          return () => {
+            api.render();
+            api.notify(`已将 ${current.email} 注册到 Gemini 账号`);
+          };
+        });
+      }, '确认注册');
+    }
     else if (action === 'inventory-add') assetEditor();
     else if (action === 'inventory-add-type') assetEditor('', node.dataset.type);
     else if (action === 'inventory-relay-entry-copy') {
@@ -5134,15 +5333,19 @@
     else if (action === 'inventory-item-copy') {
       const claim = claimById(id);
       if (claim) void copyClaims([claim], node);
+    } else if (action === 'inventory-account-copy') {
+      const asset = assetById(id);
+      if (asset) void copyAccountAssets([asset], node);
     } else if (action === 'inventory-claim-copy') void copyClaims(selectedClaims(), node);
-    else if (action === 'inventory-copy-selected')
-      void api.copyText(
-        [...api.getSelection('inventory-module-assets')]
-          .map(assetById)
-          .filter(Boolean)
-          .map(copyAssetLine)
-          .join('\n')
-      );
+    else if (action === 'inventory-copy-selected') {
+      const selected = [...api.getSelection('inventory-module-assets')].map(assetById).filter(Boolean);
+      const accountTypes = new Set(['gpt', 'claude', 'gemini', 'grok', 'apple']);
+      if (selected.length && (api.state.route.startsWith('accounts/') || selected.every(asset => accountTypes.has(asset.type)))) {
+        void copyAccountAssets(selected, node);
+      } else {
+        void api.copyText(selected.map(copyAssetLine).join('\n'));
+      }
+    }
     else if (action === 'inventory-apple-health') {
       const asset = assetById(id);
       if (!asset || asset.type !== 'apple') return true;

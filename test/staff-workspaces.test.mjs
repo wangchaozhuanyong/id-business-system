@@ -224,17 +224,17 @@ test('finance can read cards and statements, and uses explicit verification for 
   const statementQuery = new URL(f.upstream.at(-1).path, origin).searchParams;
   assert.equal(statementQuery.get('start_date'), '2026-11-12 16:00:00.000');
   assert.equal(statementQuery.get('end_date'), '2026-11-13 15:59:59.999');
-  const plan = { action: 'plans', version: 7, cardIds: [5], plans: ['pro200'] };
+  assert.equal((await f.call('finance', 'finance/cards', { action: 'import', version: 7, plans: ['plus'],
+    lines: '0000000000000123 | 10/29 | 001' })).status, 200);
+  const plan = { action: 'plans', version: 8, cardIds: [5], plans: ['pro200'] };
   assert.equal((await f.call('finance', 'finance/cards', plan)).status, 403);
   f.verify();
   assert.equal((await f.call('finance', 'finance/cards', plan, { origin: 'https://other.test' })).status, 403);
   assert.equal((await f.call('finance', 'finance/cards', plan)).status, 200);
   assert.equal((await f.call('finance', 'finance/cards', plan)).status, 409);
-  assert.equal((await f.call('finance', 'finance/cards', { action: 'import', version: 8, plans: ['plus'],
-    lines: '0000000000000123 | 10/29 | 001' })).status, 200);
   assert.equal((await f.call('finance', 'finance/cards', { action: 'stop', version: 9, id: 5 })).status, 200);
   const events = store.audit().filter(row => row.action !== 'finance_card_requested').reverse();
-  assert.deepEqual(events.map(row => row.action), ['finance_card_plans', 'finance_card_import', 'finance_card_stop']);
+  assert.deepEqual(events.map(row => row.action), ['finance_card_import', 'finance_card_plans', 'finance_card_stop']);
   assert(!JSON.stringify(events).includes('0000000000000123'));
 });
 
