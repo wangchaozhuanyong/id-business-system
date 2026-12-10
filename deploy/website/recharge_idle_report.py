@@ -42,6 +42,15 @@ try {
     LEFT JOIN id_recharge_proxy_country_labels l ON l.proxy_id = p.id
     GROUP BY country ORDER BY total DESC`);
   out.proxyTotals = proxyTotals;
+  // 选路配置与迁移状态：native-routing 抛错时最先怀疑这里
+  const [routeRows] = await db.query(`SELECT config_key, LEFT(config_value, 160) AS value
+    FROM app_config
+    WHERE config_key LIKE '%route%' OR config_key LIKE '%region%' OR config_key LIKE '%plan%'
+    ORDER BY config_key`);
+  out.routeConfig = routeRows;
+  const [routeTables] = await db.query(`SELECT table_name FROM information_schema.tables
+    WHERE table_schema = DATABASE() AND (table_name LIKE '%route%' OR table_name LIKE '%proxy%')`);
+  out.routeTables = routeTables.map((row) => row.table_name || row.TABLE_NAME);
   out.proxyByCountry = proxyByCountry;
   const [tasks] = await db.query(`SELECT job_key, status, cdk_code, created_at FROM task_logs
     WHERE status NOT IN ('success','failed','card_invalid') LIMIT 10`);
