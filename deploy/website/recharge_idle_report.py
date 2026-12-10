@@ -31,6 +31,18 @@ try {
   out.state = state;
   const [cards] = await db.query(`SELECT id, in_use FROM card_assets WHERE in_use = 1`);
   out.cards = cards;
+  // 选路依赖代理池：总条目、启用数、按国家标注分组
+  const [[proxyTotals]] = await db.query(`SELECT COUNT(*) AS total,
+      SUM(CASE WHEN p.is_active = 1 THEN 1 ELSE 0 END) AS active
+    FROM proxy_assets p`);
+  const [proxyByCountry] = await db.query(`SELECT COALESCE(l.country_code, '(无标注)') AS country,
+      COUNT(*) AS total,
+      SUM(CASE WHEN p.is_active = 1 THEN 1 ELSE 0 END) AS active
+    FROM proxy_assets p
+    LEFT JOIN id_recharge_proxy_country_labels l ON l.proxy_id = p.id
+    GROUP BY country ORDER BY total DESC`);
+  out.proxyTotals = proxyTotals;
+  out.proxyByCountry = proxyByCountry;
   const [tasks] = await db.query(`SELECT job_key, status, cdk_code, created_at FROM task_logs
     WHERE status NOT IN ('success','failed','card_invalid') LIMIT 10`);
   out.pending = tasks;
