@@ -1167,6 +1167,7 @@ def main(sample_backup_resources=False):
              "server/renewal-sidebar.mjs", "server/account-lifecycle.mjs", "server/finance/recharge-reconciliation.mjs",
              "server/site-management.mjs", "server/site-observations.mjs", "server/access-roles.mjs",
              "server/local-auth.mjs", "server/login-security.mjs", "server/staff-workspaces.mjs",
+             "deploy/website/proxy-pool-layout-20261210.json", "test/login-security.test.mjs",
              "frontend/renewal-handoff.js", "server/renewal-handoff.mjs", "server/backup/cloud-cli.mjs",
              "server/backup/cloud-worker.mjs", "server/backup/local-sqlite.mjs",
              "server/local-business.mjs", "server/native-browser-workbench.mjs",
