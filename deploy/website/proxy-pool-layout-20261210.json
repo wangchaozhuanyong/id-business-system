@@ -1,7 +1,7 @@
 {
   "baseWebsiteSha": "b617416edc3c75faee017e073aa3f82bc9797487",
   "beforeAssetsSha256": "380ff38f1076033a78fbb94752ebe8591f55cde187b66a9dbd4a6b8337c59856",
-  "assetsSha256": "d2af98c809978958530d06ae3ec8276252a183b48f0f20fa753ffdc0f3b92305",
+  "assetsSha256": "54d3f4a4a089253ef29b972eb8f4e8b75532bcd0bf504f9d1ef122f430e779a2",
   "files": {
     "modules/recharge/codexdaichong/assets.mjs": {
       "before": "ba678a43461f4dbb8340f834fd10365cd20870d60ae718abd18e826ba7ba865c",
