@@ -231,7 +231,15 @@
     { id: 'microsoft', label: '微软邮箱', enabled: false }
   ];
   let customerTags = [];
-  const defaultCustomerSources = ['微信', 'WhatsApp', 'Telegram', '网站', '客户推荐', '其他'];
+  const requiredCustomerSources = ['淘宝', '咸鱼'];
+  const defaultCustomerSources = ['淘宝', '咸鱼', '微信', 'WhatsApp', 'Telegram', '网站', '客户推荐', '其他'];
+  function ensureRequiredCustomerSources(values) {
+    const list = Array.isArray(values) ? values.map((item) => String(item ?? '').trim()).filter(Boolean) : [];
+    for (const required of [...requiredCustomerSources].reverse()) {
+      if (!list.some((item) => item.toLowerCase() === required.toLowerCase())) list.unshift(required);
+    }
+    return list;
+  }
   let customerSources = [...defaultCustomerSources];
   let settingsVersion = 0;
   let settingsState = 'idle';
@@ -265,7 +273,7 @@
       mailboxTypes.splice(0, mailboxTypes.length, ...data.mailboxTypes);
     }
     customerTags = Array.isArray(data?.customerTags) ? [...data.customerTags] : [];
-    customerSources = Array.isArray(data?.customerSources) ? [...data.customerSources] : [...defaultCustomerSources];
+    customerSources = ensureRequiredCustomerSources(Array.isArray(data?.customerSources) ? data.customerSources : defaultCustomerSources);
     settingsVersion = version;
   }
   function loadSettings(retry = false) {
@@ -1626,11 +1634,13 @@
   function renderCustomerOptionSettings(kind) {
     const config = customerOptionConfig(kind);
     const draft = getDraft(config.key);
+    const sources = config.kind === 'sources';
+    const values = sources ? ensureRequiredCustomerSources(customerSources) : customerTags;
     return `<div class="form-panel design-async-region" aria-busy="false"><div data-customer-options-status role="status" hidden></div>
       <form id="${config.formId}" data-customer-options="${config.kind}" novalidate>
         <input type="hidden" name="${config.versionField}" value="${esc(draft[config.versionField] ?? settingsVersion)}" />
-        ${api.optionListEditor({ id: config.id, label: `${config.label}清单`, itemLabel: config.label, values: config.kind === 'sources' ? customerSources : customerTags, minItems: 0, draft })}
-        <div class="form-footer"><span class="footnote">移除选项不影响已保存的客户资料。</span>
+        ${api.optionListEditor({ id: config.id, label: `${config.label}清单`, itemLabel: config.label, values, minItems: sources ? requiredCustomerSources.length : 0, protectedValues: sources ? requiredCustomerSources : [], draft })}
+        <div class="form-footer"><span class="footnote">${sources ? '「淘宝」「咸鱼」为平台手续费核算保留来源，不可编辑或移除；移除其他选项不影响已保存的客户资料。' : '移除选项不影响已保存的客户资料。'}</span>
           <button class="button primary" type="submit" form="${config.formId}">保存${config.label}设置</button></div>
       </form></div>`;
   }
@@ -1640,15 +1650,17 @@
   }
   function renderDropdownSettings() {
     const selected = dropdownSettingsTab();
-    const tabs = [['costs', '费用规则'], ...(isAdmin() ? [['sources', '来源设置'], ['tags', '标签设置']] : [])];
+    const tabs = [['costs', '费用规则'], ...(isAdmin() ? [['sources', '来源设置'], ['tags', '标签设置'], ['suppliers', '供应商设置']] : [])];
     const ready = !localData || settingsState === 'ready';
-    const actions = ready && localData ? button('重新读取', selected === 'costs' ? 'ops-settings-reload' : 'ops-customer-options-reload', '', '', `data-kind="${selected}"`) : '';
+    const actions = ready && localData && selected !== 'suppliers' ? button('重新读取', selected === 'costs' ? 'ops-settings-reload' : 'ops-customer-options-reload', '', '', `data-kind="${selected}"`) : '';
     const content = !ready
       ? `<div class="panel-body" role="${settingsState === 'error' ? 'alert' : 'status'}">${empty(
           settingsState === 'error' ? '设置读取失败' : '正在读取设置',
           settingsState === 'error' ? '请重新读取后继续编辑。' : '读取完成后可编辑。'
         )}${settingsState === 'error' ? `<div class="toolbar">${button('重新读取', 'ops-settings-reload')}</div>` : ''}</div>`
-      : selected === 'costs' ? renderCosts() : renderCustomerOptionSettings(selected);
+      : selected === 'costs' ? renderCosts()
+        : selected === 'suppliers' ? (api.modules.commerce?.renderSupplierSettings?.() || empty('供应商设置暂不可用', ''))
+          : renderCustomerOptionSettings(selected);
     return header('下拉设置', '统一维护费用规则、客户来源和客户标签。切换页签保留未保存输入。', actions) +
       `<section class="panel dropdown-settings"><div class="tabs" role="tablist" aria-label="下拉设置分类" data-page-actions="tabs">${tabs.map(([id, label]) =>
         `<button type="button" class="tab${id === selected ? ' active' : ''}" id="dropdown-settings-${id}" role="tab" aria-selected="${id === selected}" tabindex="${id === selected ? '0' : '-1'}" aria-controls="dropdown-settings-content" data-action="ops-dropdown-tab" data-tab="${id}">${label}</button>`).join('')}</div>
@@ -1665,6 +1677,7 @@
     let options;
     try {
       options = api.readOptionList(values[config.id]);
+      if (config.kind === 'sources') options = ensureRequiredCustomerSources(options);
       if (options.length > 100 || options.some((value) => value.length > 40 || /[\r\n]/.test(value)) ||
           new Set(options.map((value) => value.toLowerCase())).size !== options.length)
         throw new Error('无效的选项清单');
@@ -1711,16 +1724,20 @@
     })();
   }
   const costFields = [
-    ['claudeBankFeeMyr', 'Claude 代付服务费', 'Claude 真实银行卡按每笔登记的马币服务费计入，跨币种按原单汇率折算。'],
-    ['claudeAccountCostMyr', 'Claude KYC 认证成本', '只在本单有 KYC 记录时计入。优先使用本单实付凭据，续费沿用的认证资料不产生新费用。'],
-    ['gmailCostCny', '谷歌邮箱成本', '使用有明确来源的谷歌邮箱时，录单可带入这笔人民币成本。'],
-    ['appleCostCny', '苹果邮箱成本', '使用有明确来源的苹果隐藏邮箱时，录单可带入这笔人民币成本。'],
-    ['microsoftCostCny', '微软邮箱成本', '使用有明确来源的微软邮箱时，录单可带入这笔人民币成本。'],
-    ['appleDiscount', '苹果内购折扣', 'Claude 苹果内购成本等于订阅面额乘折扣。填 0.8 时，20 美元面额按 16 美元计成本。'],
-    ['cardIssueUsd', '通用开卡成本', '虚拟卡每张计一次实际开卡费，按同卡成功开通笔数分摊。'],
-    ['cardPercent', '通用付款费率', '比例手续费等于本单代付金额乘费率。填 0.008 表示 0.8%。'],
-    ['cardPerPaymentUsd', '通用付款固定费用', '每笔符合通用银行卡规则的付款固定加这笔美元费用。']
+    ['claudeBankFeeMyr', 'Claude 代付服务费（马币 MYR）', 'Claude 真实银行卡按每笔登记的马币服务费计入，跨币种按原单汇率折算。'],
+    ['claudeAccountCostMyr', 'Claude KYC 认证成本（马币 MYR）', '只在本单有 KYC 记录时计入。优先使用本单实付凭据，续费沿用的认证资料不产生新费用。'],
+    ['gmailCostCny', '谷歌邮箱成本（人民币 CNY）', '使用有明确来源的谷歌邮箱时，录单可带入这笔人民币成本。'],
+    ['appleCostCny', '苹果邮箱成本（人民币 CNY）', '使用有明确来源的苹果隐藏邮箱时，录单可带入这笔人民币成本。'],
+    ['microsoftCostCny', '微软邮箱成本（人民币 CNY）', '使用有明确来源的微软邮箱时，录单可带入这笔人民币成本。'],
+    ['appleDiscount', '苹果内购折扣（比例）', 'Claude 苹果内购成本等于订阅面额乘折扣。填 0.8 时，20 美元面额按 16 美元计成本。'],
+    ['cardIssueUsd', '通用开卡成本（美元 USD）', '虚拟卡每张计一次实际开卡费，按同卡成功开通笔数分摊。'],
+    ['cardPercent', '通用付款费率（比例）', '比例手续费等于本单代付金额乘费率。填 0.008 表示 0.8%。'],
+    ['cardPerPaymentUsd', '通用付款固定费用（美元 USD）', '每笔符合通用银行卡规则的付款固定加这笔美元费用。'],
+    ['taobaoFeePercent', '淘宝平台手续费率（比例）', '来源渠道为「淘宝」的订单，按收款金额乘此比例计入平台手续费。填 0.01 表示 1%，0 表示不计。'],
+    ['xianyuFeePercent', '咸鱼平台手续费率（比例）', '来源渠道为「咸鱼」的订单，按收款金额乘此比例计入平台手续费。填 0.01 表示 1%，0 表示不计。']
   ];
+  const costRateFields = ['cardPercent', 'taobaoFeePercent', 'xianyuFeePercent'];
+  const optionalCostDefaults = { taobaoFeePercent: '0', xianyuFeePercent: '0' };
   function renderCosts() {
     const config = api.modules.commerce?.getCostSettings?.();
     if (!config)
@@ -1750,7 +1767,7 @@
             `ops-cost-${key}`,
             input(
               `ops-cost-${key}`,
-              draft[`ops-cost-${key}`] ?? config[key],
+              draft[`ops-cost-${key}`] ?? config[key] ?? optionalCostDefaults[key] ?? '',
               'inputmode="decimal"'
             ),
             true,
@@ -1783,7 +1800,7 @@
     }
     let invalid;
     for (const [key] of costFields) {
-      const value = values[`ops-cost-${key}`];
+      const value = values[`ops-cost-${key}`] ?? (Object.hasOwn(optionalCostDefaults, key) ? config[key] ?? optionalCostDefaults[key] : undefined);
       let message = '';
       try {
         money.units(value);
@@ -1793,7 +1810,7 @@
           (money.compare(value, '0') <= 0 || money.compare(value, '1') > 0)
         )
           message = '折扣需大于零且不超过 1';
-        if (key === 'cardPercent' && money.compare(value, '1') > 0) message = '费率不能超过 1';
+        if (costRateFields.includes(key) && money.compare(value, '1') > 0) message = '费率不能超过 1';
       } catch {
         message = '请输入最多四位小数的非负金额';
       }
@@ -2886,6 +2903,12 @@
       if (snapshot) paintManagedPool(pool, snapshot, 1);
     });
     bindToolDraft(form, 'mailbox-query');
+    form.querySelector('#ops-managed-query-results').addEventListener('toggle', (event) => {
+      if (!(event.target instanceof HTMLDetailsElement) || !event.target.matches('details.mailbox-message') || !event.target.open) return;
+      for (const detail of event.currentTarget.querySelectorAll('details.mailbox-message[open]')) {
+        if (detail !== event.target) detail.open = false;
+      }
+    }, true);
 
     const refresh = form.querySelector('[data-mail-refresh]');
     const autoRefresh = form.querySelector('[data-mail-auto-refresh]');
@@ -3033,7 +3056,7 @@
     result.innerHTML = `<div class="mailbox-results-heading"><h3>查询结果</h3><span>共 ${filtered.length} 封邮件</span></div>${summary ? `<p class="footnote">${summary}</p>` : ''}${response.targetType === 'VIRTUAL' ? '<p class="footnote">仅展示该虚拟邮箱最近 5 封邮件。</p>' : ''}${response.targetType === 'PRIMARY' && aliases.length ? grid(wide(field('筛选虚拟邮箱', 'ops-mail-alias-filter', select('ops-mail-alias-filter', [['', '全部邮箱'], ...aliases], selectedAlias)))) : ''}${filtered.length ? `<div class="mailbox-message-list">${filtered.map(({row,index}, position) => {
       const body = mailBodyParts(String(row.body || ''));
       const key = JSON.stringify([row.id, row.subject, row.receivedAt || row.savedAt, row.from, row.to]);
-      return `<details class="mailbox-message" data-mail-message-key="${esc(key)}" ${(!previous.length ? position === 0 : expanded.has(key)) ? 'open' : ''}><summary>${esc(row.subject || '无主题')}</summary><div class="mailbox-message-body"><dl class="mailbox-message-meta"><div><dt>发件人</dt><dd>${esc(row.from || '—')}</dd></div><div><dt>收件人</dt><dd>${esc(row.to || '—')}</dd></div><div><dt>接收时间</dt><dd>${esc(formatMailboxDate(row.receivedAt || row.savedAt))}</dd></div></dl><div class="mailbox-message-actions">${row.extractedCode ? `<strong>验证码 ${esc(row.extractedCode)}</strong>${button('复制验证码', 'ops-mail-copy-code', '', 'copy', `data-index="${index}"`)}` : '<span>验证码未识别</span>'}${button('复制邮件正文', 'ops-mail-copy-body', '', 'copy', `data-index="${index}"`)}</div><pre class="mail-plain-body">${body.map(part => part.href ? `<a href="${esc(part.href)}" target="_blank" rel="noopener noreferrer nofollow">${esc(part.text)}</a>` : esc(part.text)).join('') || '（无正文）'}</pre></div></details>`;
+      return `<details class="mailbox-message" name="ops-managed-mail-message" data-mail-message-key="${esc(key)}" ${(!previous.length ? position === 0 : expanded.has(key)) ? 'open' : ''}><summary>${esc(row.subject || '无主题')}</summary><div class="mailbox-message-body"><dl class="mailbox-message-meta"><div><dt>发件人</dt><dd>${esc(row.from || '—')}</dd></div><div><dt>收件人</dt><dd>${esc(row.to || '—')}</dd></div><div><dt>接收时间</dt><dd>${esc(formatMailboxDate(row.receivedAt || row.savedAt))}</dd></div></dl><div class="mailbox-message-actions">${row.extractedCode ? `<strong>验证码 ${esc(row.extractedCode)}</strong>${button('复制验证码', 'ops-mail-copy-code', '', 'copy', `data-index="${index}"`)}` : '<span>验证码未识别</span>'}${button('复制邮件正文', 'ops-mail-copy-body', '', 'copy', `data-index="${index}"`)}</div><pre class="mail-plain-body">${body.map(part => part.href ? `<a href="${esc(part.href)}" target="_blank" rel="noopener noreferrer nofollow">${esc(part.text)}</a>` : esc(part.text)).join('') || '（无正文）'}</pre></div></details>`;
     }).join('')}</div>` : empty('暂无邮件', '请稍后重新查询。')}`;
     if (anchor) {
       const next = [...result.querySelectorAll('details[data-mail-message-key]')].find(item => item.dataset.mailMessageKey === anchor.dataset.mailMessageKey);
@@ -3148,10 +3171,10 @@
     list.innerHTML = `<div class="table-viewport online-tool-mail-list mobile-records${selected ? ' mobile-records--selectable' : ''}" tabindex="0" role="region" aria-label="邮箱池列表"><table class="mailbox-pool-table"><colgroup>${selected ? '<col class="mailbox-column-check">' : ''}<col class="mailbox-column-identity"><col class="mailbox-column-meta"><col class="mailbox-column-meta"><col class="mailbox-column-source"><col class="mailbox-column-code"><col class="mailbox-column-status"><col class="mailbox-column-date"><col class="mailbox-column-status"><col class="mailbox-column-date"><col class="mailbox-column-actions"></colgroup><thead><tr>${selected ? `<th scope="col" class="check-cell"><label class="table-selection"><input type="checkbox" data-mailbox-batch-page aria-label="选择当前页" ${visible.every(row => selected.has(row.id)) ? 'checked' : ''}><span class="mobile-record-only">选择本页</span></label></th>` : ''}<th scope="col">邮箱账号</th><th scope="col">类型</th><th scope="col">备注</th><th scope="col">来源</th><th scope="col">买家查询码</th><th scope="col">状态</th><th scope="col">到期时间</th><th scope="col">剩余有效天数</th><th scope="col">最近查询</th><th scope="col">操作</th></tr></thead><tbody>${visible.map((row) => {
       const attrs = `data-id="${esc(row.id)}" data-active="${row.active}" data-provider="${esc(row.provider)}" data-email="${esc(row.email)}"`;
       const status = mailboxStatus(row);
-      const authorize = button('绑定邮箱', 'ops-mailbox-pool-authorize', '', '', attrs + (row.associationConflict ? ' disabled title="请先核对库存邮箱关联"' : ''));
+      const authorize = button(row.authorizationPending ? '绑定邮箱' : '更新邮箱', 'ops-mailbox-pool-authorize', '', '', attrs + (row.associationConflict ? ' disabled title="请先核对库存邮箱关联"' : ''));
       const query = button('查询', 'ops-mailbox-pool-query', '', '', attrs + (status === 'active' ? '' : ` disabled title="${esc(mailboxStatuses[status])}"`));
       const copyQuery = selected && delivery.canRotate(row) ? button('复制查询', 'ops-mailbox-pool-copy-query', '', 'copy', attrs + ' title="生成新码并复制，旧码失效"') : '';
-      const actions = row.authorizationPending ? authorize : copyQuery + query + authorize +
+      const actions = row.authorizationPending ? authorize : copyQuery + query + (row.authFailed ? authorize : '') +
         button('更多', 'ops-mailbox-pool-more', 'mailbox-account__more', 'more', `${attrs} aria-label="更多操作：${esc(row.email)}" aria-haspopup="menu"`);
       const source = row.inventorySources?.map(type => mailboxSources[type]).filter(Boolean).join('、') || (row.source === 'claude' ? 'Claude 账号' : '手工登记');
       const code = row.associationConflict ? '关联待核对' : row.authorizationPending ? '授权后生成' :
@@ -3479,7 +3502,7 @@
     const drawerMode = !panel.closest('dialog');
     let surface = panel;
     if (drawerMode) {
-      const titles = { create: '绑定邮箱', credential: '更新邮箱授权', rotate: '重置查询码' };
+      const titles = { create: '绑定邮箱', credential: '更新邮箱', rotate: '重置查询码' };
       surface = openMailboxOperation(panel, action, titles[action], row, markup,
         button('取消', 'ops-mailbox-pool-cancel') + `<button type="submit" form="ops-managed-pool-form" class="button primary">${label}</button>`, draftKey(`mailbox-pool:${action}:${id || 'new'}`));
       surface.querySelector('.form-footer').hidden = true;
@@ -4227,6 +4250,7 @@
         api.openActionMenu(node,
           (row.associationConflict ? '' : button('仅复制当前码', 'ops-mailbox-pool-copy-existing', '', 'copy', attrs)) +
           (row.provider === 'relay' ? '' : button('授权注册员收信', 'ops-mailbox-pool-registration-access', '', '', attrs)) +
+          (row.authFailed ? '' : button('更新邮箱', 'ops-mailbox-pool-authorize', '', '', attrs + (row.associationConflict ? ' disabled title="请先核对库存邮箱关联"' : ''))) +
           button('重置查询码', 'ops-mailbox-pool-rotate', '', '', attrs + (delivery?.enabled() && !delivery.canRotate(row) ? ' disabled' : '')) +
           button(row.active ? '停用' : '启用', 'ops-mailbox-pool-status', '', '', attrs + (row.authFailed ? ' disabled' : '')),
           { label: '邮箱操作' });

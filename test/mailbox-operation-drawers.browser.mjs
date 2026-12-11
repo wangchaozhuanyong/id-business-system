@@ -76,8 +76,12 @@ test('邮箱池行操作使用右侧抽屉，查询、授权、状态、查询�
   const pool = page.locator('#ops-mailbox-pool');
   const row = id => pool.locator('.mailbox-account').filter({ has: page.locator('strong', { hasText: `drawer-${id}@example.test` }) });
   async function bindRow(id) {
-    await row(id).getByRole('button', { name: '绑定邮箱', exact: true }).click();
-    await drawer.locator('[data-mailbox-operation]').waitFor();
+    if (await row(id).locator('.mailbox-account__more').count()) {
+      await more(id, '更新邮箱');
+    } else {
+      await row(id).getByRole('button', { name: '绑定邮箱', exact: true }).click();
+      await drawer.locator('[data-mailbox-operation]').waitFor();
+    }
   }
   async function more(id, label) {
     await row(id).locator('.mailbox-account__more').click();
@@ -248,7 +252,8 @@ test('邮箱池行操作使用右侧抽屉，查询、授权、状态、查询�
   await page.getByRole('button', { name: '在线工具', exact: true }).click();
   await page.evaluate(() => window.IDDesignModules.find(module => module.id === 'operations').onClick('tool-open', { dataset: { name: '邮箱查询与邮箱池' } }));
   await drawer.getByRole('tab', { name: '邮箱池管理', exact: true }).click();
-  await row(1).getByRole('button', { name: '绑定邮箱', exact: true }).click();
+  await row(1).locator('.mailbox-account__more').click();
+  await page.getByRole('menu', { name: '邮箱操作', exact: true }).getByRole('menuitem', { name: '更新邮箱', exact: true }).click();
   assert.equal(await drawer.locator('#ops-mailbox-pool #ops-managed-pool-form').isVisible(), true, '已有在线工具抽屉内继续使用原表单，不破坏父界面');
   await pool.getByRole('button', { name: '取消', exact: true }).click();
   await row(1).getByRole('button', { name: '查询', exact: true }).click();

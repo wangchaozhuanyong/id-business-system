@@ -80,8 +80,9 @@ export function personalOrderError(order, prior, orders, customers) {
   if ((changed('billingCountry') && order.billingCountry && !nonempty(order.billingCountry, 100)) ||
       (changed('billingReceipt') && order.billingReceipt && !nonempty(order.billingReceipt, 160)) ||
       (changed('nextChargeAt') && order.nextChargeAt && !Number.isFinite(time(order.nextChargeAt)))) return '请核对账单地区、编号或下次扣款日';
-  if (order.paidConfirmed && changed('payment', 'appleIdId', 'paidCurrency', 'cardId', 'proMaterialMode', 'paidConfirmed') &&
+  if (order.paidConfirmed && changed('payment', 'appleIdId', 'paidCurrency', 'cardId', 'proMaterialMode', 'supplierId', 'paidConfirmed') &&
       (order.payment === '苹果内购' ? (!manual && !order.appleIdId) || order.paidCurrency !== 'USD'
+      : order.payment === '外部采购' ? !order.supplierId || !order.paidCurrency || !String(order.notes || '').trim()
       : (!manual || order.cardId) && order.proMaterialMode !== 'manual_card' && !/^recharge:.+/.test(order.cardId || ''))) return '请核对实际付款资源和币种';
   if (order.paidConfirmed && order.appleIdId && order.product === 'Gemini' && order.payment === '苹果内购' &&
       order.appleGoogleVerified !== true && changed('payment', 'appleIdId', 'paidConfirmed', 'email', 'appleGoogleVerified')) return '请核对付款 Apple ID 对应的 Google 账号';

@@ -35,7 +35,7 @@ export const personalSubscriptionSeries = (product, plan) => product === 'Gemini
   : plan?.startsWith('The X Subscription ') ? 'x_subscription'
     : plan?.startsWith('SuperGrok') ? 'supergrok' : 'x_premium';
 export const orderPaymentChoices = (product, plan) => product === 'Grok' && personalSubscriptionSeries(product, plan) === 'x_subscription'
-  ? ['银行卡'] : ['银行卡', '苹果内购'];
+  ? ['银行卡', '外部采购'] : ['银行卡', '苹果内购', '外部采购'];
 
 export const subscriptionStateLabels = Object.freeze({
   active: '有效', expired: '已过期', opened: '已开通', scheduled: '未开始',

@@ -314,3 +314,74 @@ test('Claude Pro 虚拟卡复算 190 元实收的历史样例', () => {
   assert.equal(historicalResult.profit, '35.4157');
   assert.deepEqual(historicalResult.items.map(item => item.key), ['subscription', 'payment-percent', 'payment-fixed', 'email']);
 });
+
+test('外部采购供应商模式只计代付金额，不计入费用规则成本', () => {
+  const order = {
+    ...bank(),
+    product: 'Claude Pro',
+    payment: '外部采购',
+    supplierId: 'SUP-1',
+    supplierName: '供应商甲',
+    notes: '外部采购渠道单号 123',
+    kyc: 'KYC 认证',
+    emailCostAmount: '15',
+    emailCostCurrency: 'CNY',
+    paidAmount: '110',
+    paidCurrency: 'CNY',
+    saleAmount: '150',
+    saleCurrency: 'CNY',
+    cardId: '',
+    cardTypeId: ''
+  };
+  const result = calculate(order);
+  assert.equal(result.netCost, '110.0000');
+  assert.equal(result.profit, '40.0000');
+  assert.deepEqual(result.items.map(item => item.key), ['subscription']);
+});
+
+test('淘宝与咸鱼来源渠道按净收款比例计入平台手续费', () => {
+  const platformRules = { ...rules, taobaoFeePercent: '0.02', xianyuFeePercent: '0.01' };
+  const taobao = calculate({
+    ...bank(),
+    payment: '外部采购',
+    paidAmount: '100',
+    paidCurrency: 'CNY',
+    saleAmount: '200',
+    saleCurrency: 'CNY',
+    refunds: [{ amount: '50', currency: 'CNY' }],
+    customerSource: '淘宝',
+    costSettings: platformRules
+  });
+  const taobaoFee = taobao.items.find(item => item.key === 'platform-fee');
+  assert.equal(taobaoFee?.label, '淘宝平台手续费');
+  assert.equal(taobaoFee?.amount, '3.0000');
+  assert.equal(taobao.netCost, '103.0000');
+  assert.equal(taobao.profit, '47.0000');
+
+  const xianyu = calculate({
+    ...bank(),
+    payment: '外部采购',
+    paidAmount: '100',
+    paidCurrency: 'CNY',
+    saleAmount: '200',
+    saleCurrency: 'CNY',
+    costSettings: platformRules
+  }, { customerSource: '咸鱼' });
+  const xianyuFee = xianyu.items.find(item => item.key === 'platform-fee');
+  assert.equal(xianyuFee?.label, '咸鱼平台手续费');
+  assert.equal(xianyuFee?.amount, '2.0000');
+  assert.equal(xianyu.netCost, '102.0000');
+  assert.equal(xianyu.profit, '98.0000');
+
+  const other = calculate({
+    ...bank(),
+    payment: '外部采购',
+    paidAmount: '100',
+    paidCurrency: 'CNY',
+    saleAmount: '200',
+    saleCurrency: 'CNY',
+    customerSource: '微信',
+    costSettings: platformRules
+  });
+  assert.equal(other.items.some(item => item.key === 'platform-fee'), false);
+});

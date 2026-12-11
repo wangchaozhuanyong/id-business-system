@@ -171,7 +171,7 @@ export function checkOrderFinancialHistory(previous, commerce) {
         typeof refund?.id !== 'string' ||
         !refund.id ||
         ids.has(refund.id) ||
-        !['银行卡', '苹果内购'].includes(order.payment) ||
+        !['银行卡', '苹果内购', '外部采购'].includes(order.payment) ||
         refund.payment !== order.payment
       ) {
         return '新增客户退款必须有唯一编号，并与原订单支付方式一致';
@@ -303,7 +303,7 @@ export function checkOrderExpenseReferences(previous, commerce, receipts = []) {
   const before = new Map((previous?.orders || []).map(row => [row.id, row]));
   const after = new Map(commerce.orders.map(row => [row.id, row]));
   const dependencies = [...financialFields, 'payment', 'product', 'status', 'draft', 'entitlementStatus',
-    'cardId', 'cardTypeId', 'cardTypeName', 'proMaterialMode', 'corrections'];
+    'cardId', 'cardTypeId', 'cardTypeName', 'proMaterialMode', 'supplierId', 'supplierName', 'corrections'];
   for (const [id, linked] of Map.groupBy(receipts.filter(row => row.orderId && !row.voidedAt), row => row.orderId)) {
     const prior = before.get(id), next = after.get(id);
     if (!prior) continue;

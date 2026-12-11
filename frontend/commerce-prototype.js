@@ -73,6 +73,8 @@
     cardIssueUsd: '0.5',
     cardPercent: '0.008',
     cardPerPaymentUsd: '0.3',
+    taobaoFeePercent: '0',
+    xianyuFeePercent: '0',
     version: 1
   };
   const { orderCurrencyNames: currencyNames, orderCurrencyFamily: currencyFamily } = window.IDOrderOpening;
@@ -115,6 +117,7 @@
   function paidCurrencyChoices(product, payment, selected) {
     if (payment === '苹果内购') return currencyChoices(['USD'], selected, product);
     const codes = orderCurrencyCodes(product), countries = Object.keys(paymentCountries);
+    if (payment === '外部采购') return currencyChoices(['CNY', ...codes], selected, product);
     if (gptCardPayment(product, payment))
       return currencyChoices([...countries, ...codes], selected, product)
         .map(([code, label]) => [code, paymentCountries[code] ? paymentCountryLabel(code) : `其他 · ${label}`]);
@@ -1179,6 +1182,18 @@
       M.compare(order.emailCostAmount || '0', '0') > 0
     )
       items.push(costItem('email', '补充邮箱成本', order.emailCostAmount, order.emailCostCurrency || 'CNY'));
+    const channel = String(order.customerSource || customers.find(row => row.id === order.customerId)?.source || '').trim();
+    const platformRule = channel === '淘宝'
+      ? { label: '淘宝平台手续费', rate: rules.taobaoFeePercent }
+      : (channel === '咸鱼' || channel === '闲鱼')
+        ? { label: '咸鱼平台手续费', rate: rules.xianyuFeePercent }
+        : null;
+    if (platformRule && amountValid(String(platformRule.rate ?? '')) && M.compare(String(platformRule.rate), '0') > 0 &&
+        orderReceiptRecorded(order) && amountValid(order.saleAmount || '')) {
+      const receiptBase = refundable(order);
+      if (M.compare(receiptBase, '0') > 0)
+        items.push(costItem('platform-fee', platformRule.label, M.multiply(receiptBase, platformRule.rate), order.saleCurrency));
+    }
     const standard = sum(items, (row) => row.amount);
     const actual =
       order.costBasis === 'actual' && amountValid(order.actualCostAmount || '')
@@ -1372,7 +1387,8 @@
     return {
       currency, clock, cardIssueAllocations: expenses?.allocations || cardIssueContext.allocations,
       expenseReceipts: expenses?.byOrder.get(order.id),
-      appleLedger: order.payment === '苹果内购' ? A.modules.appleBalance?.getOrderLedger?.(order.id) : undefined
+      appleLedger: order.payment === '苹果内购' ? A.modules.appleBalance?.getOrderLedger?.(order.id) : undefined,
+      customerSource: order.customerSource || customers.find(row => row.id === order.customerId)?.source || ''
     };
   }
   function localAccounting(order, currency = costSettings.currency, clock = accountingReadClock(), { costOnly = false, expenses } = {}) {
@@ -5085,7 +5101,7 @@
       : orderPaidPrices(product)[plan]?.[fields['commerce-paidCurrency'].value];
     fields['commerce-paidAmount'].value = price ?? '';
   }
-  async function loadPrices(form) {
+  async function loadPrices(form, attempt = 0) {
     if (!localData) return;
     const revision = currencySettingsRevision;
     priceLoad ||= localData.load('settings').catch(() => {
@@ -5093,7 +5109,10 @@
       return null;
     });
     const snapshot = await priceLoad;
-    if (revision !== currencySettingsRevision) return null;
+    if (revision !== currencySettingsRevision) {
+      priceLoad = null;
+      return attempt < 2 ? loadPrices(form, attempt + 1) : null;
+    }
     if (!snapshot) {
       if (form?.isConnected) refreshOrderAmountReferences(form, 'error');
       return null;
@@ -5107,6 +5126,7 @@
       applyOrderPrice(form);
       applyPaidPrice(form);
       refreshAppleOptions(form);
+      refreshSupplierOptions(form);
       refreshOrderAmountReferences(form, 'ready');
     }
     return snapshot;
@@ -5182,7 +5202,7 @@
       '<div id="commerce-order-price-reference-panel"></div>', A.button('返回订单', 'drawer-close'), 'commerce-order-price-reference');
     void loadOrderPriceReference($('#commerce-order-price-reference-panel'), view);
   }
-  const paymentSettingsTabs = [['paid', '代付价格'], ['card-types', '银行卡类型'], ['apple', '苹果内购代付价'], ['sale', '套餐售价'], ['currency', '订单币种']];
+  const paymentSettingsTabs = [['paid', '代付价格'], ['card-types', '银行卡类型'], ['suppliers', '供应商设置'], ['apple', '苹果内购代付价'], ['sale', '套餐售价'], ['currency', '订单币种']];
   let paymentSettingsVersion = localData ? null : 0;
   let paymentSettingsLoad, paymentSettingsError = '';
   let paymentRates, paymentRateLoad, paymentRateError = '', paymentExpiryTimer;
@@ -5252,6 +5272,77 @@
     cardTypeSettingsProgress();
     return bankCardTypeSettingsLoad;
   }
+  function supplierChoices(selectedId, existing) {
+    const items = Array.isArray(currencySettings?.suppliers) ? currencySettings.suppliers : [];
+    const active = items.filter(item => item.active !== false || item.id === selectedId);
+    const choices = active.map(item => [item.id, item.name]);
+    if (selectedId && !choices.some(([id]) => id === selectedId)) {
+      choices.unshift([selectedId, existing?.supplierName || '已停用供应商']);
+    }
+    return [['', '请选择供应商'], ...choices];
+  }
+  function refreshSupplierOptions(form) {
+    const select = form?.elements?.['commerce-supplierId'];
+    if (!select) return;
+    const existing = orders.find(row => row.id === form.elements['commerce-id']?.value);
+    const selected = select.value || '';
+    select.innerHTML = A.options(supplierChoices(selected, existing), selected);
+  }
+  function renderSupplierSettings() {
+    const view = paymentSettingsView(), ready = paymentSettingsVersion !== null;
+    const all = Array.isArray(currencySettings?.suppliers) ? currencySettings.suppliers : [];
+    const query = String(view.supplierSearch || '').trim().toLowerCase();
+    const status = ['all', 'active', 'inactive'].includes(view.supplierStatus) ? view.supplierStatus : 'all';
+    const rows = all.filter(row => (!query || row.name.toLowerCase().includes(query)) &&
+      (status === 'all' || (status === 'active' ? row.active !== false : row.active === false)));
+    const columns = [
+      { id: 'name', label: '供应商名称', long: true },
+      { id: 'status', label: '状态', render: row => A.tag(row.active !== false ? '可用' : '已停用', row.active !== false ? 'success' : '') },
+      { id: 'actions', label: '操作', action: true, render: row =>
+        `<div class="action-links">${A.textAction('修改', 'commerce-supplier-edit', `data-id="${E(row.id)}"`)}${
+          A.textAction(row.active !== false ? '停用' : '启用', 'commerce-supplier-toggle', `data-id="${E(row.id)}"`, row.active !== false ? 'danger' : '')}</div>` }
+    ];
+    const controls = `<div class="toolbar"><div class="toolbar-left"><div class="search-field">${A.icon('search')}
+      <input data-auto-search id="commerce-supplier-search" aria-label="搜索供应商" placeholder="搜索供应商名称" value="${E(view.supplierSearch || '')}" /></div>${
+      select('supplier-status', [['all', '全部状态'], ['active', '可用'], ['inactive', '已停用']], status, 'aria-label="供应商状态"')}
+      </div><div class="toolbar-right">${A.button('刷新', 'commerce-supplier-settings-refresh')}${
+        A.button('新增供应商', 'commerce-supplier-add', 'primary', 'plus', localData && !ready ? 'disabled' : '')}</div></div>`;
+    const list = !localData || ready ? A.table(columns, A.pageRows(rows), '', 'commerce-suppliers', {
+      title: all.length ? '暂无符合条件的供应商' : '暂无供应商',
+      description: all.length ? '调整搜索词或状态筛选。' : '点击“新增供应商”，设置外部采购订单可选的供应商。'
+    }) + A.pagination(rows.length) : `<div class="panel-body">${paymentSettingsError ? E(paymentSettingsError) : '正在读取供应商设置…'}</div>`;
+    return `<div class="design-async-region" data-supplier-settings>${controls}${list}</div>`;
+  }
+  async function saveSuppliersList(nextSuppliers, message) {
+    if (!localData) {
+      currencySettings = { ...currencySettings, suppliers: nextSuppliers };
+      A.notify(message);
+      A.render();
+      return true;
+    }
+    const snapshot = await localData.load('settings');
+    const nextData = { ...snapshot.data, suppliers: nextSuppliers };
+    const saved = await localData.save('settings', nextData, { version: snapshot.version, action: '保存供应商设置' });
+    currencySettings = saved.data;
+    paymentSettingsVersion = saved.version;
+    currencySettingsRevision++;
+    A.notify(message);
+    A.render();
+    return true;
+  }
+  function openSupplierEditor(id = '') {
+    const all = Array.isArray(currencySettings?.suppliers) ? currencySettings.suppliers : [];
+    const existing = id ? all.find(item => item.id === id) : null;
+    if (id && !existing) return;
+    const key = `commerce-supplier:${id || 'new'}`;
+    const draft = S.drafts.get(key) || {};
+    A.openDrawer(existing ? '修改供应商' : '新增供应商', '供外部采购订单选择，最多 60 个字。',
+      `<form id="commerce-supplier-form" data-commerce-draft="${key}" novalidate>
+        <input type="hidden" name="commerce-supplier-id" value="${E(id)}">
+        ${field('供应商名称', 'supplier-name', input('supplier-name', draft['commerce-supplier-name'] ?? existing?.name ?? '', 'maxlength="60" required'), true)}
+      </form>`,
+      A.button('取消', 'drawer-close') + '<button type="submit" form="commerce-supplier-form" class="button primary">保存</button>', key);
+  }
   function renderPaymentSettings() {
     if (!paymentSettingsActive()) return A.header('代付国家', '') + A.empty('当前账号无权管理订单设置', '');
     const view = paymentSettingsView(), { tab, product = 'GPT' } = view;
@@ -5262,6 +5353,8 @@
     let body;
     if (tab === 'card-types') {
       body = renderBankCardTypeSettings();
+    } else if (tab === 'suppliers') {
+      body = renderSupplierSettings();
     } else if (!['paid', 'apple'].includes(tab)) {
       const action = tab === 'sale' ? 'commerce-price-settings' : 'commerce-currency-settings';
       const label = tab === 'sale' ? '套餐售价' : '币种';
@@ -5326,7 +5419,7 @@
           }
         }
       } else paymentSettingsError = '代付价格读取失败，请重试。';
-      if (paymentSettingsActive() && ['paid', 'apple'].includes(paymentSettingsView().tab) && !$('#drawer')?.open) {
+      if (paymentSettingsActive() && ['paid', 'apple', 'suppliers'].includes(paymentSettingsView().tab) && !$('#drawer')?.open) {
         saveDrafts();
         A.render();
       }
@@ -5851,6 +5944,8 @@
       field(personal ? '充值方式' : '支付方式', 'payment', paymentLocked ? input('payment', v('payment'), 'readonly')
         : select('payment', keepSavedOption(orderPaymentChoices(product, v('plan')), v('payment'), existing), v('payment')), true,
         keepApplePayment ? '补充这笔历史订单的客户或资料时，沿用原付款记录。' : '') +
+      field('供应商', 'supplierId', `<div class="field-row">${select('supplierId', supplierChoices(v('supplierId'), existing), v('supplierId'))}${canManageOrders() ? A.button('设置', 'commerce-supplier-settings') : ''}</div>`, true,
+        '外部采购必填；可在系统设置的代付国家中维护供应商。', '', v('payment') !== '外部采购') +
       materialModeField + cardTypeField +
       field('银行卡号', 'proCardNumber', input('proCardNumber', v('proCardNumber'),
         'inputmode="numeric" maxlength="32" autocomplete="off"'), false, '', '', apple || proMode !== 'manual_card') +
@@ -6003,6 +6098,8 @@
         'owner',
         'ownerPhone',
         'payment',
+        'supplierId',
+        'supplierName',
         'appleStoreRegion',
         'cardTypeId',
         'cardTypeName',
@@ -6286,6 +6383,14 @@
     if (isClaude(order) && (!usesOrderTenant(mode) || order.payment !== '银行卡'))
       order.tenantId = existingOrder?.tenantId || '';
     pruneProMaterialFields(order);
+    if (order.payment === '外部采购') {
+      order.supplierId = String(order.supplierId || '').trim();
+      const matched = (currencySettings?.suppliers || []).find(item => item.id === order.supplierId);
+      order.supplierName = matched?.name || (existingOrder?.supplierId === order.supplierId ? existingOrder.supplierName : '') || '';
+    } else {
+      delete order.supplierId;
+      delete order.supplierName;
+    }
     if (order.payment !== '银行卡') order.cardTypeId = '';
     else if (mode === 'tenant_card') order.cardTypeId = tenantBankCardType().id;
     else if (value(raw, 'card-type-touched') !== 'yes' && (existingOrder?.cardId || '') !== (order.cardId || '')) {
@@ -6747,9 +6852,10 @@
       ] : []),
       { id: 'businessType', label: '业务类型' },
       { id: 'payment', label: '支付方式' },
+      { id: 'supplierName', label: '供应商', render: row => E(row.payment === '外部采购' ? row.supplierName || '未登记' : '—') },
       { id: 'cardTypeName', label: '银行卡类型', render: row => E(row.cardTypeName || '—') },
       { id: 'paymentId', label: canManageOrders() ? '苹果 ID' : '银行卡号 / 苹果 ID', render: row => E(
-        row.payment === '银行卡' ? canManageOrders() ? '—' : bankNumberLabel(orderBankNumber(row)) : row.paymentId || '—') },
+        row.payment === '银行卡' ? canManageOrders() ? '—' : bankNumberLabel(orderBankNumber(row)) : row.payment === '外部采购' ? '—' : row.paymentId || '—') },
       { id: 'proMaterialMode', label: '填写方式', render: (row) => E(proMaterialLabel(row)) },
       ...(canManageOrders() ? [{ id: 'proCardNumber', label: '银行卡号', render: row => E(row.payment === '银行卡' ? bankNumberLabel(orderBankNumber(row)) : '—') }] : []),
       ...(canManageOrders() && product.startsWith('Claude') ? [
@@ -7366,8 +7472,8 @@
                 automaticOrder(order) ? property('客户来源', order.customerSource || customer?.source) : ''}${
                 [['wechat', '微信'], ['phone', '客户电话'], ['qq', 'QQ'], ['whatsapp', 'WhatsApp'], ['telegram', 'Telegram']]
                   .map(([key, label]) => contactProperty(label, key, orderContactValue(order, customer, key))).join('')
-              }${property('支付方式', order.payment)}${order.payment === '银行卡' ? property('银行卡类型', order.cardTypeName) : ''}${order.payment === '银行卡' ? canManageOrders() ? '' : property('银行卡号', bankNumberLabel(orderBankNumber(order))) :
-                property('苹果 ID', order.paymentId)}${appleLedger}${proOrderProperties(order)}${property('订阅时间', order.start)}${property('到期时间', order.expiry)}${property('归属人', orderOwnerName(order))}${personal ? '' : property('租户', tenantLabel(order.tenantId)) + property('认证人', order.verifier) + property('认证电话', order.verifierPhone) + property('验证状态', order.kyc)}${property('付款状态', paymentStatus(order))}${property('历史付款证据', hasPaymentHistory(order) ? '已保留实际付款记录' : '未登记实际付款')}${property('资料完整性', orderStatus(order))}${property('订阅状态', subscriptionStatus(order))}${property('退款状态', refundStatus(order))}${property('账号运营状态', accountStatus(order))}${property('订单业务状态', orderBusinessStatus(order))}${property('资料缺项', completenessReasons(order).join('、') || '—')}${property('核算缺项', financialPendingReasons(order).filter(Boolean).join('、') || '—')}${traceProperties(order)}${property('备注', order.notes)}</div>`;
+              }${property('支付方式', order.payment)}${order.payment === '银行卡' ? property('银行卡类型', order.cardTypeName) : ''}${order.payment === '外部采购' ? property('供应商', order.supplierName) : ''}${order.payment === '银行卡' ? canManageOrders() ? '' : property('银行卡号', bankNumberLabel(orderBankNumber(order))) :
+                order.payment === '外部采购' ? '' : property('苹果 ID', order.paymentId)}${appleLedger}${proOrderProperties(order)}${property('订阅时间', order.start)}${property('到期时间', order.expiry)}${property('归属人', orderOwnerName(order))}${personal ? '' : property('租户', tenantLabel(order.tenantId)) + property('认证人', order.verifier) + property('认证电话', order.verifierPhone) + property('验证状态', order.kyc)}${property('付款状态', paymentStatus(order))}${property('历史付款证据', hasPaymentHistory(order) ? '已保留实际付款记录' : '未登记实际付款')}${property('资料完整性', orderStatus(order))}${property('订阅状态', subscriptionStatus(order))}${property('退款状态', refundStatus(order))}${property('账号运营状态', accountStatus(order))}${property('订单业务状态', orderBusinessStatus(order))}${property('资料缺项', completenessReasons(order).join('、') || '—')}${property('核算缺项', financialPendingReasons(order).filter(Boolean).join('、') || '—')}${traceProperties(order)}${property('备注', order.notes)}</div>`;
     const detailBody = `<div class="tabs" role="tablist"${asPage ? ' data-page-actions="tabs"' : ''}>${[
       ['details', '资料'],
       ['costs', '成本与汇率'],
@@ -7884,6 +7990,7 @@
     ['card-issue', '开卡费', '一次性虚拟卡按原单规则逐单计费。共用卡的开卡费按同卡成功开通笔数分摊。已登记的发卡实付可替换原卡规则金额。'],
     ['payment-percent', '比例手续费', '银行卡订阅代付金额 × 本单冻结的付款费率，适用于虚拟卡等使用通用费用规则的订单。'],
     ['payment-fixed', '固定手续费', '每笔按本单冻结的固定手续费（USD）折算，适用于使用通用银行卡费用规则的订单。'],
+    ['platform-fee', '平台手续费', '来源渠道为淘宝或咸鱼的订单，按净收款乘本单冻结的对应平台手续费率计算。'],
     ['email', '邮箱成本', '按本单确认的邮箱成本金额和原币折算。费用设置在有明确邮箱来源时用于录单，历史统计取原单金额。'],
     ['fx-fee', '独立换汇手续费', '已包含在实际总成本的手续费单独列出。经核对另扣的手续费加计到订单成本。'],
     ['actual-total', '实际总成本未拆分', '未拆分金额 = 原单退回前的实际总成本 − 已核对且包含在总成本中的同币种费用。'],
@@ -8980,6 +9087,12 @@
           ? '所选租户银行卡已经使用过' : auto || historic ? '' : !selected && (!optional || order.cardId)
         ? '请选择本次使用的银行卡' : selected && cardTail(selected) !== order.paymentId
           ? '尾号与所选银行卡不符，请重新选择' : '');
+    } else if (order.payment === '外部采购') {
+      const items = Array.isArray(currencySettings?.suppliers) ? currencySettings.suppliers : [];
+      const validSupplier = items.some(item => item.id === order.supplierId && item.active !== false) ||
+        (existing?.payment === '外部采购' && existing.supplierId === order.supplierId);
+      error('supplierId', order.supplierId && validSupplier ? '' : '请选择供应商');
+      error('notes', String(order.notes || '').trim() ? '' : '外部采购订单请在备注中填写采购资料');
     } else if (order.payment === '苹果内购' && order.appleIdId && changed('appleIdId', 'payment', 'paidAmount')) {
       const match = order.appleIdId && !existing?.paidConfirmed ? appleMatchCheck(A.modules.appleBalance?.get?.(order.appleIdId), order) : null;
       error(
@@ -10342,17 +10455,23 @@
       'appleDiscount',
       'cardIssueUsd',
       'cardPercent',
-      'cardPerPaymentUsd'
+      'cardPerPaymentUsd',
+      'taobaoFeePercent',
+      'xianyuFeePercent'
     ];
     for (const key of known)
       if (next[key] !== undefined && !amountValid(String(next[key])))
         return { ok: false, message: '费用金额必须为非负十进制，最多四位小数' };
     const discount = String(next.appleDiscount ?? costSettings.appleDiscount),
-      percent = String(next.cardPercent ?? costSettings.cardPercent);
+      percent = String(next.cardPercent ?? costSettings.cardPercent),
+      taobaoPercent = String(next.taobaoFeePercent ?? costSettings.taobaoFeePercent),
+      xianyuPercent = String(next.xianyuFeePercent ?? costSettings.xianyuFeePercent);
     if (
       M.compare(discount, '0') <= 0 ||
       M.compare(discount, '1') > 0 ||
-      M.compare(percent, '1') > 0
+      M.compare(percent, '1') > 0 ||
+      M.compare(taobaoPercent, '1') > 0 ||
+      M.compare(xianyuPercent, '1') > 0
     )
       return { ok: false, message: '折扣需大于零且不超过一，手续费比例不超过一' };
     if (next.currency) costSettings.currency = next.currency;
@@ -10614,6 +10733,28 @@
     if (action === 'commerce-card-type-reload') { void openBankCardTypeEditor(node.dataset.id, true); return true; }
     if (action === 'commerce-card-type-assignment-reload') {
       void openBankCardTypeAssignment(node.dataset.id, { onClose: bankCardTypeReturn?.onClose, refreshVersion: true });
+      return true;
+    }
+    if (action === 'commerce-supplier-settings') {
+      captureOrderSettingsReturn();
+      paymentSettingsView().tab = 'suppliers';
+      A.go(paymentSettingsRoute);
+      return true;
+    }
+    if (action === 'commerce-supplier-add') { openSupplierEditor(); return true; }
+    if (action === 'commerce-supplier-edit') { openSupplierEditor(node.dataset.id); return true; }
+    if (action === 'commerce-supplier-settings-refresh') {
+      if (paymentSettingsActive() && paymentSettingsView().tab === 'suppliers') void loadPaymentSettings();
+      return true;
+    }
+    if (action === 'commerce-supplier-toggle') {
+      const id = node.dataset.id;
+      const all = Array.isArray(currencySettings?.suppliers) ? currencySettings.suppliers : [];
+      const existing = all.find(item => item.id === id);
+      if (!existing) return true;
+      const next = all.map(item => item.id === id ? { ...item, active: item.active === false } : item);
+      void A.withActionFeedback(node, () => saveSuppliersList(next, existing.active === false ? '已启用供应商' : '已停用供应商'),
+        { pending: '正在保存…', failure: '保存失败，请重试' });
       return true;
     }
     if (action === 'commerce-tenant-more') {
@@ -11244,6 +11385,27 @@
       void saveBankCardType(form);
       return true;
     }
+    if (form.id === 'commerce-supplier-form') {
+      const raw = A.readForm(form), id = value(raw, 'supplier-id'), name = value(raw, 'supplier-name');
+      if (!name || name.length > 60 || /[\r\n]/.test(name)) {
+        A.setError('commerce-supplier-name', '请输入 1 至 60 字的供应商名称', form);
+        return true;
+      }
+      const all = Array.isArray(currencySettings?.suppliers) ? currencySettings.suppliers : [];
+      if (all.some(item => item.id !== id && item.name.toLowerCase() === name.toLowerCase())) {
+        A.setError('commerce-supplier-name', '供应商名称已存在', form);
+        return true;
+      }
+      const next = id
+        ? all.map(item => item.id === id ? { ...item, name } : item)
+        : [...all, { id: uid('SUP'), name, active: true }];
+      void A.withActionFeedback($('[type="submit"]', form) || form, async () => {
+        await saveSuppliersList(next, id ? '供应商已修改' : '供应商已添加');
+        S.drafts.delete(form.dataset.commerceDraft);
+        $('#drawer')?.close();
+      }, { pending: '正在保存…', failure: '保存失败，请重试' });
+      return true;
+    }
     if (form.id === 'commerce-tenant-owner-form') { void saveTenantOwnerTransfer(form); return true; }
     if (form.id === 'commerce-renewal-settings' || form.id === 'commerce-tenant-renewal-settings') {
       saveRenewalSettings(form);
@@ -11531,8 +11693,18 @@
     toggle('proCardSerial', orderCardSerialAvailable(order));
     toggle('selectedCardNumber', mode !== 'tenant_card' && Boolean(orderCardSource(form)));
     toggle('tenantId', isClaude(order) && bank && usesOrderTenant(mode));
+    toggle('supplierId', order.payment === '外部采购');
     toggle('appleIdId', order.payment === '苹果内购');
     toggle('appleStoreRegion', order.payment === '苹果内购');
+    const notesControl = form.elements['commerce-notes'];
+    const notesLabel = form.querySelector('label[for="commerce-notes"]');
+    const supplierRequired = order.payment === '外部采购';
+    if (notesControl) notesControl.setAttribute('aria-required', String(supplierRequired));
+    if (notesLabel) {
+      const asterisk = notesLabel.querySelector('.required');
+      if (asterisk) asterisk.hidden = !supplierRequired;
+      else if (supplierRequired) notesLabel.insertAdjacentHTML('beforeend', '<span class="required">*</span>');
+    }
     const appStore = order.payment === '苹果内购';
     const priorApple = appStore && order.businessType === '续费' ? previousAppleOrder(order) : null;
     toggle('appleOriginalVerified', !window.IDAppleFunding && appStore && order.businessType === '续费' && !priorApple);
@@ -11590,6 +11762,14 @@
       S.page = 1;
       A.render();
       $('#commerce-card-type-status')?.focus({ preventScroll: true });
+      return true;
+    }
+    if (node.id === 'commerce-supplier-status' && (paymentSettingsActive() || S.route === 'settings/dropdowns') &&
+        ['all', 'active', 'inactive'].includes(node.value)) {
+      paymentSettingsView().supplierStatus = node.value;
+      S.page = 1;
+      A.render();
+      $('#commerce-supplier-status')?.focus({ preventScroll: true });
       return true;
     }
     if (node.id === 'commerce-tenant-renewal-filter') {
@@ -11779,9 +11959,11 @@
         const nextCurrency =
           nextPayment === '苹果内购'
             ? 'USD'
-            : form.querySelector('#commerce-product').value === 'GPT'
-              ? 'PHP'
-              : 'MYR';
+            : nextPayment === '外部采购'
+              ? 'CNY'
+              : form.querySelector('#commerce-product').value === 'GPT'
+                ? 'PHP'
+                : 'MYR';
         if (paid.value !== nextCurrency && (!controls['commerce-id'].value || !controls['commerce-paidManual'].value)) {
           if (controls['commerce-paidManual'].value && amount.value)
             A.notify('代付币种已变化，请核对本次实际金额');
@@ -11801,6 +11983,9 @@
             form.querySelector('#commerce-saleCurrency').value = 'USD';
           clearRevealedCard(form);
           loadAppleOptions(form, true);
+        } else if (nextPayment === '外部采购') {
+          clearRevealedCard(form);
+          refreshSupplierOptions(form);
         } else {
           void loadOrderCards(form, true);
           void loadOrderCardType(form);
@@ -11909,6 +12094,16 @@
       S.page = 1;
       A.render();
       const search = $('#commerce-card-type-search');
+      search?.focus({ preventScroll: true });
+      search?.setSelectionRange(cursor, cursor);
+      return true;
+    }
+    if (node.id === 'commerce-supplier-search' && (paymentSettingsActive() || S.route === 'settings/dropdowns')) {
+      const cursor = node.selectionStart;
+      paymentSettingsView().supplierSearch = node.value;
+      S.page = 1;
+      A.render();
+      const search = $('#commerce-supplier-search');
       search?.focus({ preventScroll: true });
       search?.setSelectionRange(cursor, cursor);
       return true;
@@ -12214,6 +12409,9 @@
       orderReceipts.delete(route);
       rememberCustomerPrefill(route, values);
       A.go(route);
+    },
+    renderSupplierSettings() {
+      return renderSupplierSettings();
     },
     appleFundingData({ includeSubscriptions = false } = {}) {
       const at = orderEvaluationTime();

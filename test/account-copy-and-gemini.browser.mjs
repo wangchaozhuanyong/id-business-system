@@ -222,8 +222,9 @@ test('GPT/Claude/Apple/Gemini copy formats, 30-day query-code reset, suffixes, a
   await page.waitForFunction(() => window.__copied.length === 2);
   assert.equal((await page.evaluate(() => window.__copied.at(-1))), 'gpt-relay@icloud.com----gpt-pass-1----无----BUY-NEW-30D-GPT\nGPT专属后缀');
 
-  // 3. Test Claude copy (format: 账号----查询码 + 30d pool reset + suffix)
+  // 3. Test Claude copy (format: 账号----查询码 + 30d pool reset + suffix) & no password column
   await page.goto(origin + '/#/accounts/claude');
+  assert.equal(await page.getByRole('columnheader', { name: '账号密码', exact: true }).count(), 0);
   await page.locator('[data-action="inventory-account-copy"][data-id="CLAUDE-1"]').click();
   await page.waitForFunction(() => window.__copied.length === 3);
   assert.equal((await page.evaluate(() => window.__copied.at(-1))), 'claude-pool@gmail.com----MBX-NEW-30D-CLAUDE\nClaude专属后缀');

@@ -3107,6 +3107,9 @@ dialog::backdrop {
 .mailbox-row-actions > .button {
   flex: none;
 }
+.plugin-tool-page:has(> .plugin-tool-body:first-child > #ops-mailbox-pool:not([hidden])) {
+  padding-block-start: 0;
+}
 .plugin-tool-page .plugin-tool-body {
   padding: 0;
   overflow: visible;
@@ -7055,6 +7058,11 @@ input:is([type='checkbox'],[type='radio']) { accent-color: var(--primary); }
 #commerce-order-form .order-payment-options { grid-template-columns: repeat(6,minmax(0,1fr)); }
 #commerce-order-form .order-payment-options > .field { grid-column: span 3; }
 #commerce-order-form .order-payment-options > :is([data-commerce-field='payment'],[data-commerce-field='proMaterialMode'],[data-commerce-field='cardTypeId']) { grid-column: span 2; }
+#commerce-order-form .order-payment-options:has(> :is([data-commerce-field='appleStoreRegion'],[data-commerce-field='supplierId']):not([hidden])) > [data-commerce-field='payment'] { grid-column: span 3; }
+#commerce-order-form .order-payment-options > [data-commerce-field='supplierId'] { grid-column: span 3; }
+#commerce-order-form .order-payment-options > [data-commerce-field='supplierId'] .field-row { display: flex; align-items: center; gap: 8px; }
+#commerce-order-form .order-payment-options > [data-commerce-field='supplierId'] .field-row > select { flex: 1 1 auto; min-width: 0; }
+#commerce-order-form .order-payment-options > [data-commerce-field='supplierId'] .field-row > .button { flex: none; }
 #commerce-order-form .order-payment-options > [data-commerce-field='appleIdId'] { grid-column: 1 / -1; }
 .order-payment-options:has(> [data-commerce-field='selectedCardNumber'][hidden]) > [data-commerce-field='proCardSerial']:not([hidden]):not(:has(~ .field:not([hidden]))) { grid-column: span 3 !important; }
 #commerce-order-form .order-payment-options:has([data-commerce-field='payment'][hidden]) > [data-commerce-field='proMaterialMode'] { grid-column: span 3; }
