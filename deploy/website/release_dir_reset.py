@@ -13,14 +13,28 @@ def main():
     if not re.fullmatch(r"[a-f0-9]{40}", sha):
         print("invalid sha", file=sys.stderr)
         return 2
+    sha12 = sha[:12]
     script = f"""
 set -eu
 root=/opt/id-business-independent
 target="$root/releases/{sha}"
-[ -d "$target" ] || {{ echo missing; exit 0; }}
-[ ! -f "$target/operations/release.receipt.json" ] || {{ echo has_receipt; exit 2; }}
-rm -rf "$target"
-echo removed
+if [ -d "$target" ]; then
+  [ ! -f "$target/operations/release.receipt.json" ] || {{ echo has_receipt; exit 2; }}
+  rm -rf "$target"
+  echo removed_release_dir
+fi
+for leftover in \\
+  "$root/formal/operations/run-vendure-worker-{sha}" \\
+  "/etc/systemd/system/id-business-independent-recharge-native.service.d/.99-id-managed-native-release.conf.{sha12}" \\
+  "/etc/systemd/system/id-business-independent-vendure-worker.service.d/.99-id-managed-worker-release.conf.{sha12}" \\
+  "/etc/systemd/system/id-business-independent-recharge-adapter.service.d/.99-id-managed-adapter-release.conf.{sha12}" \\
+  "/etc/systemd/system/id-business-independent-app.service.d/.99-id-managed-app-release.conf.{sha12}"; do
+  if [ -e "$leftover" ] || [ -L "$leftover" ]; then
+    rm -f "$leftover"
+    echo "removed:$leftover"
+  fi
+done
+echo done
 """
     sent = subprocess.run(["aws", "ssm", "send-command", "--instance-ids", INSTANCE,
                            "--document-name", "AWS-RunShellScript",
