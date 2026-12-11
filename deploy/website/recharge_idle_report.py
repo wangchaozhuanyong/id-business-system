@@ -35,12 +35,12 @@ try {
   const [[proxyTotals]] = await db.query(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN p.is_active = 1 THEN 1 ELSE 0 END) AS active
     FROM proxy_assets p`);
-  const [proxyByCountry] = await db.query(`SELECT COALESCE(l.country_code, '(无标注)') AS country,
+  const [proxyByCountry] = await db.query(`SELECT l.country_code AS country,
       COUNT(*) AS total,
       SUM(CASE WHEN p.is_active = 1 THEN 1 ELSE 0 END) AS active
     FROM proxy_assets p
     LEFT JOIN id_recharge_proxy_country_labels l ON l.proxy_id = p.id
-    GROUP BY country ORDER BY total DESC`);
+    GROUP BY l.country_code ORDER BY total DESC`);
   out.proxyTotals = proxyTotals;
   out.proxyByCountry = proxyByCountry;
   const [tasks] = await db.query(`SELECT job_key, status, cdk_code, created_at FROM task_logs
