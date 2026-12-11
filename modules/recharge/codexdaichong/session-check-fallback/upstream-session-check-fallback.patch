@@ -1,0 +1,24 @@
+diff --git a/checkout-api-session.js b/checkout-api-session.js
+index 23aabc1..424a9b2 100644
+--- a/checkout-api-session.js
++++ b/checkout-api-session.js
+@@ -84,7 +84,18 @@ async function readCheckoutSession(request, { accessToken, sessionData } = {}) {
+     if (status !== 200) fail('SESSION_HTTP_ERROR', `真实会话接口返回 HTTP ${status}`);
+     if (!data || typeof data !== 'object' || Array.isArray(data) || !data.user
+         || typeof data.user !== 'object' || Array.isArray(data.user)) {
+-        fail('SESSION_INVALID', '真实会话未返回有效用户信息');
++        // /api/auth/session 现在可能只回 {}（不再带 user），此时回退到导入凭据。
++        // 仍要求令牌未过期，避免拿过期快照继续建单。
++        const fallbackToken = String(accessToken || '').trim();
++        const snapshotUser = sessionData && typeof sessionData === 'object' ? sessionData.user : null;
++        if (!fallbackToken || !snapshotUser || typeof snapshotUser !== 'object' || Array.isArray(snapshotUser)) {
++            fail('SESSION_INVALID', '真实会话未返回有效用户信息');
++        }
++        const snapshotError = validateFreshToken(fallbackToken, sessionData);
++        if (snapshotError) fail(snapshotError, snapshotError === 'SESSION_TOKEN_EXPIRED'
++            ? '导入的 AccessToken 已过期' : '导入的 AccessToken 无效');
++        console.log('[Session] /api/auth/session 未返回用户，回退导入凭据继续建单');
++        return { accessToken: fallbackToken, user: snapshotUser, source: 'snapshot' };
+     }
+     const tokenError = validateFreshToken(token, data);
+     if (tokenError) fail(tokenError, tokenError === 'SESSION_TOKEN_EXPIRED'

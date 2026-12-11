@@ -31,9 +31,12 @@ before(async () => {
   beforeApproval = join(fixture, 'before-payment-approval');
   await mkdir(beforeApproval);
   for (const name of ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js',
-    'payment-retry.js', 'stripe-payment.js', 'chatgpt.js', 'pricing-checkout.js', 'plan-registry.js'])
+    'payment-retry.js', 'stripe-payment.js', 'chatgpt.js', 'pricing-checkout.js', 'plan-registry.js',
+    'checkout-api-session.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
   // prepared 已含全部补丁；从链尾往前逆向，才能得到各批次的输入。
+  const sessionCheckFallbackPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/session-check-fallback/upstream-session-check-fallback.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', sessionCheckFallbackPatch], { cwd: beforeApproval });
   const planProbe2Patch = fileURLToPath(new URL('../modules/recharge/codexdaichong/plan-probe2/upstream-plan-probe2.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', planProbe2Patch], { cwd: beforeApproval });
   const planProbePatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/plan-probe/upstream-plan-probe.patch', import.meta.url));

@@ -34,3 +34,6 @@ jobs:
             ]}
       - name: Dump route errors
         run: python3 -B deploy/website/route_diag.py
+        continue-on-error: true
+      - name: Probe route candidates
+        run: python3 -B deploy/website/route_probe.py

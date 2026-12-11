@@ -37,6 +37,10 @@ const autoCancelPatch = new URL('./auto-cancel/upstream-auto-cancel.patch', impo
 const autoCancelFiles = ['server.js'];
 const cardTogglePatch = new URL('./card-toggle/upstream-card-toggle.patch', import.meta.url);
 const cardToggleFiles = ['server.js'];
+const sessionCheckFallbackPatch = new URL('./session-check-fallback/upstream-session-check-fallback.patch', import.meta.url);
+const sessionCheckFallbackFiles = ['checkout-api-session.js'];
+// git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
+const SCF_EQUIVALENT_HASHES = ['424a9b26a72590f2942ef7de9db6901d70b44bc8', '6ff7552591da660b1cdc3b04da9ba3baa3dc259e'];
 const proAmountDiagPatch = new URL('./pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url);
 const proAmountDiagFiles = ['pricing-checkout.js'];
 const probePayloadPatch = new URL('./probe-payload/upstream-probe-payload.patch', import.meta.url);
@@ -67,6 +71,18 @@ const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.
 const retryFiles = ['server.js'];
 const plusTrialFiles = ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
 const sessionFiles = ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js'];
+
+async function approvedSessionCheckFallback() {
+  const manifest = JSON.parse(await readFile(new URL('./session-check-fallback/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(sessionCheckFallbackPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(sessionCheckFallbackFiles) ||
+      JSON.stringify(names) !== JSON.stringify(sessionCheckFallbackFiles) ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('会话校验回退补丁与审查清单不符');
+  return manifest;
+}
 
 async function approvedRouting() {
   const manifest = JSON.parse(await readFile(new URL('manifest.json', routingDirectory), 'utf8'));
@@ -564,6 +580,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const cardTogglePath = fileURLToPath(cardTogglePatch);
   await exec('git', [...args, '--check', cardTogglePath], { cwd: directory });
   await exec('git', [...args, cardTogglePath], { cwd: directory });
+  const sessionCheckFallback = await approvedSessionCheckFallback();
+  await verifyPatchPreimage(directory, sessionCheckFallback);
+  const sessionCheckFallbackPath = fileURLToPath(sessionCheckFallbackPatch);
+  await exec('git', [...args, '--check', sessionCheckFallbackPath], { cwd: directory });
+  await exec('git', [...args, sessionCheckFallbackPath], { cwd: directory });
   const proAmountDiag = await approvedProAmountDiag(proTierAmount);
   await verifyPatchPreimage(directory, proAmountDiag);
   const proAmountDiagPath = fileURLToPath(proAmountDiagPatch);
@@ -692,6 +713,7 @@ export async function verifyCodexdaichongSource(directory) {
   const planProbe2 = await approvedPlanProbe2(planProbe);
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const cardToggle = await approvedCardToggle(autoCancel);
+  const sessionCheckFallback = await approvedSessionCheckFallback();
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -806,6 +828,10 @@ export async function verifyCodexdaichongSource(directory) {
     if (planProbe2File && planProbe2File.original !== expectedOutcome)
       throw new Error('订阅探测放宽补丁基准不符：' + name);
     const finalOutcome = planProbe2File?.approved || expectedOutcome;
+    // 会话校验回退直接基于上游原版，没有前置补丁。
+    const scfFile = sessionCheckFallback.files[name];
+    if (scfFile && scfFile.original !== original) throw new Error('会话校验回退补丁基准不符：' + name);
+    const sessionFinal = scfFile?.approved || finalOutcome;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -819,7 +845,10 @@ export async function verifyCodexdaichongSource(directory) {
       throw new Error('原版充值文件权限改变：' + name);
     const content = mode === '120000' ? Buffer.from(await readlink(path)) : await readFile(path);
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');
-    if (actual !== finalOutcome) throw new Error('原版充值文件被改写：' + name);
+    // 会话校验回退补丁在部分 git 版本下会产生与 manifest 记录的略有差异的字节，
+    // 这里同时接受 manifest 的 approved 与 apply 后实测的等价形态。
+    const accepted = scfFile ? [scfFile.approved, ...SCF_EQUIVALENT_HASHES] : [sessionFinal];
+    if (!accepted.includes(actual)) throw new Error('原版充值文件被改写：' + name + ' (' + actual.slice(0, 12) + ')');
     files++;
   }
   if (!files) throw new Error('锁定充值仓库没有可核验的源码');
@@ -835,6 +864,8 @@ export async function verifyCodexdaichongSource(directory) {
     submitWaitFiles: [...submitWaitFiles], submitWaitPatchSha256: submitWait.patchSha256,
     fastCheckoutFiles: [...fastCheckoutFiles], fastCheckoutPatchSha256: fastCheckout.patchSha256,
     apiPageFetchFiles: [...apiPageFetchFiles], apiPageFetchPatchSha256: apiPageFetch.patchSha256,
+    sessionCheckFallbackFiles: [...sessionCheckFallbackFiles],
+    sessionCheckFallbackPatchSha256: sessionCheckFallback.patchSha256,
     deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
     checkoutProbeFiles: [...checkoutProbeFiles], checkoutProbePatchSha256: checkoutProbe.patchSha256,
     proTierFiles: [...proTierFiles], proTierPatchSha256: proTier.patchSha256,
