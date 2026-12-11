@@ -73,6 +73,8 @@
     cardIssueUsd: '0.5',
     cardPercent: '0.008',
     cardPerPaymentUsd: '0.3',
+    taobaoFeePercent: '0',
+    xianyuFeePercent: '0',
     version: 1
   };
   const { orderCurrencyNames: currencyNames, orderCurrencyFamily: currencyFamily } = window.IDOrderOpening;
@@ -1179,6 +1181,18 @@
       M.compare(order.emailCostAmount || '0', '0') > 0
     )
       items.push(costItem('email', '补充邮箱成本', order.emailCostAmount, order.emailCostCurrency || 'CNY'));
+    const channel = String(order.customerSource || customers.find(row => row.id === order.customerId)?.source || '').trim();
+    const platformRule = channel === '淘宝'
+      ? { label: '淘宝平台手续费', rate: rules.taobaoFeePercent }
+      : (channel === '咸鱼' || channel === '闲鱼')
+        ? { label: '咸鱼平台手续费', rate: rules.xianyuFeePercent }
+        : null;
+    if (platformRule && amountValid(String(platformRule.rate ?? '')) && M.compare(String(platformRule.rate), '0') > 0 &&
+        orderReceiptRecorded(order) && amountValid(order.saleAmount || '')) {
+      const receiptBase = refundable(order);
+      if (M.compare(receiptBase, '0') > 0)
+        items.push(costItem('platform-fee', platformRule.label, M.multiply(receiptBase, platformRule.rate), order.saleCurrency));
+    }
     const standard = sum(items, (row) => row.amount);
     const actual =
       order.costBasis === 'actual' && amountValid(order.actualCostAmount || '')
@@ -1372,7 +1386,8 @@
     return {
       currency, clock, cardIssueAllocations: expenses?.allocations || cardIssueContext.allocations,
       expenseReceipts: expenses?.byOrder.get(order.id),
-      appleLedger: order.payment === '苹果内购' ? A.modules.appleBalance?.getOrderLedger?.(order.id) : undefined
+      appleLedger: order.payment === '苹果内购' ? A.modules.appleBalance?.getOrderLedger?.(order.id) : undefined,
+      customerSource: order.customerSource || customers.find(row => row.id === order.customerId)?.source || ''
     };
   }
   function localAccounting(order, currency = costSettings.currency, clock = accountingReadClock(), { costOnly = false, expenses } = {}) {
@@ -7884,6 +7899,7 @@
     ['card-issue', '开卡费', '一次性虚拟卡按原单规则逐单计费。共用卡的开卡费按同卡成功开通笔数分摊。已登记的发卡实付可替换原卡规则金额。'],
     ['payment-percent', '比例手续费', '银行卡订阅代付金额 × 本单冻结的付款费率，适用于虚拟卡等使用通用费用规则的订单。'],
     ['payment-fixed', '固定手续费', '每笔按本单冻结的固定手续费（USD）折算，适用于使用通用银行卡费用规则的订单。'],
+    ['platform-fee', '平台手续费', '来源渠道为淘宝或咸鱼的订单，按净收款乘本单冻结的对应平台手续费率计算。'],
     ['email', '邮箱成本', '按本单确认的邮箱成本金额和原币折算。费用设置在有明确邮箱来源时用于录单，历史统计取原单金额。'],
     ['fx-fee', '独立换汇手续费', '已包含在实际总成本的手续费单独列出。经核对另扣的手续费加计到订单成本。'],
     ['actual-total', '实际总成本未拆分', '未拆分金额 = 原单退回前的实际总成本 − 已核对且包含在总成本中的同币种费用。'],
@@ -10342,17 +10358,23 @@
       'appleDiscount',
       'cardIssueUsd',
       'cardPercent',
-      'cardPerPaymentUsd'
+      'cardPerPaymentUsd',
+      'taobaoFeePercent',
+      'xianyuFeePercent'
     ];
     for (const key of known)
       if (next[key] !== undefined && !amountValid(String(next[key])))
         return { ok: false, message: '费用金额必须为非负十进制，最多四位小数' };
     const discount = String(next.appleDiscount ?? costSettings.appleDiscount),
-      percent = String(next.cardPercent ?? costSettings.cardPercent);
+      percent = String(next.cardPercent ?? costSettings.cardPercent),
+      taobaoPercent = String(next.taobaoFeePercent ?? costSettings.taobaoFeePercent),
+      xianyuPercent = String(next.xianyuFeePercent ?? costSettings.xianyuFeePercent);
     if (
       M.compare(discount, '0') <= 0 ||
       M.compare(discount, '1') > 0 ||
-      M.compare(percent, '1') > 0
+      M.compare(percent, '1') > 0 ||
+      M.compare(taobaoPercent, '1') > 0 ||
+      M.compare(xianyuPercent, '1') > 0
     )
       return { ok: false, message: '折扣需大于零且不超过一，手续费比例不超过一' };
     if (next.currency) costSettings.currency = next.currency;

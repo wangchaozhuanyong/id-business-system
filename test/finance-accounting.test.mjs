@@ -314,3 +314,34 @@ test('Claude Pro 虚拟卡复算 190 元实收的历史样例', () => {
   assert.equal(historicalResult.profit, '35.4157');
   assert.deepEqual(historicalResult.items.map(item => item.key), ['subscription', 'payment-percent', 'payment-fixed', 'email']);
 });
+
+test('淘宝与咸鱼来源渠道按净收款比例计入平台手续费', () => {
+  const platformRules = { ...rules, taobaoFeePercent: '0.02', xianyuFeePercent: '0.01' };
+  const baseOrder = { ...bank(), fxSnapshot: createOrderSnapshot(quote, bank(), clock), costSettings: platformRules };
+  const taobao = calculate({
+    ...baseOrder,
+    refunds: [{ amount: '50', currency: 'CNY' }],
+    customerSource: '淘宝'
+  });
+  const taobaoFee = taobao.items.find(item => item.key === 'platform-fee');
+  assert.equal(taobaoFee?.label, '淘宝平台手续费');
+  assert.equal(taobaoFee?.amount, '4.0000');
+  assert.equal(taobao.netCost, '135.7600');
+  assert.equal(taobao.profit, '64.2400');
+
+  const xianyu = calculate({
+    ...baseOrder,
+    customerSource: '咸鱼'
+  }, { customerSource: '咸鱼' });
+  const xianyuFee = xianyu.items.find(item => item.key === 'platform-fee');
+  assert.equal(xianyuFee?.label, '咸鱼平台手续费');
+  assert.equal(xianyuFee?.amount, '2.5000');
+  assert.equal(xianyu.netCost, '134.2600');
+  assert.equal(xianyu.profit, '115.7400');
+
+  const other = calculate({
+    ...baseOrder,
+    customerSource: '微信'
+  });
+  assert.equal(other.items.some(item => item.key === 'platform-fee'), false);
+});
