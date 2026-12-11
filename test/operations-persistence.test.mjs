@@ -246,3 +246,20 @@ test('a stale settings page cannot overwrite a newer version', async () => {
   );
   assert.match(stale.notices.at(-1), /其他页面已更新配置/);
 });
+
+test('taobao/xianyu fee rates persist', async () => {
+  const store = fixture();
+  const page = browser(store.api, 'settings/costs');
+  await page.operations.loadSettings();
+
+  const values = Object.fromEntries(
+    Object.entries({ ...initialCosts, taobaoFeePercent: '0.015', xianyuFeePercent: '0.008' }).map(([key, value]) => [
+      'ops-cost-' + key,
+      String(value)
+    ])
+  );
+  page.module.onSubmit(form('ops-cost-form', values));
+  await flush();
+  assert.equal(page.costs.taobaoFeePercent, '0.015');
+  assert.equal(page.costs.xianyuFeePercent, '0.008');
+});

@@ -338,7 +338,8 @@ const rechargeEvidenceFields = [
 const defaultOrderCosts = Object.freeze({
   currency: 'CNY', version: 1, claudeBankFeeMyr: '100', claudeAccountCostMyr: '50',
   gmailCostCny: '15', appleCostCny: '25', microsoftCostCny: '5', appleDiscount: '0.8',
-  cardIssueUsd: '0.5', cardPercent: '0.008', cardPerPaymentUsd: '0.3'
+  cardIssueUsd: '0.5', cardPercent: '0.008', cardPerPaymentUsd: '0.3',
+  taobaoFeePercent: '0', xianyuFeePercent: '0'
 });
 const maximumBodyBytes = 12 * 1024 * 1024;
 const columnPreferencesDomain = 'column-preferences';

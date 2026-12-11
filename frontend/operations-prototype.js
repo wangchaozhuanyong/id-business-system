@@ -231,7 +231,15 @@
     { id: 'microsoft', label: '微软邮箱', enabled: false }
   ];
   let customerTags = [];
-  const defaultCustomerSources = ['微信', 'WhatsApp', 'Telegram', '网站', '客户推荐', '其他'];
+  const requiredCustomerSources = ['淘宝', '咸鱼'];
+  const defaultCustomerSources = ['淘宝', '咸鱼', '微信', 'WhatsApp', 'Telegram', '网站', '客户推荐', '其他'];
+  function ensureRequiredCustomerSources(values) {
+    const list = Array.isArray(values) ? values.map((item) => String(item ?? '').trim()).filter(Boolean) : [];
+    for (const required of [...requiredCustomerSources].reverse()) {
+      if (!list.some((item) => item.toLowerCase() === required.toLowerCase())) list.unshift(required);
+    }
+    return list;
+  }
   let customerSources = [...defaultCustomerSources];
   let settingsVersion = 0;
   let settingsState = 'idle';
@@ -265,7 +273,7 @@
       mailboxTypes.splice(0, mailboxTypes.length, ...data.mailboxTypes);
     }
     customerTags = Array.isArray(data?.customerTags) ? [...data.customerTags] : [];
-    customerSources = Array.isArray(data?.customerSources) ? [...data.customerSources] : [...defaultCustomerSources];
+    customerSources = ensureRequiredCustomerSources(Array.isArray(data?.customerSources) ? data.customerSources : defaultCustomerSources);
     settingsVersion = version;
   }
   function loadSettings(retry = false) {
@@ -1626,11 +1634,13 @@
   function renderCustomerOptionSettings(kind) {
     const config = customerOptionConfig(kind);
     const draft = getDraft(config.key);
+    const sources = config.kind === 'sources';
+    const values = sources ? ensureRequiredCustomerSources(customerSources) : customerTags;
     return `<div class="form-panel design-async-region" aria-busy="false"><div data-customer-options-status role="status" hidden></div>
       <form id="${config.formId}" data-customer-options="${config.kind}" novalidate>
         <input type="hidden" name="${config.versionField}" value="${esc(draft[config.versionField] ?? settingsVersion)}" />
-        ${api.optionListEditor({ id: config.id, label: `${config.label}清单`, itemLabel: config.label, values: config.kind === 'sources' ? customerSources : customerTags, minItems: 0, draft })}
-        <div class="form-footer"><span class="footnote">移除选项不影响已保存的客户资料。</span>
+        ${api.optionListEditor({ id: config.id, label: `${config.label}清单`, itemLabel: config.label, values, minItems: sources ? requiredCustomerSources.length : 0, protectedValues: sources ? requiredCustomerSources : [], draft })}
+        <div class="form-footer"><span class="footnote">${sources ? '「淘宝」「咸鱼」为平台手续费核算保留来源，不可编辑或移除；移除其他选项不影响已保存的客户资料。' : '移除选项不影响已保存的客户资料。'}</span>
           <button class="button primary" type="submit" form="${config.formId}">保存${config.label}设置</button></div>
       </form></div>`;
   }
@@ -1665,6 +1675,7 @@
     let options;
     try {
       options = api.readOptionList(values[config.id]);
+      if (config.kind === 'sources') options = ensureRequiredCustomerSources(options);
       if (options.length > 100 || options.some((value) => value.length > 40 || /[\r\n]/.test(value)) ||
           new Set(options.map((value) => value.toLowerCase())).size !== options.length)
         throw new Error('无效的选项清单');
@@ -1711,16 +1722,20 @@
     })();
   }
   const costFields = [
-    ['claudeBankFeeMyr', 'Claude 代付服务费', 'Claude 真实银行卡按每笔登记的马币服务费计入，跨币种按原单汇率折算。'],
-    ['claudeAccountCostMyr', 'Claude KYC 认证成本', '只在本单有 KYC 记录时计入。优先使用本单实付凭据，续费沿用的认证资料不产生新费用。'],
-    ['gmailCostCny', '谷歌邮箱成本', '使用有明确来源的谷歌邮箱时，录单可带入这笔人民币成本。'],
-    ['appleCostCny', '苹果邮箱成本', '使用有明确来源的苹果隐藏邮箱时，录单可带入这笔人民币成本。'],
-    ['microsoftCostCny', '微软邮箱成本', '使用有明确来源的微软邮箱时，录单可带入这笔人民币成本。'],
-    ['appleDiscount', '苹果内购折扣', 'Claude 苹果内购成本等于订阅面额乘折扣。填 0.8 时，20 美元面额按 16 美元计成本。'],
-    ['cardIssueUsd', '通用开卡成本', '虚拟卡每张计一次实际开卡费，按同卡成功开通笔数分摊。'],
-    ['cardPercent', '通用付款费率', '比例手续费等于本单代付金额乘费率。填 0.008 表示 0.8%。'],
-    ['cardPerPaymentUsd', '通用付款固定费用', '每笔符合通用银行卡规则的付款固定加这笔美元费用。']
+    ['claudeBankFeeMyr', 'Claude 代付服务费（马币 MYR）', 'Claude 真实银行卡按每笔登记的马币服务费计入，跨币种按原单汇率折算。'],
+    ['claudeAccountCostMyr', 'Claude KYC 认证成本（马币 MYR）', '只在本单有 KYC 记录时计入。优先使用本单实付凭据，续费沿用的认证资料不产生新费用。'],
+    ['gmailCostCny', '谷歌邮箱成本（人民币 CNY）', '使用有明确来源的谷歌邮箱时，录单可带入这笔人民币成本。'],
+    ['appleCostCny', '苹果邮箱成本（人民币 CNY）', '使用有明确来源的苹果隐藏邮箱时，录单可带入这笔人民币成本。'],
+    ['microsoftCostCny', '微软邮箱成本（人民币 CNY）', '使用有明确来源的微软邮箱时，录单可带入这笔人民币成本。'],
+    ['appleDiscount', '苹果内购折扣（比例）', 'Claude 苹果内购成本等于订阅面额乘折扣。填 0.8 时，20 美元面额按 16 美元计成本。'],
+    ['cardIssueUsd', '通用开卡成本（美元 USD）', '虚拟卡每张计一次实际开卡费，按同卡成功开通笔数分摊。'],
+    ['cardPercent', '通用付款费率（比例）', '比例手续费等于本单代付金额乘费率。填 0.008 表示 0.8%。'],
+    ['cardPerPaymentUsd', '通用付款固定费用（美元 USD）', '每笔符合通用银行卡规则的付款固定加这笔美元费用。'],
+    ['taobaoFeePercent', '淘宝平台手续费率（比例）', '来源渠道为「淘宝」的订单，按收款金额乘此比例计入平台手续费。填 0.01 表示 1%，0 表示不计。'],
+    ['xianyuFeePercent', '咸鱼平台手续费率（比例）', '来源渠道为「咸鱼」的订单，按收款金额乘此比例计入平台手续费。填 0.01 表示 1%，0 表示不计。']
   ];
+  const costRateFields = ['cardPercent', 'taobaoFeePercent', 'xianyuFeePercent'];
+  const optionalCostDefaults = { taobaoFeePercent: '0', xianyuFeePercent: '0' };
   function renderCosts() {
     const config = api.modules.commerce?.getCostSettings?.();
     if (!config)
@@ -1750,7 +1765,7 @@
             `ops-cost-${key}`,
             input(
               `ops-cost-${key}`,
-              draft[`ops-cost-${key}`] ?? config[key],
+              draft[`ops-cost-${key}`] ?? config[key] ?? optionalCostDefaults[key] ?? '',
               'inputmode="decimal"'
             ),
             true,
@@ -1783,7 +1798,7 @@
     }
     let invalid;
     for (const [key] of costFields) {
-      const value = values[`ops-cost-${key}`];
+      const value = values[`ops-cost-${key}`] ?? (Object.hasOwn(optionalCostDefaults, key) ? config[key] ?? optionalCostDefaults[key] : undefined);
       let message = '';
       try {
         money.units(value);
@@ -1793,7 +1808,7 @@
           (money.compare(value, '0') <= 0 || money.compare(value, '1') > 0)
         )
           message = '折扣需大于零且不超过 1';
-        if (key === 'cardPercent' && money.compare(value, '1') > 0) message = '费率不能超过 1';
+        if (costRateFields.includes(key) && money.compare(value, '1') > 0) message = '费率不能超过 1';
       } catch {
         message = '请输入最多四位小数的非负金额';
       }

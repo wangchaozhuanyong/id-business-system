@@ -171,7 +171,7 @@ function safeTotals(result, includeItems = false) {
   return totals;
 }
 
-function checkOrder(order, indexes, clock, migrationGaps, cardIssueAllocations, expenses) {
+function checkOrder(order, indexes, clock, migrationGaps, cardIssueAllocations, expenses, customerSource) {
   const issues = new Set(migrationGaps);
   const paid = money(order.paidAmount, order.paidCurrency);
   const sold = money(order.saleAmount, order.saleCurrency);
@@ -217,7 +217,7 @@ function checkOrder(order, indexes, clock, migrationGaps, cardIssueAllocations, 
   const currencyResults = {}, operatingCalculations = {};
   const pendingReasons = new Set(issues);
   for (const target of reportCurrencies) {
-    const options = { currency: target, appleLedger: apple?.ledger, clock, cardIssueAllocations, expenseReceipts: expenses };
+    const options = { currency: target, appleLedger: apple?.ledger, clock, cardIssueAllocations, expenseReceipts: expenses, customerSource };
     const result = calculateOrder(financialOrder, options);
     if (order.cancelled === true || order.draft || order.entitlementStatus === 'failed' ||
         ['cancelled', '已撤单', 'draft', 'failed', '草稿', '失败'].includes(order.status)) {
@@ -325,8 +325,13 @@ export function reconcileOrders(input, { clock = Date.now(), fullCardHistory = f
   const expenses = Array.isArray(rawExpenses) ? rawExpenses.filter(receipt => receipt && activeExpenseReceipt(receipt, clock)) : [];
   const expensesByOrder = Map.groupBy(expenses, row => row.orderId);
   const allocations = fullCardHistory ? buildCardIssueAllocations(orders, { clock, expenseReceipts: expenses }) : undefined;
+  const customerSources = new Map(
+    (Array.isArray(input?.commerce?.customers) ? input.commerce.customers : [])
+      .filter(customer => customer?.id)
+      .map(customer => [customer.id, customer.source])
+  );
   const checked = orders.map((order) => checkOrder(order, indexes, clock, migrationGaps.get(order.id),
-    allocations, expensesByOrder.get(order.id)));
+    allocations, expensesByOrder.get(order.id), order.customerSource || customerSources.get(order.customerId) || ''));
   const counts = { ready: 0, pending: 0, excluded: 0 };
   const operating = Object.fromEntries(reportCurrencies.map(target => {
     const rows = checked.map(order => order.operatingCalculations[target]);
