@@ -99,7 +99,7 @@ export function historicalGptCardBackfillError(prior, next, {
       (item.paymentId && item.paymentId !== card.last4) ||
       (item.financialEvidence || []).some(entry => entry?.kind === 'payment' && entry.cardId))) return fail;
   const ignored = new Set(['cardId', 'paymentId', 'version', 'updatedAt', 'updatedBy', 'updatedById',
-    'correctionReason', 'corrections', 'cardBackfillConfirmed', 'cardTypeId', 'cardTypeName']);
+    'correctionReason', 'corrections', 'cardBackfillConfirmed', 'cardTypeId', 'cardTypeName', 'supplierId', 'supplierName']);
   const fields = new Set([...Object.keys(prior), ...Object.keys(next)]);
   for (const key of fields)
     if (!ignored.has(key) && !isDeepStrictEqual(prior[key], next[key])) return fail;

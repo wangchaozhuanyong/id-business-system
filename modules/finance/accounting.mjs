@@ -402,9 +402,15 @@ function usesRecordedActualCost(order) {
   try { unsigned(order.actualCostAmount); return true; } catch { return false; }
 }
 
+function platformFeeRule(rules, channel) {
+  if (channel === '淘宝') return { label: '淘宝平台手续费', rate: rules?.taobaoFeePercent };
+  if (channel === '咸鱼' || channel === '闲鱼') return { label: '咸鱼平台手续费', rate: rules?.xianyuFeePercent };
+  return null;
+}
+
 // All converted values share an exact denominator. Apple actual-cost returns are
 // prorated against the documented recoverable part of the total, not against fees.
-function calculateOrderAmounts(order, { appleLedger, cardIssueAllocations, expenseReceipts = [], currency = 'CNY', clock = Date.now() } = {},
+function calculateOrderAmounts(order, { appleLedger, cardIssueAllocations, expenseReceipts = [], currency = 'CNY', clock = Date.now(), customerSource } = {},
   includeRevenue) {
   const missing = new Set();
   const recordedActualCost = usesRecordedActualCost(order);
@@ -440,8 +446,9 @@ function calculateOrderAmounts(order, { appleLedger, cardIssueAllocations, expen
     if (!recordedActualCost && (!Number.isSafeInteger(rules?.version) || rules.version < 1))
       throw new Error('订单缺少费用规则快照');
     const apple = order.payment === '苹果内购';
+    const external = order.payment === '外部采购';
     const claude = ['Claude Pro', 'Claude Max'].includes(order.product);
-    if (!apple && order.payment !== '银行卡') throw new Error('订单支付方式无效');
+    if (!apple && !external && order.payment !== '银行卡') throw new Error('订单支付方式无效');
     if (apple && !recordedActualCost && order.paidCurrency !== 'USD') throw new Error('Apple 代付币种必须是美元');
     const actual = order.costBasis === 'actual';
     if (!actual && order.costBasis !== 'standard') throw new Error('成本依据未确认');
@@ -464,7 +471,7 @@ function calculateOrderAmounts(order, { appleLedger, cardIssueAllocations, expen
     const costGaps = new Set();
     let recovery, recoveryUnits = returned, recoveryCurrency = order.paidCurrency;
     let cardIssueUnallocated = false;
-    const bankKind = apple ? null : bankCardKind(order);
+    const bankKind = apple || external ? null : bankCardKind(order);
     const gaps = [];
     const item = (key, label, units, code, multiplier = one, expenseReceipt) => {
       const amount = value(units * multiplier, code) * denominator;
@@ -507,7 +514,7 @@ function calculateOrderAmounts(order, { appleLedger, cardIssueAllocations, expen
       }
       if (bankKind === 'real' && claude)
         item('service', '代付服务费', unsigned(rules.claudeBankFeeMyr), 'MYR');
-      if (!apple && claude) {
+      if (!apple && !external && claude) {
         const kyc = expenseTerms.find(term => term.mode === 'replace-kyc');
         if (kyc) addTerm(kyc, 'KYC 认证实付');
         else if (recordedKyc(order)) item('kyc', 'KYC 认证成本', unsigned(rules.claudeAccountCostMyr), 'MYR');
@@ -524,7 +531,19 @@ function calculateOrderAmounts(order, { appleLedger, cardIssueAllocations, expen
         item('payment-percent', '支付比例手续费', paid, order.paidCurrency, feePercent);
         item('payment-fixed', '每笔固定手续费', unsigned(rules.cardPerPaymentUsd), 'USD');
       }
-      item('email', '补充邮箱成本', unsigned(order.emailCostAmount || '0'), order.emailCostCurrency || 'CNY');
+      if (!external) item('email', '补充邮箱成本', unsigned(order.emailCostAmount || '0'), order.emailCostCurrency || 'CNY');
+      const channel = String(customerSource ?? order.customerSource ?? '').trim();
+      const platformRule = platformFeeRule(rules, channel);
+      if (platformRule && platformRule.rate !== undefined && platformRule.rate !== null && String(platformRule.rate).trim() !== '') {
+        const feePercent = unsigned(platformRule.rate);
+        if (feePercent > one) throw new Error('平台手续费比例不能大于 1');
+        if (feePercent > 0n && validCurrencyCode(order.saleCurrency) &&
+            order.saleAmount !== undefined && order.saleAmount !== '' &&
+            (order.source !== '线上代充' || order.receiptConfirmed === true)) {
+          const receiptBase = netReceiptUnits(order);
+          if (receiptBase > 0n) item('platform-fee', platformRule.label, receiptBase, order.saleCurrency, feePercent);
+        }
+      }
       if (apple) {
         recovery = value(returned, 'USD') * factor;
         recoveryUnits = rounded(returned * factor, one);

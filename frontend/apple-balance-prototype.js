@@ -934,7 +934,7 @@
   const paymentStates = { recorded: '已核实', review: '待核对', missing: '未登记付款 ID' };
   const subscriptionLabels = { active: '有效期内', upcoming: '即将到期', expired: '已过期',
     opened: '已开通', scheduled: '未开始', ended: '已终止' };
-  const appleHealthLabel = asset => ({ dead: '死号', unlocking: '解封中' })[asset?.health] || asset?.status || '待核对';
+  const appleHealthLabel = asset => ({ dead: '死号', unlocking: '解封中', sold: '已出售' })[asset?.health] || asset?.status || '待核对';
   const appleHealthTag = asset => A.tag(appleHealthLabel(asset), asset?.health === 'dead' ? 'danger' :
     appleHealthLabel(asset) === '正常' ? 'success' : 'warning');
   const healthAction = id => A.button('变更账号状态', 'inventory-apple-health', '', '', `data-id="${E(id)}"`);
@@ -962,7 +962,11 @@
     const accounts = [...new Map(links.flatMap(link => link.accounts.map(account => [
       JSON.stringify([link.product.startsWith('Claude') ? 'Claude' : link.product, account.trim().toLowerCase()]), account
     ]))).values()];
-    return { links, accounts, used: Boolean(funding?.used),
+    const products = [...new Set(links.map(link => {
+      const p = String(link.product || '').trim();
+      return !p ? '' : p.startsWith('Claude') ? 'Claude' : p;
+    }).filter(Boolean))];
+    return { links, accounts, products, used: Boolean(funding?.used),
       state: conflict ? 'conflict' : funding?.pending.length ? 'reserved' : funding?.used ? 'used' : 'unused' };
   }
   function recordedAppleEmail(order) {
@@ -1220,9 +1224,9 @@
     const usages = new Map(funding ? accounts.map(wallet => [wallet.id, walletUsage(wallet, funding)]) : []);
     const selected = S.drafts.get('apple-id-view') || 'all';
     const categories = [['all', '全部'], ['unused', '未使用'], ['used', '已使用'], ['dead', '死号'],
-      ['unlocking', '解封中'], ['imports', '导入记录']];
+      ['unlocking', '解封中'], ['sold', '已出售'], ['imports', '导入记录']];
     const matches = (row, tab) => tab === 'all' || (tab === 'used' ? usages.get(row.id)?.used :
-      tab === 'unused' ? usages.get(row.id)?.state === 'unused' : row.health === tab);
+      tab === 'unused' ? usages.get(row.id)?.state === 'unused' && row.health !== 'sold' : row.health === tab);
     const tabs = `<div class="tabs" role="tablist" aria-label="苹果 ID 分类" data-page-actions="tabs">${categories.map(([key, label]) =>
       `<button type="button" class="tab" role="tab" aria-selected="${selected === key}" data-action="apple-id-tab" data-tab="${key}">${label}${
         key !== 'imports' && (funding || !['unused', 'used'].includes(key)) ? `<span class="tab-count">${accounts.filter(row => matches(row, key)).length}</span>` : ''}</button>`).join('')}</div>`;
@@ -1255,7 +1259,11 @@
       { id: 'phone', label: '绑定电话／验证码', render: row => A.modules.inventory?.phoneValue(assets.get(row.id)?.phone) || '—' },
       { id: 'country', label: '注册地区' },
       { id: 'appStoreRegion', label: 'Id地区', render: row => E(window.IDAppleFunding?.appleRegions[row.appStoreRegion] || '待核对') },
-      { id: 'usage', label: '使用状态', render: row => E(fundingStates[usages.get(row.id)?.state] || (managementError ? '读取失败' : '读取中')) },
+      { id: 'usage', label: '使用状态', render: row => {
+        const usage = usages.get(row.id);
+        const base = fundingStates[usage?.state] || (managementError ? '读取失败' : '读取中');
+        return E(usage?.products?.length ? `${base} · ${usage.products.join(' / ')}` : base);
+      } },
       { id: 'binding', label: '关联账号', mobileSummary: true, render: row => {
         const usage = usages.get(row.id), accounts = usage?.accounts || [];
         const label = !usage ? managementError ? '读取失败，重试' : '读取中' : accounts.length > 1 ?
@@ -1518,9 +1526,26 @@
       if (ready()) adjustmentEditor(id, true);
       else void ensureReady().then(ok => ok ? adjustmentEditor(id, true) : A.notify('余额读取失败，请重试'));
     } else if (action === 'apple-more') {
-      A.openActionMenu(node, healthAction(id) + A.button('关联账号', 'apple-linked-accounts', '', '', `data-id="${E(id)}"`) +
+      A.openActionMenu(node, healthAction(id) + A.button('出售', 'inventory-apple-sold', '', '', `data-id="${E(id)}"`) +
+        A.button('关联账号', 'apple-linked-accounts', '', '', `data-id="${E(id)}"`) +
         A.button('充值', 'apple-topup', '', '', `data-id="${E(id)}"`) +
         A.button('余额变动', 'apple-ledger', '', '', `data-id="${E(id)}"`));
+    } else if (action === 'inventory-apple-sold') {
+      const wallet = get(id), asset = A.modules.inventory?.getAsset?.(id), target = wallet || asset;
+      if (!target) return true;
+      if ((asset?.health || wallet?.health) === 'sold') { A.notify('该苹果 ID 已出售'); return true; }
+      if ((asset?.health || wallet?.health) === 'dead') { A.notify('死号资料不可出售，请先恢复资料后再核对'); return true; }
+      const funding = fundingSnapshot();
+      const usage = funding ? walletUsage(target, funding) : null;
+      const linked = usage && (usage.used || usage.state !== 'unused' || usage.links.length > 0);
+      const summary = [usage?.products?.join(' / '), usage?.accounts?.join('、')].filter(Boolean).join(' · ');
+      A.modules.inventory?.onClick?.('inventory-apple-health', {
+        dataset: {
+          id,
+          health: 'sold',
+          linkedWarning: linked ? `该苹果 ID 已关联其它订阅账号${summary ? `（${summary}）` : ''}，请确认是否仍要出售。` : ''
+        }
+      });
     }
     else if (action === 'apple-reload') void A.withActionFeedback(node, refreshManagement,
       { pending: '正在读取余额与关联资料…', success: '余额与关联资料已刷新', failure: '读取失败，已保留当前资料' });

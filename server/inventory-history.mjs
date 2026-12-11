@@ -89,8 +89,8 @@ export function checkInventoryHistory(previous, next, { trustedAccountLifecycle 
         if (useState(original) === 'claimed')
           return '已提取待使用的资料不可出售，请先归还或完成当前领用批次';
         if (key === 'mailboxes') {
-          if (!['google', 'microsoft', 'relay'].includes(row.type))
-            return '只有邮箱管理中的邮箱可以标记为已出售';
+          if (!['google', 'microsoft', 'relay', 'apple'].includes(row.type))
+            return '只有邮箱管理中的邮箱或苹果 ID 可以标记为已出售';
         } else {
           const email = String(row.email || '').trim().toLowerCase();
           const packaged = list(next.mailboxes).some(mailbox => mailbox?.health === 'sold' &&
@@ -209,7 +209,7 @@ export function checkAppleIdHealthChanges(previous, next, action, actor, now = n
     if (!before || state === (before.health || 'normal')) continue;
     const history = list(row.inventoryHistory), previousHistory = list(before.inventoryHistory);
     const event = history.at(-1);
-    if (action !== 'inventory_health_change' || !['normal', 'dead', 'unlocking'].includes(state) ||
+    if (action !== 'inventory_health_change' || !['normal', 'dead', 'unlocking', 'sold'].includes(state) ||
         !hasId(event) || event.action !== '健康状态变化' || event.detail !== state || typeof event.reason !== 'string' ||
         !event.reason.trim() || event.reason.length > 300 || history.length !== previousHistory.length + 1 ||
         previousHistory.some((entry, index) => entry?.id === event.id || !isDeepStrictEqual(entry, history[index])))

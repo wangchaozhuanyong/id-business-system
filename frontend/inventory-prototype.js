@@ -1429,7 +1429,7 @@
         ...(type === 'claude' && (result?.history ?? assets.some(asset => asset.claudeHistory)) ? [
           { id: 'claudeHistoryState', label: '历史登记状态', render: asset => esc(claudeHistoryStates[asset.claudeHistory?.phase] || '—') }
         ] : []),
-        {
+        ...(type !== 'claude' ? [{
           id: 'password',
           label: kind === 'account' ? '账号密码' : microsoft ? '登录密码' : '邮箱密码',
           class: 'mono',
@@ -1437,7 +1437,7 @@
           render: (asset) => esc(asset.password ||
             (asset.type === 'gemini' ? linkedGoogleMailbox(asset)?.password : '') ||
             (microsoft && asset.microsoftSecurity?.loginMode === 'passwordless' ? '无密码登录' : '未录入'))
-        },
+        }] : []),
         ...(personalAccount(type) ? [
           ...(type === 'gemini' ? [
             { id: 'auxiliary', label: '辅助邮箱', class: 'wide-cell', long: true,
@@ -5351,12 +5351,15 @@
       if (!asset || asset.type !== 'apple') return true;
       const key = `inventory-apple-health:${id}`;
       const draft = api.state.drafts.get(key) || {};
-      showDrawer('变更苹果 ID 状态', '死号和解封中的账号暂停用于新单或续费。原订阅和付款记录保留。',
-        `<form id="inventory-apple-health-form" data-inventory-draft="${esc(key)}" novalidate>${
+      const requested = ['dead', 'unlocking', 'sold', 'normal'].includes(node.dataset?.health) ? node.dataset.health : '';
+      const linkedWarning = String(node.dataset?.linkedWarning || '').trim();
+      showDrawer('变更苹果 ID 状态', '死号、解封中或已出售的账号暂停用于新单或续费。原订阅和付款记录保留。',
+        `<form id="inventory-apple-health-form" data-inventory-draft="${esc(key)}" data-linked-warning="${esc(linkedWarning)}" novalidate>${
+          linkedWarning ? `<p class="inline-notice warning" role="status">${esc(linkedWarning)}</p>` : ''}${
           input('inventory-apple-health-id', id, 'type="hidden"')}${input('inventory-apple-health-version', asset.version, 'type="hidden"')}${
           field('苹果 ID', 'inventory-apple-health-account', input('inventory-apple-health-account', asset.email, 'readonly'))}${
           field('账号状态', 'inventory-apple-health-state', select('inventory-apple-health-state',
-            [['dead', '死号'], ['unlocking', '解封中'], ['normal', '正常']], draft['inventory-apple-health-state'] || (asset.health === 'dead' ? 'unlocking' : 'dead')), true)}${
+            [['dead', '死号'], ['unlocking', '解封中'], ['sold', '已出售'], ['normal', '正常']], requested || draft['inventory-apple-health-state'] || (asset.health === 'dead' ? 'unlocking' : 'dead')), true)}${
           field('变更原因', 'inventory-apple-health-reason', `<textarea id="inventory-apple-health-reason" name="inventory-apple-health-reason" maxlength="300" rows="3">${esc(draft['inventory-apple-health-reason'] || '')}</textarea>`, true)}</form>`,
         button('取消', 'inventory-close') + '<button type="submit" class="button primary" form="inventory-apple-health-form">保存状态</button>', key);
     } else if (action === 'inventory-health') {
@@ -5605,13 +5608,17 @@
     else if (form.id === 'inventory-apple-health-form') {
       const d = api.readForm(form), asset = assetById(d['inventory-apple-health-id']);
       const health = d['inventory-apple-health-state'], reason = String(d['inventory-apple-health-reason'] || '').trim();
+      const funding = health === 'sold' ? api.modules.appleBalance?.fundingIndex?.(api.modules.commerce?.appleFundingData?.()?.orders || []) : null;
+      const linked = funding?.byWallet?.get(asset?.id);
+      const hasLinked = Boolean(linked?.used || linked?.pending?.length);
+      const linkedHint = form.dataset.linkedWarning || (hasLinked ? '该苹果 ID 已关联其它订阅账号，请确认是否仍要出售。' : '');
       if (!asset || asset.type !== 'apple' || Number(d['inventory-apple-health-version']) !== asset.version)
         api.notify('苹果 ID 资料已变化，请重新打开核对');
       else if (health === (asset.health || 'normal'))
         api.setError('inventory-apple-health-state', '请选择要变更的状态', form);
-      else if (!reason || reason.length > 300 || !['dead', 'unlocking', 'normal'].includes(health))
+      else if (!reason || reason.length > 300 || !['dead', 'unlocking', 'normal', 'sold'].includes(health))
         api.setError('inventory-apple-health-reason', '请填写变更原因（最多 300 字）', form);
-      else confirmInventoryChange('确认账号状态变化', `确认将 ${asset.email} 标记为${({ normal: '正常', dead: '死号', unlocking: '解封中' })[health]}。`, () => {
+      else confirmInventoryChange('确认账号状态变化', `${health === 'sold' && linkedHint ? linkedHint + ' ' : ''}确认将 ${asset.email} 标记为${({ normal: '正常', dead: '死号', unlocking: '解封中', sold: '已出售' })[health]}。`, () => {
         asset.health = health;
         asset.healthChangedAt = inventoryNow();
         log(asset, '健康状态变化', health);

@@ -808,6 +808,22 @@ function validCustomerOptions(tags) {
     new Set(tags.map((tag) => tag.toLowerCase())).size === tags.length;
 }
 
+function validSuppliers(suppliers) {
+  if (!Array.isArray(suppliers) || suppliers.length > 200) return false;
+  const ids = new Set(), names = new Set();
+  for (const item of suppliers) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    if (Object.keys(item).some(k => !['id', 'name', 'active'].includes(k))) return false;
+    if (typeof item.id !== 'string' || !item.id || item.id.length > 64 || /[\r\n]/.test(item.id)) return false;
+    if (typeof item.name !== 'string' || item.name !== item.name.trim() || !item.name || item.name.length > 60 || /[\r\n]/.test(item.name)) return false;
+    if (typeof item.active !== 'boolean') return false;
+    if (ids.has(item.id) || names.has(item.name.toLowerCase())) return false;
+    ids.add(item.id);
+    names.add(item.name.toLowerCase());
+  }
+  return true;
+}
+
 function checkCustomerTagAssignments(previous, next, options) {
   const priorTags = new Map((previous?.customers ?? []).map((row) => [row.id, row.tags]));
   const configured = new Set(options);
@@ -918,6 +934,8 @@ function checkWrite(entry) {
   if (domain === 'settings' && (('orderCurrencies' in data && !validOrderCurrencies(data.orderCurrencies)) ||
       ('orderCurrenciesByProduct' in data && !validOrderCurrencyGroups(data.orderCurrenciesByProduct))))
     throw new LocalDataError(400, '订单币种设置格式不正确');
+  if (domain === 'settings' && 'suppliers' in data && !validSuppliers(data.suppliers))
+    throw new LocalDataError(400, '供应商设置格式不正确');
   return {
     domain,
     version,
@@ -3079,7 +3097,7 @@ export function createLocalBusinessStore(databasePath) {
                   throw new LocalDataError(409, '原订单产品不可更换');
               }
               if (!prior) {
-                if (!row.product || !['银行卡', '苹果内购'].includes(row.payment))
+                if (!row.product || !['银行卡', '苹果内购', '外部采购'].includes(row.payment))
                   throw new LocalDataError(400, '请填写订单产品和付款方式');
                 const error = checkNewOrder(row);
                 if (error) throw new LocalDataError(400, error);
@@ -3112,6 +3130,27 @@ export function createLocalBusinessStore(databasePath) {
                   (!prior?.paidConfirmed || row.paidAmount !== prior.paidAmount || row.paidCurrency !== prior.paidCurrency) &&
                   (!positiveOrderAmount(row.paidAmount) || !validCurrencyCode(row.paidCurrency)))
                 throw new LocalDataError(400, '请登记实际银行卡代付金额与币种');
+              if (row.payment === '外部采购') {
+                const suppliers = current('settings')?.suppliers || [];
+                const supplierId = typeof row.supplierId === 'string' ? row.supplierId.trim() : '';
+                const matched = suppliers.find(item => item.id === supplierId);
+                const kept = prior?.payment === '外部采购' && prior.supplierId && prior.supplierId === supplierId;
+                if (!supplierId || (!matched?.active && !kept))
+                  throw new LocalDataError(400, '请选择当前启用的供应商');
+                row.supplierId = supplierId;
+                row.supplierName = matched?.name || prior?.supplierName || supplierId;
+                if (!String(row.notes || '').trim())
+                  throw new LocalDataError(400, '外部采购订单必须在备注中填写采购资料');
+                if (!automatic && row.paidConfirmed === true &&
+                    (!prior?.paidConfirmed || row.paidAmount !== prior.paidAmount || row.paidCurrency !== prior.paidCurrency) &&
+                    (!positiveOrderAmount(row.paidAmount) || !validCurrencyCode(row.paidCurrency)))
+                  throw new LocalDataError(400, '请登记实际外部采购代付金额与币种');
+                for (const key of ['cardId', 'cardTypeId', 'cardTypeName', 'proCardNumber', 'proCardSerial', 'proMaterialMode', 'appleIdId', 'appleStoreRegion'])
+                  delete row[key];
+              } else {
+                delete row.supplierId;
+                delete row.supplierName;
+              }
               let cardBackfilled = false;
               if (Object.hasOwn(row, 'cardBackfillConfirmed')) {
                 // Do not infer or rewrite the historical card type or first-use fee.

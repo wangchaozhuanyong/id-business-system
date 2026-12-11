@@ -104,7 +104,9 @@ try {
     }), `浮层操作必须完整可用 ${width}/${theme}`);
     await page.keyboard.press('Escape');
     assert.equal(await actions.count(), 0);
-    await firstRow.getByRole('button', { name: '绑定邮箱', exact: true }).click();
+    assert.equal(await firstRow.getByRole('button', { name: '绑定邮箱', exact: true }).count(), 0);
+    await firstRow.locator('.mailbox-account__more').click();
+    await actions.getByRole('menuitem', { name: '更新邮箱', exact: true }).click();
     assert.equal(await actions.count(), 0);
     const operation = page.locator('#drawer[open]');
     assert(await operation.locator('#ops-managed-pool-form').isVisible());
@@ -164,10 +166,11 @@ try {
     await settle(page);
     assert(await actions.evaluate(el => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }), '末行操作浮层不能越出屏幕');
     await page.keyboard.press('Escape');
-    const lastBinding = pool.locator('.mailbox-account').last().getByRole('button', { name: '绑定邮箱', exact: true });
-    await lastBinding.scrollIntoViewIfNeeded();
+    const lastMore = pool.locator('.mailbox-account').last().locator('.mailbox-account__more');
+    await lastMore.scrollIntoViewIfNeeded();
     const scrollBeforeOperation = await page.evaluate(() => ({ window: scrollY, panel: document.querySelector('#plugin-tool-host .drawer-body').scrollTop }));
-    await lastBinding.click();
+    await lastMore.click();
+    await actions.getByRole('menuitem', { name: '更新邮箱', exact: true }).click();
     await operation.locator('#ops-managed-pool-form').waitFor();
     await operation.getByRole('button', { name: '取消', exact: true }).click();
     await operation.waitFor({ state: 'hidden' });

@@ -393,6 +393,10 @@ try {
           await page.waitForFunction(async () => await navigator.clipboard.readText() === '123456');
           await openedMail.getByRole('button', { name: '复制邮件正文', exact: true }).click();
           await page.waitForFunction(async () => /验证码 123456/.test(await navigator.clipboard.readText()));
+          await query.locator('.mailbox-message > summary').nth(1).click();
+          assert.equal(await query.locator('.mailbox-message[open]').count(), 1);
+          assert.equal(await query.locator('.mailbox-message').nth(0).getAttribute('open'), null);
+          assert.equal(await query.locator('.mailbox-message').nth(1).getAttribute('open'), '');
           await query.locator('#ops-mail-alias-filter').selectOption('alias-1');
           await query.getByText('共 3 封邮件', { exact: true }).waitFor();
           mailFailure = true;
