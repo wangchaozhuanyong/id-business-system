@@ -74,20 +74,21 @@ const retryFiles = ['server.js'];
 const plusTrialFiles = ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
 const sessionFiles = ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js'];
 
-async function approvedTimeoutBudget(sessionCheckFallback) {
+async function approvedTimeoutBudget(sessionCheckFallback, apiPageFetch) {
   const manifest = JSON.parse(await readFile(new URL('./timeout-budget/manifest.json', import.meta.url), 'utf8'));
   const patch = await readFile(timeoutBudgetPatch);
   const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
   if (manifest.revision !== CODEXDAICHONG_REVISION ||
       JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(timeoutBudgetFiles) ||
       JSON.stringify(names) !== JSON.stringify(timeoutBudgetFiles) ||
-      // 超时预算接在会话回退之后。
-      manifest.files['chatgpt.js'].original !== sessionCheckFallback.files['chatgpt.js'].approved ||
+      // chatgpt.js 接在页面内建单之后，会话文件接在会话回退之后。
+      manifest.files['chatgpt.js'].original !== apiPageFetch.files['chatgpt.js'].approved ||
       manifest.files['checkout-api-session.js'].original !== sessionCheckFallback.files['checkout-api-session.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('超时预算补丁与审查清单不符');
   return manifest;
 }
+
 async function approvedSessionCheckFallback() {
   const manifest = JSON.parse(await readFile(new URL('./session-check-fallback/manifest.json', import.meta.url), 'utf8'));
   const patch = await readFile(sessionCheckFallbackPatch);
@@ -601,7 +602,7 @@ export async function applyApprovedRechargeRouting(directory) {
   const sessionCheckFallbackPath = fileURLToPath(sessionCheckFallbackPatch);
   await exec('git', [...args, '--check', sessionCheckFallbackPath], { cwd: directory });
   await exec('git', [...args, sessionCheckFallbackPath], { cwd: directory });
-  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback);
+  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback, apiPageFetch);
   await verifyPatchPreimage(directory, timeoutBudget);
   const timeoutBudgetPath = fileURLToPath(timeoutBudgetPatch);
   await exec('git', [...args, '--check', timeoutBudgetPath], { cwd: directory });
@@ -735,7 +736,7 @@ export async function verifyCodexdaichongSource(directory) {
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const cardToggle = await approvedCardToggle(autoCancel);
   const sessionCheckFallback = await approvedSessionCheckFallback();
-  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback);
+  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback, apiPageFetch);
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
