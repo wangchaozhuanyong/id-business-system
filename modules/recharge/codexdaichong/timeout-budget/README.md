@@ -1,52 +1,47 @@
-# 超时预算：别把"慢"当成"错"
+# 超时预算：只放宽真的那条超时
 
-## 隔离环境 12 轮实测（唯一成功的那轮很有说服力）
+## 这一版修正了什么
 
-| 套餐 | 结果 | 耗时 | 明细 |
-|---|---|---|---|
-| Plus R1 | `SESSION_TIMEOUT` | 17.72s | 会话复核 **15.02s** |
-| Plus R2 | `CHECKOUT_TIMEOUT` | 35.44s | 建单 **32.49s** |
-| Plus R3 | `HTTP_400` | 10.46s | 建单 7.25s |
-| Pro100 R1-3 | `pricing_checkout_failed` | 57.7-57.9s | 回退到定价页 UI |
-| Pro200 R1 | `CHECKOUT_TIMEOUT` | 35.47s | 建单 **32.68s** |
-| Pro200 R2 | `SESSION_TIMEOUT` | 18.10s | 会话复核 **15.01s** |
-| **Pro200 R3** | **`ready`** | **41.96s** | **建单 9.34s，币种 PHP，未跳登录** |
-| Pro500 R1-3 | `pricing_checkout_failed` | 57.9-60.2s | 回退到定价页 UI |
-
-**12 轮初始会话校验全部 HTTP 200**，`loginRedirect` 全部为 `null`/`false`——**没有一次真的跳登录**。
-
-## 两个数字刚好压在阈值上
+上一版给 `page.evaluate` 补了第三个参数 `{ timeout: 90000 }`，那是错的：
 
 ```
-会话复核   阈值 15000 ms  ←  实测 15.01 / 15.02 s    （差 10 毫秒就判死）
-建单       阈值 30000 ms  ←  实测 32.49 / 32.68 s    （Playwright page.evaluate 默认 30s）
+playwright-core 1.59.1（项目锁定版本）
+  page.evaluate(fn, arg)              → 正常
+  page.evaluate(fn, arg, { timeout }) → Error: Too many arguments.
 ```
 
-同一个 Pro200，成功那轮建单只用了 **9.34 秒**。**代码没变，只是网络快了一次。**
-
-## 改动
-
-`chatgpt.js` —— 页面内建单的 `page.evaluate` 补上显式超时（原来吃 Playwright 默认的 30s）：
+`1.59.1` 的 `evaluate` 只接受两个参数，第三个会直接抛 `Too many arguments`。而调用处是：
 
 ```js
--                    }, { payload, token: this.token });
-+                    }, { payload, token: this.token }, { timeout: 90000 });
+} catch (_) {
+    pagePost = null;          // ← 异常在这里被吞掉
+}
+const response = pagePost && pagePost.status > 0 ? ... : await this.request.post(..., { timeout: 30000 });
 ```
 
-`checkout-api-session.js` —— 会话复核预算 15s → 45s：
+异常被吞掉 → `pagePost` 永远是 `null` → **页面内建单请求根本发不出去**，每一单都退回 `APIRequestContext`（Node 的 TLS 指纹），而那正是会返回 `unusual activity` 400 的那条路。
+
+**这是我上一版引入的回归，已撤回。** 现在这个补丁只保留真正存在的那条超时。
+
+## 保留的改动
+
+`checkout-api-session.js`：
 
 ```js
 -const SESSION_TIMEOUT_MS = 15000;
 +const SESSION_TIMEOUT_MS = 45000;
 ```
 
-## 为什么安全
+依据是隔离环境实测：`SESSION_TIMEOUT` 报错全部落在 **15.01 / 15.02 秒**，紧贴 15 秒阈值，属于「差十几毫秒被判死」。
 
-- **只放宽等待上限**，不改请求内容、不改重试策略、不改任何判定条件；
-- 真失败（HTTP 400、账号限制、套餐不符）照旧报错，只是不再把"响应慢"当成"失败"；
-- 建单超时后仍沿用原逻辑重试，付款前依然要人工确认，不会重复扣款。
+## 关于 `CHECKOUT_TIMEOUT` 的更正
 
-## 基准
+之前把 30 秒说成 `page.evaluate` 的默认超时，这个说法不成立——`1.59.1` 的 `evaluate` 没有超时参数。实测里的 32.49 / 32.68 秒来自测试脚本自己的计时，不是引擎超时。
 
-- `chatgpt.js`：`api-page-fetch` 之后的版本（`f8e7b26e…`）
-- `checkout-api-session.js`：`session-check-fallback` 之后的版本（`424a9b26…`）
+真正需要 30 秒以上等待的是**页面内建单**，它受页面侧控制，与 Playwright 的 `evaluate` 超时无关。因此这一版不再试图改它。
+
+## 验证
+
+- `checkout-api-session.js` 输入为 `session-check-fallback` 之后的版本（`424a9b26…`）
+- 全链 30 个补丁依次 apply 通过
+- 只有一处数值改动，不涉及任何其他行为

@@ -1,11 +1,7 @@
 {
   "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
-  "patchSha256": "2c44b2ce0dfadd4437c0486b8c8ba304af1d5e9e4df177644ca30f55d7b2481e",
+  "patchSha256": "f2590e4d775a775f238eadb407304f0c50325d790eea07522a67e95e247413c9",
   "files": {
-    "chatgpt.js": {
-      "original": "f8e7b26ee9a8a34c0c6d81aa8f4fa83a579fabb0",
-      "approved": "0b324b90908d1d5e6520360a1f1045903b8c88ae"
-    },
     "checkout-api-session.js": {
       "original": "424a9b26a72590f2942ef7de9db6901d70b44bc8",
       "approved": "c137bb87e532deef836525beef36c9930219116e"
