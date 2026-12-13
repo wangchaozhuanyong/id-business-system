@@ -35,6 +35,8 @@ before(async () => {
     'checkout-api-session.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
   // prepared 已含全部补丁；从链尾往前逆向，才能得到各批次的输入。
+  const sessionCookieCompletenessPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/session-cookie-completeness/upstream-session-cookie-completeness.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', sessionCookieCompletenessPatch], { cwd: beforeApproval });
   const timeoutBudgetPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/timeout-budget/upstream-timeout-budget.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', timeoutBudgetPatch], { cwd: beforeApproval });
   const sessionCheckFallbackPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/session-check-fallback/upstream-session-check-fallback.patch', import.meta.url));

@@ -1,0 +1,36 @@
+diff --git a/session-auth.js b/session-auth.js
+index dda6a63..c3ade5e 100644
+--- a/session-auth.js
++++ b/session-auth.js
+@@ -336,11 +336,30 @@ function collectCookieSpecs(sessionData, sessionJson) {
+         push('__Host-next-auth.csrf-token', csrfToken);
+     }
+ 
+-    const deviceId = String(sessionData?.deviceId || sessionData?.device_id || sessionData?.['oai-did'] || '').trim();
++    // 导入的会话 JSON 把设备指纹放在 statsigContext 里；只读顶层会让 oai-did 永远不注入。
++    const deviceId = String(
++        sessionData?.deviceId
++        || sessionData?.device_id
++        || sessionData?.['oai-did']
++        || sessionData?.statsigContext?.deviceId
++        || sessionJson?.statsigContext?.deviceId
++        || ''
++    ).trim();
+     if (deviceId && !seenNames.has('oai-did')) {
+         push('oai-did', deviceId);
+     }
+ 
++    // _account 决定 ChatGPT 解析哪个工作区；缺它时 SSR 页面会直接跳登录。
++    const accountId = String(
++        sessionData?.account?.id
++        || sessionData?.accountId
++        || sessionData?.account_id
++        || ''
++    ).trim();
++    if (accountId && !seenNames.has('_account')) {
++        push('_account', accountId);
++    }
++
+     return specs;
+ }
+ 
