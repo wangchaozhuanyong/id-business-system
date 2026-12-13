@@ -602,11 +602,6 @@ export async function applyApprovedRechargeRouting(directory) {
   const sessionCheckFallbackPath = fileURLToPath(sessionCheckFallbackPatch);
   await exec('git', [...args, '--check', sessionCheckFallbackPath], { cwd: directory });
   await exec('git', [...args, sessionCheckFallbackPath], { cwd: directory });
-  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback, apiPageFetch);
-  await verifyPatchPreimage(directory, timeoutBudget);
-  const timeoutBudgetPath = fileURLToPath(timeoutBudgetPatch);
-  await exec('git', [...args, '--check', timeoutBudgetPath], { cwd: directory });
-  await exec('git', [...args, timeoutBudgetPath], { cwd: directory });
   const proAmountDiag = await approvedProAmountDiag(proTierAmount);
   await verifyPatchPreimage(directory, proAmountDiag);
   const proAmountDiagPath = fileURLToPath(proAmountDiagPatch);
@@ -667,6 +662,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const planProbe2Path = fileURLToPath(planProbe2Patch);
   await exec('git', [...args, '--check', planProbe2Path], { cwd: directory });
   await exec('git', [...args, planProbe2Path], { cwd: directory });
+  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback, apiPageFetch);
+  await verifyPatchPreimage(directory, timeoutBudget);
+  const timeoutBudgetPath = fileURLToPath(timeoutBudgetPatch);
+  await exec('git', [...args, '--check', timeoutBudgetPath], { cwd: directory });
+  await exec('git', [...args, timeoutBudgetPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
