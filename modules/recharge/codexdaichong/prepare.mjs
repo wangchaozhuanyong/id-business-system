@@ -48,7 +48,7 @@ const sessionCookieCompletenessFiles = ['session-auth.js'];
 const SCF_EQUIVALENT_HASHES = [
   '424a9b26a72590f2942ef7de9db6901d70b44bc8', // checkout-api-session.js 回退后
   '6ff7552591da660b1cdc3b04da9ba3baa3dc259e', // 同上，普通 git apply 形态
-  'c3ade5e4f1e6356f69470132f42fc0a48e78e181', // session-auth.js cookie 补全后
+  'af9e6368dcb64251494b128b2e8cb8d51c204ded', // session-auth.js cookie 补全后
   '2f873b107006bbd99acb8d50e29ba87d3b20f80f', // 同上，普通 git apply 形态
 ];
 const proAmountDiagPatch = new URL('./pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url);

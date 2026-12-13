@@ -1,8 +1,30 @@
 diff --git a/session-auth.js b/session-auth.js
-index dda6a63..c3ade5e 100644
+index dda6a63..af9e636 100644
 --- a/session-auth.js
 +++ b/session-auth.js
-@@ -336,11 +336,30 @@ function collectCookieSpecs(sessionData, sessionJson) {
+@@ -173,11 +173,19 @@ function toPlaywrightCookie(spec) {
+ 
+     const base = { name, value, secure, httpOnly, sameSite };
+ 
+-    // __Host- / __Secure- 前缀：只能用 url，不能带 domain/path
+-    if (name.startsWith('__Host-') || name.startsWith('__Secure-')) {
++    // __Host- 前缀要求宿主独占，只能用 url 形式。
++    if (name.startsWith('__Host-')) {
+         return { ...base, url: CHATGPT_COOKIE_URL };
+     }
+ 
++    // __Secure- 只要求 secure，不要求宿主独占。
++    // 用宿主独占的 url 形式写 session-token 分块时，站点重写会另建一份 .chatgpt.com 的分块，
++    // 同名 cookie 两套并存，服务端拼出的 token 是坏的，页面随即跳登录。这里改用域形式，
++    // 让站点重写覆盖同一份。
++    if (name.startsWith('__Secure-')) {
++        return { ...base, domain: '.chatgpt.com', path: '/' };
++    }
++
+     const hostOnly = spec.hostOnly === true;
+     const rawDomain = String(spec.domain || 'chatgpt.com').trim().toLowerCase() || 'chatgpt.com';
+     const bareDomain = rawDomain.replace(/^\./, '');
+@@ -336,11 +344,30 @@ function collectCookieSpecs(sessionData, sessionJson) {
          push('__Host-next-auth.csrf-token', csrfToken);
      }
  
