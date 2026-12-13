@@ -1,10 +1,10 @@
 {
   "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
-  "patchSha256": "3683cda03a36498926a81b531ccd2c68df465e35ecbdf7967783d235064ead10",
+  "patchSha256": "55d02c8001b0569dd483a1c5bbe5c6add6f6cae8ba4cdd697b11ee45aa3e43d9",
   "files": {
     "session-auth.js": {
       "original": "dda6a636766a5e8b060e5d737a6cb115ca650e33",
-      "approved": "c3ade5e4f1e6356f69470132f42fc0a48e78e181"
+      "approved": "af9e6368dcb64251494b128b2e8cb8d51c204ded"
     }
   }
 }
