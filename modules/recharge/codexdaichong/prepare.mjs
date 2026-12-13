@@ -873,7 +873,7 @@ export async function verifyCodexdaichongSource(directory) {
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');
     // 会话校验回退补丁在部分 git 版本下会产生与 manifest 记录的略有差异的字节，
     // 这里同时接受 manifest 的 approved 与 apply 后实测的等价形态。
-    const accepted = scfFile ? [scfFile.approved, ...SCF_EQUIVALENT_HASHES] : [chainedFinal];
+    const accepted = [chainedFinal, ...SCF_EQUIVALENT_HASHES];
     if (!accepted.includes(actual)) throw new Error('原版充值文件被改写：' + name + ' (' + actual.slice(0, 12) + ')');
     files++;
   }
