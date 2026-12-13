@@ -40,7 +40,7 @@ const cardToggleFiles = ['server.js'];
 const sessionCheckFallbackPatch = new URL('./session-check-fallback/upstream-session-check-fallback.patch', import.meta.url);
 const sessionCheckFallbackFiles = ['checkout-api-session.js'];
 const timeoutBudgetPatch = new URL('./timeout-budget/upstream-timeout-budget.patch', import.meta.url);
-const timeoutBudgetFiles = ['chatgpt.js', 'checkout-api-session.js'];
+const timeoutBudgetFiles = ['checkout-api-session.js'];
 const sessionCookieCompletenessPatch = new URL('./session-cookie-completeness/upstream-session-cookie-completeness.patch', import.meta.url);
 const sessionCookieCompletenessFiles = ['session-auth.js'];
 // git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
@@ -95,15 +95,14 @@ async function approvedSessionCookieCompleteness(sessionTiming) {
     throw new Error('会话 cookie 补丁与审查清单不符');
   return manifest;
 }
-async function approvedTimeoutBudget(sessionCheckFallback, apiPageFetch) {
+async function approvedTimeoutBudget(sessionCheckFallback) {
   const manifest = JSON.parse(await readFile(new URL('./timeout-budget/manifest.json', import.meta.url), 'utf8'));
   const patch = await readFile(timeoutBudgetPatch);
   const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
   if (manifest.revision !== CODEXDAICHONG_REVISION ||
       JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(timeoutBudgetFiles) ||
       JSON.stringify(names) !== JSON.stringify(timeoutBudgetFiles) ||
-      // chatgpt.js 接在页面内建单之后，会话文件接在会话回退之后。
-      manifest.files['chatgpt.js'].original !== apiPageFetch.files['chatgpt.js'].approved ||
+      // 会话复核预算接在会话回退之后。
       manifest.files['checkout-api-session.js'].original !== sessionCheckFallback.files['checkout-api-session.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('超时预算补丁与审查清单不符');
@@ -683,7 +682,7 @@ export async function applyApprovedRechargeRouting(directory) {
   const planProbe2Path = fileURLToPath(planProbe2Patch);
   await exec('git', [...args, '--check', planProbe2Path], { cwd: directory });
   await exec('git', [...args, planProbe2Path], { cwd: directory });
-  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback, apiPageFetch);
+  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback);
   await verifyPatchPreimage(directory, timeoutBudget);
   const timeoutBudgetPath = fileURLToPath(timeoutBudgetPatch);
   await exec('git', [...args, '--check', timeoutBudgetPath], { cwd: directory });
@@ -762,7 +761,7 @@ export async function verifyCodexdaichongSource(directory) {
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const cardToggle = await approvedCardToggle(autoCancel);
   const sessionCheckFallback = await approvedSessionCheckFallback();
-  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback, apiPageFetch);
+  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback);
   const sessionCookieCompleteness = await approvedSessionCookieCompleteness(sessionTiming);
   const sccFile = sessionCookieCompleteness.files;
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {

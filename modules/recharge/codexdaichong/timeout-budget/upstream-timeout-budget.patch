@@ -1,16 +1,3 @@
-diff --git a/chatgpt.js b/chatgpt.js
-index f8e7b26..0b324b9 100644
---- a/chatgpt.js
-+++ b/chatgpt.js
-@@ -223,7 +223,7 @@ class ChatGPTService {
-                         } catch (error) {
-                             return { status: 0, body: String((error && error.message) || error) };
-                         }
--                    }, { payload, token: this.token });
-+                    }, { payload, token: this.token }, { timeout: 90000 });
-                 } catch (_) {
-                     pagePost = null;
-                 }
 diff --git a/checkout-api-session.js b/checkout-api-session.js
 index 424a9b2..c137bb8 100644
 --- a/checkout-api-session.js
