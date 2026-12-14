@@ -14,17 +14,18 @@
       escape(id) + '"' + (busy.has(id) ? ' disabled' : '') + '>' + escape(label) + '</button>';
   }
   function speak(text) {
-    if (document.hidden || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
+    // 后台标签页也要播报：页面不可见时静音会直接漏看确认提醒。
+    if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
     const phrase = new SpeechSynthesisUtterance(text);
     phrase.lang = 'zh-CN';
     window.speechSynthesis.speak(phrase);
   }
   async function announce(items) {
     const fresh = items.filter(row => !seen.has(row.id) && row.expires > Date.now());
-    if (!fresh.length || document.hidden) return;
+    if (!fresh.length) return;
     for (const row of fresh) seen.add(row.id);
     const say = () => {
-      if (!permitted() || document.hidden) return;
+      if (!permitted()) return;
       let count = fresh.length;
       // Only opaque reminder IDs are shared for deduplication across tabs.
       try {

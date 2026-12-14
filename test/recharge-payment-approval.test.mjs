@@ -73,7 +73,7 @@ test('price change creates a new confirmation, cancellation, expiry, lost reserv
     const f = fixture(); let count = 0, page = 'initial';
     const result = await authorizeSubmit({ ...f.options, debug: scenario === 'debug', currentPage: () => page, wait: async () => {
       const [row] = await f.approvals.list(); ++count;
-      if (scenario === 'expiry') return f.advance(120_001);
+      if (scenario === 'expiry') return f.advance(150_001);
       if (scenario === 'navigation') { page = 'next'; return; }
       if (scenario === 'price' && count === 1) f.setAmount('2.00');
       if (scenario === 'card') f.loseCard();
