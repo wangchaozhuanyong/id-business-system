@@ -197,7 +197,7 @@ test('员工从本人客户进入核心录单分组，草稿按客户和产品�
   await email.fill('draft-a@example.test');
   await product.selectOption('Grok');
   assert.equal(await email.inputValue(), '');
-  assert.deepEqual(await form.getByLabel('支付方式').locator('option').allTextContents(), ['银行卡']);
+  assert.deepEqual(await form.getByLabel('支付方式').locator('option').allTextContents(), ['银行卡', '外部采购']);
   await product.selectOption('GPT');
   assert.equal(await email.inputValue(), 'draft-a@example.test');
   await back.click();

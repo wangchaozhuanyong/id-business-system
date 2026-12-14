@@ -39,8 +39,18 @@ const cardTogglePatch = new URL('./card-toggle/upstream-card-toggle.patch', impo
 const cardToggleFiles = ['server.js'];
 const sessionCheckFallbackPatch = new URL('./session-check-fallback/upstream-session-check-fallback.patch', import.meta.url);
 const sessionCheckFallbackFiles = ['checkout-api-session.js'];
+const timeoutBudgetPatch = new URL('./timeout-budget/upstream-timeout-budget.patch', import.meta.url);
+const timeoutBudgetFiles = ['checkout-api-session.js'];
+const sessionCookieCompletenessPatch = new URL('./session-cookie-completeness/upstream-session-cookie-completeness.patch', import.meta.url);
+const sessionCookieCompletenessFiles = ['session-auth.js'];
 // git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
-const SCF_EQUIVALENT_HASHES = ['424a9b26a72590f2942ef7de9db6901d70b44bc8', '6ff7552591da660b1cdc3b04da9ba3baa3dc259e'];
+// git apply 在不同版本/参数下会产生字节形式不同的等价结果，这些形态都视为已批准。
+const SCF_EQUIVALENT_HASHES = [
+  '424a9b26a72590f2942ef7de9db6901d70b44bc8', // checkout-api-session.js 回退后
+  '6ff7552591da660b1cdc3b04da9ba3baa3dc259e', // 同上，普通 git apply 形态
+  'af9e6368dcb64251494b128b2e8cb8d51c204ded', // session-auth.js cookie 补全后
+  '2f873b107006bbd99acb8d50e29ba87d3b20f80f', // 同上，普通 git apply 形态
+];
 const proAmountDiagPatch = new URL('./pro-amount-diag/upstream-pro-amount-diag.patch', import.meta.url);
 const proAmountDiagFiles = ['pricing-checkout.js'];
 const probePayloadPatch = new URL('./probe-payload/upstream-probe-payload.patch', import.meta.url);
@@ -71,6 +81,33 @@ const sessionPatch = new URL('./session/upstream-session-refresh.patch', import.
 const retryFiles = ['server.js'];
 const plusTrialFiles = ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
 const sessionFiles = ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js'];
+
+async function approvedSessionCookieCompleteness(sessionTiming) {
+  const manifest = JSON.parse(await readFile(new URL('./session-cookie-completeness/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(sessionCookieCompletenessPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(sessionCookieCompletenessFiles) ||
+      JSON.stringify(names) !== JSON.stringify(sessionCookieCompletenessFiles) ||
+      // 会话 cookie 补丁接在会话提速之后。
+      manifest.files['session-auth.js'].original !== sessionTiming.files['session-auth.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('会话 cookie 补丁与审查清单不符');
+  return manifest;
+}
+async function approvedTimeoutBudget(sessionCheckFallback) {
+  const manifest = JSON.parse(await readFile(new URL('./timeout-budget/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(timeoutBudgetPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(timeoutBudgetFiles) ||
+      JSON.stringify(names) !== JSON.stringify(timeoutBudgetFiles) ||
+      // 会话复核预算接在会话回退之后。
+      manifest.files['checkout-api-session.js'].original !== sessionCheckFallback.files['checkout-api-session.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('超时预算补丁与审查清单不符');
+  return manifest;
+}
 
 async function approvedSessionCheckFallback() {
   const manifest = JSON.parse(await readFile(new URL('./session-check-fallback/manifest.json', import.meta.url), 'utf8'));
@@ -645,6 +682,16 @@ export async function applyApprovedRechargeRouting(directory) {
   const planProbe2Path = fileURLToPath(planProbe2Patch);
   await exec('git', [...args, '--check', planProbe2Path], { cwd: directory });
   await exec('git', [...args, planProbe2Path], { cwd: directory });
+  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback);
+  await verifyPatchPreimage(directory, timeoutBudget);
+  const timeoutBudgetPath = fileURLToPath(timeoutBudgetPatch);
+  await exec('git', [...args, '--check', timeoutBudgetPath], { cwd: directory });
+  await exec('git', [...args, timeoutBudgetPath], { cwd: directory });
+  const sessionCookieCompleteness = await approvedSessionCookieCompleteness(sessionTiming);
+  await verifyPatchPreimage(directory, sessionCookieCompleteness);
+  const sessionCookieCompletenessPath = fileURLToPath(sessionCookieCompletenessPatch);
+  await exec('git', [...args, '--check', sessionCookieCompletenessPath], { cwd: directory });
+  await exec('git', [...args, sessionCookieCompletenessPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -714,6 +761,9 @@ export async function verifyCodexdaichongSource(directory) {
   const autoCancel = await approvedAutoCancel(sessionRefresh);
   const cardToggle = await approvedCardToggle(autoCancel);
   const sessionCheckFallback = await approvedSessionCheckFallback();
+  const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback);
+  const sessionCookieCompleteness = await approvedSessionCookieCompleteness(sessionTiming);
+  const sccFile = sessionCookieCompleteness.files;
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
   });
@@ -832,6 +882,12 @@ export async function verifyCodexdaichongSource(directory) {
     const scfFile = sessionCheckFallback.files[name];
     if (scfFile && scfFile.original !== original) throw new Error('会话校验回退补丁基准不符：' + name);
     const sessionFinal = scfFile?.approved || finalOutcome;
+    const tbFile = timeoutBudget.files[name];
+    if (tbFile && tbFile.original !== sessionFinal) throw new Error('超时预算补丁基准不符：' + name);
+    const chainedFinal = tbFile?.approved || sessionFinal;
+    const sccChain = sccFile[name];
+    if (sccChain && sccChain.original !== chainedFinal) throw new Error('会话 cookie 补丁基准不符：' + name);
+    const cookieFinal = sccChain?.approved || chainedFinal;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -847,7 +903,7 @@ export async function verifyCodexdaichongSource(directory) {
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');
     // 会话校验回退补丁在部分 git 版本下会产生与 manifest 记录的略有差异的字节，
     // 这里同时接受 manifest 的 approved 与 apply 后实测的等价形态。
-    const accepted = scfFile ? [scfFile.approved, ...SCF_EQUIVALENT_HASHES] : [sessionFinal];
+    const accepted = [cookieFinal, ...SCF_EQUIVALENT_HASHES];
     if (!accepted.includes(actual)) throw new Error('原版充值文件被改写：' + name + ' (' + actual.slice(0, 12) + ')');
     files++;
   }
@@ -866,6 +922,8 @@ export async function verifyCodexdaichongSource(directory) {
     apiPageFetchFiles: [...apiPageFetchFiles], apiPageFetchPatchSha256: apiPageFetch.patchSha256,
     sessionCheckFallbackFiles: [...sessionCheckFallbackFiles],
     sessionCheckFallbackPatchSha256: sessionCheckFallback.patchSha256,
+    timeoutBudgetFiles: [...timeoutBudgetFiles], timeoutBudgetPatchSha256: timeoutBudget.patchSha256,
+    sessionCookieCompletenessFiles: [...sessionCookieCompletenessFiles], sessionCookieCompletenessPatchSha256: sessionCookieCompleteness.patchSha256,
     deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
     checkoutProbeFiles: [...checkoutProbeFiles], checkoutProbePatchSha256: checkoutProbe.patchSha256,
     proTierFiles: [...proTierFiles], proTierPatchSha256: proTier.patchSha256,

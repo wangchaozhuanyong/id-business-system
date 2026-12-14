@@ -114,6 +114,14 @@ function addOrder(store, snapshot, body, actor, operation) {
     fail(400, '请填写开通和到期时间');
   if (!orderPaymentChoices(product, plan).includes(body.payment)) fail(400, '请选择与套餐相符的实际付款方式');
   if (body.payment === '苹果内购' && paidCurrency !== 'USD') fail(400, '苹果内购的实际代付币种请选择 USD');
+  let supplierFields = {};
+  if (body.payment === '外部采购') {
+    const supplierId = clean(body.supplierId, 64);
+    const matched = (store.load('settings')?.data?.suppliers || []).find(item => item.id === supplierId && item.active);
+    if (!matched) fail(400, '请选择当前启用的供应商');
+    if (!clean(body.notes, 2000)) fail(400, '外部采购订单必须在备注中填写采购资料');
+    supplierFields = { supplierId: matched.id, supplierName: matched.name, notes: clean(body.notes, 2000) };
+  }
   const id = 'order-' + randomUUID();
   const at = new Date().toISOString();
   const row = { id, product, plan, ...account,
@@ -121,6 +129,7 @@ function addOrder(store, snapshot, body, actor, operation) {
     accountSource: '客户自有', source: '管理员手工', ownerId: actor.id, version: 1, start, expiry,
     payment: body.payment, paidAmount, paidCurrency, saleAmount, saleCurrency, createdAt: at, updatedAt: at,
     paidConfirmed: true, receiptConfirmed: true, entitlementStatus: 'active', costBasis: 'standard',
+    ...supplierFields,
     ...(product === 'Gemini' && { loginMethod: 'google' }),
     ...(account.xHandle && { xLinkState: 'unknown' }) };
   if (personalProduct(product)) row.subscriptionSeries = subscriptionSeries(row);

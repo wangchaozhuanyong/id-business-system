@@ -124,7 +124,7 @@ export function financeCommerce(snapshot, cardNumberFor = () => '') {
         'actualCostCurrency', 'appleRecoverableCostAmount', 'emailCostAmount', 'emailCostCurrency',
         'externalApplePayment', 'taskId', 'customerSource', 'billingCountry', 'appleStoreRegion', 'cardUsedAt',
         'loginMethod', 'subscriptionSeries', 'previousSubscriptionOrderId', 'billingChannel', 'cardTypeName',
-        'cardTypeId', 'proMaterialMode', 'kyc', 'proRenewalSourceId', 'claudeRenewalId']),
+        'cardTypeId', 'proMaterialMode', 'supplierId', 'supplierName', 'kyc', 'proRenewalSourceId', 'claudeRenewalId']),
       paymentId: row.payment === '银行卡' ? financeCardSuffix(row) : row.paymentId,
       bankCardNumber: cardNumberFor(row),
       ...Object.fromEntries(['refunds', 'bankReturns', 'financialEvidence'].map(key =>
@@ -135,7 +135,7 @@ export function financeCommerce(snapshot, cardNumberFor = () => '') {
           /pass|token|secret|credential|cvc|serial|card.?number|session/i.test(field) ? undefined : value))])),
       corrections: (Array.isArray(row.corrections) ? row.corrections : []).filter(item => item?.previous)
         .map(item => ({ kind: item.kind, previous: { ...pick(item.previous, ['cardId', 'paidConfirmed', 'payment',
-          'paidAmount', 'paidCurrency', 'cardTypeId', 'cardTypeName', 'proMaterialMode']),
+          'paidAmount', 'paidCurrency', 'cardTypeId', 'cardTypeName', 'proMaterialMode', 'supplierId', 'supplierName']),
           ...(item.previous.payment === '银行卡' && { paymentId: financeCardSuffix(item.previous) }) } }))
     })),
     customers: customers.map(row => pick(row, customerFields)),
