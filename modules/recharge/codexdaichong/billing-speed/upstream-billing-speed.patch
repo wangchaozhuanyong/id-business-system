@@ -1,5 +1,5 @@
 diff --git a/stripe-payment.js b/stripe-payment.js
-index 8da7b03..a279880 100644
+index 8da7b03..739e8b3 100644
 --- a/stripe-payment.js
 +++ b/stripe-payment.js
 @@ -360,7 +360,7 @@ async function blurActiveBillingField(page) {
@@ -89,15 +89,6 @@ index 8da7b03..a279880 100644
  
      return filled;
  }
-@@ -1737,7 +1744,7 @@ async function fillBillingControl(page, labelPatterns, value, logLabel) {
-     }
- }
- 
--const BILLING_REGION_WAIT_MS = 6000;
-+const BILLING_REGION_WAIT_MS = 3000;
- const BILLING_COUNTRY_ALIASES = ['United States', '美国', 'US'];
- const BILLING_REGION_NAMES = {
-     country: /^(?:billing )?country(?:\s*(?:or|\/)\s*region)?$|^(?:国家|国家(?:或|\/)地区)$/,
 @@ -1911,7 +1918,7 @@ async function readBillingRegionStatus(page, address) {
  
  async function locateOpenAiBillingHeading(page) {

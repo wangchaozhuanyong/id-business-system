@@ -40,7 +40,7 @@
 
 | 位置 | 原值 | 新值 |
 |---|---|---|
-| `BILLING_REGION_WAIT_MS` | 6000 | 3000 |
+| `BILLING_REGION_WAIT_MS` | 6000 | 6000（保持，2026-12-14 实测压到 3s 会报缺失 state，已回退） |
 | `locateOpenAiBillingHeading` / `getBillingInputsBelowHeading` 标题等待 | 10000 | 3000 |
 | `fillFirstVisibleSelector` 单字段 | 2500 | 1500 |
 | `waitForCheckoutTaxRecalculation` 默认 | 18000 | 8000 |

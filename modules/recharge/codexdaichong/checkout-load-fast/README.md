@@ -58,4 +58,4 @@ const captchaResult = await clearHumanVerification(page, { requireCheckoutReady:
 ## 基准
 
 `chatgpt.js` 输入为 `api-page-fetch` 之后的版本（`f8e7b26e…`）；
-`stripe-payment.js` 输入为 `billing-speed` 之后的版本（`a279880e…`）。
+`stripe-payment.js` 输入为 `billing-speed` 之后的版本（`739e8b34…`）。

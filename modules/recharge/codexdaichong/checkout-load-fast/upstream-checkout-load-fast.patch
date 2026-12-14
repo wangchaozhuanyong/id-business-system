@@ -13,7 +13,7 @@ index f8e7b26..1c4f268 100644
          const { hasVisibleLoginChrome, isCheckoutLoginGate, buildSessionNotLoggedInError } = require('./auth-page-detect');
          if (await isCheckoutLoginGate(page) || await hasVisibleLoginChrome(page)) {
 diff --git a/stripe-payment.js b/stripe-payment.js
-index a279880..5466594 100644
+index 739e8b3..954bb33 100644
 --- a/stripe-payment.js
 +++ b/stripe-payment.js
 @@ -14,6 +14,7 @@ const fs = require('fs');
