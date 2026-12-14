@@ -1,0 +1,50 @@
+diff --git a/chatgpt.js b/chatgpt.js
+index f8e7b26..1c4f268 100644
+--- a/chatgpt.js
++++ b/chatgpt.js
+@@ -484,8 +484,7 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+     const openedAt = Date.now();
+     try {
+         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
+-        await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
+-        await page.waitForTimeout(2000);
++        // 表单就绪由下面的 clearHumanVerification 轮询确认；不再等 networkidle 与固定 2 秒。
+ 
+         const { hasVisibleLoginChrome, isCheckoutLoginGate, buildSessionNotLoggedInError } = require('./auth-page-detect');
+         if (await isCheckoutLoginGate(page) || await hasVisibleLoginChrome(page)) {
+diff --git a/stripe-payment.js b/stripe-payment.js
+index a279880..5466594 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -14,6 +14,7 @@ const fs = require('fs');
+ const path = require('path');
+ const {
+     isHumanVerificationVisible,
++    isCheckoutPaymentReady,
+     clearHumanVerification,
+     buildCaptchaRequiredError,
+     hasCheckoutCaptchaOverlayText,
+@@ -531,13 +532,16 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+             }
+         } else {
+         console.log('[Stripe] Step 0: 等待 Checkout 支付页就绪...');
+-        const captchaClear = await clearHumanVerification(page, {
+-            phase: 'pre-fill-card',
+-            maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 90000),
+-            maxBypassRounds: 3,
+-            requireCheckoutReady: true,
+-            checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 20000)
+-        });
++        // 结账页刚由 openApiCheckout 验过支付表单与登录门；已就绪时不再重复清一轮验证。
++        const captchaClear = await isCheckoutPaymentReady(page).catch(() => false)
++            ? { cleared: true, skipped: true, via: 'already-ready' }
++            : await clearHumanVerification(page, {
++                phase: 'pre-fill-card',
++                maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 90000),
++                maxBypassRounds: 3,
++                requireCheckoutReady: true,
++                checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 20000)
++            });
+         if (!captchaClear.cleared) {
+             const screenshotPath = await saveDebugScreenshot(page, captchaClear.checkoutNotReady ? 'checkout_not_ready' : 'captcha_before_card_fill');
+             if (captchaClear.checkoutNotReady) {

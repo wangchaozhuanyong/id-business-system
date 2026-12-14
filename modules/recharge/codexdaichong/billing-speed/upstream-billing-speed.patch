@@ -1,0 +1,118 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 8da7b03..a279880 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -360,7 +360,7 @@ async function blurActiveBillingField(page) {
+ async function waitForCheckoutTaxRecalculation(page, options = {}) {
+     const {
+         baselineAmount = null,
+-        maxWaitMs = 18000,
++        maxWaitMs = 8000,
+         pollMs = 700,
+     } = options;
+ 
+@@ -421,7 +421,7 @@ async function ensureCheckoutTaxFreeAmount(page, address, baselineAmount) {
+         '邮编'
+     );
+     await blurActiveBillingField(page);
+-    const retry = await waitForCheckoutTaxRecalculation(page, { baselineAmount, maxWaitMs: 15000 });
++    const retry = await waitForCheckoutTaxRecalculation(page, { baselineAmount, maxWaitMs: 8000 });
+     if (retry.ok && retry.due?.amount <= taxFreeMax) {
+         const region = await readBillingRegionStatus(page, address);
+         if (region.country && region.state) return retry;
+@@ -536,7 +536,7 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+             maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 90000),
+             maxBypassRounds: 3,
+             requireCheckoutReady: true,
+-            checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 45000)
++            checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 20000)
+         });
+         if (!captchaClear.cleared) {
+             const screenshotPath = await saveDebugScreenshot(page, captchaClear.checkoutNotReady ? 'checkout_not_ready' : 'captcha_before_card_fill');
+@@ -1379,7 +1379,7 @@ async function focusOpenAiBillingSection(page) {
+ 
+ async function getBillingInputsBelowHeading(page) {
+     const heading = page.getByText(/^Billing address$|^账单地址$/i).first();
+-    await heading.waitFor({ state: 'visible', timeout: 10000 });
++    await heading.waitFor({ state: 'visible', timeout: 3000 });
+     const headingBox = await heading.boundingBox().catch(() => null);
+     const minY = headingBox ? headingBox.y - 6 : 0;
+ 
+@@ -1548,14 +1548,9 @@ async function selectBillingComboboxItem(page, item, optionLabels, logLabel) {
+ 
+ async function fillOpenAiBillingDirect(page, address, fullName) {
+     const filled = { name: false, line1: false, city: false, postal: false };
+-    const directWait = 2500;
+-    filled.postal = await fillFirstVisibleSelector(
+-        page,
+-        OPENAI_BILLING_FIELD_SELECTORS.postal,
+-        address.postal_code,
+-        '邮编',
+-        directWait
+-    );
++    const filledAt = Date.now();
++    const directWait = 1500;
++    // 街道先填：先填邮编再填街道，Stripe 的地址联想/重算会把邮编冲掉。
+     filled.line1 = await fillBillingLine1Strict(page, address.line1);
+     if (!filled.line1) {
+         filled.line1 = await fillFirstVisibleSelector(
+@@ -1566,6 +1561,10 @@ async function fillOpenAiBillingDirect(page, address, fullName) {
+             directWait
+         );
+     }
++    if (filled.line1) {
++        await dismissAddressAutocomplete(page);
++        await page.waitForTimeout(400);
++    }
+     filled.city = await fillFirstVisibleSelector(
+         page,
+         OPENAI_BILLING_FIELD_SELECTORS.city,
+@@ -1573,6 +1572,13 @@ async function fillOpenAiBillingDirect(page, address, fullName) {
+         '城市',
+         directWait
+     );
++    filled.postal = await fillFirstVisibleSelector(
++        page,
++        OPENAI_BILLING_FIELD_SELECTORS.postal,
++        address.postal_code,
++        '邮编',
++        directWait
++    );
+     filled.name = await fillFirstVisibleSelector(
+         page,
+         OPENAI_BILLING_FIELD_SELECTORS.name,
+@@ -1580,6 +1586,7 @@ async function fillOpenAiBillingDirect(page, address, fullName) {
+         '账单全名',
+         directWait
+     );
++    console.log(`  [Timing] 账单字段填写 ${Date.now() - filledAt}ms`);
+ 
+     return filled;
+ }
+@@ -1737,7 +1744,7 @@ async function fillBillingControl(page, labelPatterns, value, logLabel) {
+     }
+ }
+ 
+-const BILLING_REGION_WAIT_MS = 6000;
++const BILLING_REGION_WAIT_MS = 3000;
+ const BILLING_COUNTRY_ALIASES = ['United States', '美国', 'US'];
+ const BILLING_REGION_NAMES = {
+     country: /^(?:billing )?country(?:\s*(?:or|\/)\s*region)?$|^(?:国家|国家(?:或|\/)地区)$/,
+@@ -1911,7 +1918,7 @@ async function readBillingRegionStatus(page, address) {
+ 
+ async function locateOpenAiBillingHeading(page) {
+     const heading = page.getByText(/^Billing address$|^账单地址$/i).first();
+-    await heading.waitFor({ state: 'visible', timeout: 10000 });
++    await heading.waitFor({ state: 'visible', timeout: 3000 });
+     await heading.scrollIntoViewIfNeeded();
+     return heading;
+ }
+@@ -2563,7 +2570,7 @@ async function clickCheckoutSubmitButton(page, approvalCard) {
+         }
+     };
+ 
+-    const waitForSubmitEnabled = async (target, label, timeoutMs = 15000) => {
++    const waitForSubmitEnabled = async (target, label, timeoutMs = 5000) => {
+         const readAriaDisabled = async () => {
+             if (typeof target.getAttribute !== 'function') return null;
+             try { return await target.getAttribute('aria-disabled'); } catch (_) { return null; }
