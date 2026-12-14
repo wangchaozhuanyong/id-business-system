@@ -45,6 +45,8 @@ const sessionCookieCompletenessPatch = new URL('./session-cookie-completeness/up
 const sessionCookieCompletenessFiles = ['session-auth.js'];
 const billingSpeedPatch = new URL('./billing-speed/upstream-billing-speed.patch', import.meta.url);
 const billingSpeedFiles = ['stripe-payment.js'];
+const checkoutLoadFastPatch = new URL('./checkout-load-fast/upstream-checkout-load-fast.patch', import.meta.url);
+const checkoutLoadFastFiles = ['chatgpt.js', 'stripe-payment.js'];
 // git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
 // git apply 在不同版本/参数下会产生字节形式不同的等价结果，这些形态都视为已批准。
 const SCF_EQUIVALENT_HASHES = [
@@ -95,6 +97,20 @@ async function approvedBillingSpeed(addrPick) {
       manifest.files['stripe-payment.js'].original !== addrPick.files['stripe-payment.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('账单地址提速补丁与审查清单不符');
+  return manifest;
+}
+async function approvedCheckoutLoadFast(billingSpeed, apiPageFetch) {
+  const manifest = JSON.parse(await readFile(new URL('./checkout-load-fast/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(checkoutLoadFastPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(checkoutLoadFastFiles) ||
+      JSON.stringify(names) !== JSON.stringify(checkoutLoadFastFiles) ||
+      // 结账页加载提速接在账单地址提速之后；chatgpt.js 自页面内建单补丁后未再改动。
+      manifest.files['stripe-payment.js'].original !== billingSpeed.files['stripe-payment.js'].approved ||
+      manifest.files['chatgpt.js'].original !== apiPageFetch.files['chatgpt.js'].approved ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('结账页加载提速补丁与审查清单不符');
   return manifest;
 }
 async function approvedSessionCookieCompleteness(sessionTiming) {
@@ -712,6 +728,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const billingSpeedPath = fileURLToPath(billingSpeedPatch);
   await exec('git', [...args, '--check', billingSpeedPath], { cwd: directory });
   await exec('git', [...args, billingSpeedPath], { cwd: directory });
+  const checkoutLoadFast = await approvedCheckoutLoadFast(billingSpeed, apiPageFetch);
+  await verifyPatchPreimage(directory, checkoutLoadFast);
+  const checkoutLoadFastPath = fileURLToPath(checkoutLoadFastPatch);
+  await exec('git', [...args, '--check', checkoutLoadFastPath], { cwd: directory });
+  await exec('git', [...args, checkoutLoadFastPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -784,6 +805,7 @@ export async function verifyCodexdaichongSource(directory) {
   const timeoutBudget = await approvedTimeoutBudget(sessionCheckFallback);
   const sessionCookieCompleteness = await approvedSessionCookieCompleteness(sessionTiming);
   const billingSpeed = await approvedBillingSpeed(addrPick);
+  const checkoutLoadFast = await approvedCheckoutLoadFast(billingSpeed, apiPageFetch);
   const sccFile = sessionCookieCompleteness.files;
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -912,6 +934,9 @@ export async function verifyCodexdaichongSource(directory) {
     const bsFile = billingSpeed.files[name];
     if (bsFile && bsFile.original !== cookieFinal) throw new Error('账单地址提速补丁基准不符：' + name);
     const speedFinal = bsFile?.approved || cookieFinal;
+    const clfFile = checkoutLoadFast.files[name];
+    if (clfFile && clfFile.original !== speedFinal) throw new Error('结账页加载提速补丁基准不符：' + name);
+    const loadFastFinal = clfFile?.approved || speedFinal;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -927,7 +952,7 @@ export async function verifyCodexdaichongSource(directory) {
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');
     // 会话校验回退补丁在部分 git 版本下会产生与 manifest 记录的略有差异的字节，
     // 这里同时接受 manifest 的 approved 与 apply 后实测的等价形态。
-    const accepted = [speedFinal, ...SCF_EQUIVALENT_HASHES];
+    const accepted = [loadFastFinal, ...SCF_EQUIVALENT_HASHES];
     if (!accepted.includes(actual)) throw new Error('原版充值文件被改写：' + name + ' (' + actual.slice(0, 12) + ')');
     files++;
   }
@@ -949,6 +974,7 @@ export async function verifyCodexdaichongSource(directory) {
     timeoutBudgetFiles: [...timeoutBudgetFiles], timeoutBudgetPatchSha256: timeoutBudget.patchSha256,
     sessionCookieCompletenessFiles: [...sessionCookieCompletenessFiles], sessionCookieCompletenessPatchSha256: sessionCookieCompleteness.patchSha256,
     billingSpeedFiles: [...billingSpeedFiles], billingSpeedPatchSha256: billingSpeed.patchSha256,
+    checkoutLoadFastFiles: [...checkoutLoadFastFiles], checkoutLoadFastPatchSha256: checkoutLoadFast.patchSha256,
     deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
     checkoutProbeFiles: [...checkoutProbeFiles], checkoutProbePatchSha256: checkoutProbe.patchSha256,
     proTierFiles: [...proTierFiles], proTierPatchSha256: proTier.patchSha256,
