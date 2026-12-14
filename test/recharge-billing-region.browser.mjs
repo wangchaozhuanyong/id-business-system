@@ -5,7 +5,11 @@ import { after, before, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { chromium } from 'playwright';
 
-const file = process.argv[2] || new URL('../.runtime/codexdaichong/stripe-payment.js', import.meta.url);
+// check-ui-contract 会把多个测试文件一起传给 node --test，此时 argv[2] 是另一个测试文件。
+// 只认显式的 stripe-payment.js 路径或环境变量，其余情况用 prepare 的默认产物。
+const override = process.argv.slice(2).find(name => name.endsWith('stripe-payment.js'));
+const file = process.env.ID_CODEXDAICHONG_STRIPE_FILE || override
+  || new URL('../.runtime/codexdaichong/stripe-payment.js', import.meta.url);
 const source = await readFile(file, 'utf8');
 function section(first, next) {
   const start = source.indexOf(first);
