@@ -356,6 +356,7 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "test/recharge-proxy-import.browser.mjs",
     "test/staff-workspaces.test.mjs",
     "test/tab-navigation.browser.mjs",
+    "test/recharge-billing-region.browser.mjs",
 }
 PROXY_TYPE_CORE_SCOPE = {
     PROXY_TYPE_CATALOG, "deploy/recharge-core/canary.py", "deploy/recharge-core/card-plans-canary.mjs",
