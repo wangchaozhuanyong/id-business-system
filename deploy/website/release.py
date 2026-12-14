@@ -324,6 +324,7 @@ NATIVE_CORE_SCOPE = NATIVE_PATCH_FILES | PLUS_TRIAL_SCOPE | {
     "modules/recharge/codexdaichong/card-toggle/manifest.json",
     "modules/recharge/codexdaichong/card-toggle/upstream-card-toggle.patch",
     "deploy/website/route_probe.py",
+    "deploy/website/recharge_idle_report.py",
     ".github/workflows/production-route-diag.yml",
     "deploy/website/proxy-pool-layout-20261210.json",
     "deploy/website/proxy-pool-batch-session-20261210.json",
