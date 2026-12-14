@@ -22,6 +22,7 @@ const browsers = ['date-filter', 'search-input', 'ui-idle-contract', 'change-syn
   'order-customer-suggestions', 'contact-recovery', 'operation-recovery',
   'mobile-navigation-layout', 'mobile-viewport', 'tab-navigation', 'list-filter-toolbar', 'order-price-shortcuts', 'inventory-workspace', 'design-list-boundaries', 'global-pagination', 'business-lists', 'site-visual-v2-border',
   'recharge-layout-transitions', 'recharge-payment-approval', 'recharge-cell-overflow', 'recharge-server-diagnostic', 'recharge-partner',
+  'recharge-billing-region',
   'recharge-invoice-subscription', 'recharge-renewal-management', 'mailbox-updates', 'initial-loading-layout', 'workbench-cloud-hold', 'manual-recharge-workbench', 'manual-renewal-layout', 'manual-renewal-registration'];
 const groups = [
   ['unit', ['--test', ...frontend, ...units.map(name => `test/${name}.test.mjs`)]],
