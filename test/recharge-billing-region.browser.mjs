@@ -1,15 +1,33 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { after, before, test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { prepareCodexdaichong } from '../modules/recharge/codexdaichong/prepare.mjs';
 
-// check-ui-contract 会把多个测试文件一起传给 node --test，此时 argv[2] 是另一个测试文件。
-// 只认显式的 stripe-payment.js 路径或环境变量，其余情况用 prepare 的默认产物。
+// check-ui-contract 会把所有 browser 用例一次性传给 node --test，此时 argv[2] 是另一个测试文件。
+// 只认显式的 stripe-payment.js 路径或 ID_CODEXDAICHONG_STRIPE_FILE；都没有且默认产物不存在时，
+// 在 .runtime 下 prepare 一份（CI 不生成 .runtime/codexdaichong）。
 const override = process.argv.slice(2).find(name => name.endsWith('stripe-payment.js'));
-const file = process.env.ID_CODEXDAICHONG_STRIPE_FILE || override
-  || new URL('../.runtime/codexdaichong/stripe-payment.js', import.meta.url);
+const runtimeRoot = fileURLToPath(new URL('../.runtime/', import.meta.url));
+const defaultPrepared = fileURLToPath(new URL('../.runtime/codexdaichong/stripe-payment.js', import.meta.url));
+let preparedDir = null;
+let file = process.env.ID_CODEXDAICHONG_STRIPE_FILE || override || defaultPrepared;
+if (!existsSync(file)) {
+  await mkdir(runtimeRoot, { recursive: true });
+  preparedDir = join(runtimeRoot, `billing-region-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+  try {
+    await prepareCodexdaichong(preparedDir);
+  } catch (error) {
+    preparedDir = null;
+    throw new Error('需要先准备充值引擎（本地可执行 npm run prepare:codexdaichong）：' + String(error.message).slice(0, 160));
+  }
+  file = join(preparedDir, 'stripe-payment.js');
+}
 const source = await readFile(file, 'utf8');
 function section(first, next) {
   const start = source.indexOf(first);
@@ -23,7 +41,10 @@ const selection = section('const OPENAI_BILLING_FIELD_SELECTORS', 'async functio
   + section('const BILLING_REGION_WAIT_MS', 'async function locateOpenAiBillingHeading');
 let browser;
 before(async () => { browser = await chromium.launch(); });
-after(async () => { await browser?.close(); });
+after(async () => {
+  await browser?.close();
+  if (preparedDir) await rm(preparedDir, { recursive: true, force: true });
+});
 
 async function withPage(html, check) {
   const page = await browser.newPage({ offline: true });
