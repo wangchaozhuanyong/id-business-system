@@ -4,8 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const policyKey = 'paya/policy';
 const active = 'paya/open/';
 const audit = 'paya/audit/';
-// 两分钟→三分钟：人工确认窗口常被后台标签页漏看，放宽到 180 秒。
-export const approvalLifetime = 180_000;
+export const approvalLifetime = 120_000;
 export const waitingLabel = '等待商家确认付款，请勿重复提交';
 export const endedLabel = '本次执行已在付款提交前结束';
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
