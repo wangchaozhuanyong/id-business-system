@@ -35,14 +35,22 @@ try {
   const [[proxyTotals]] = await db.query(`SELECT COUNT(*) AS total,
       SUM(CASE WHEN p.is_active = 1 THEN 1 ELSE 0 END) AS active
     FROM proxy_assets p`);
-  const [proxyByCountry] = await db.query(`SELECT COALESCE(l.country_code, '(无标注)') AS country,
+  // GROUP BY 直接引用列，避免 COALESCE 混排排序规则导致聚合报错。
+  const [proxyByCountry] = await db.query(`SELECT l.country_code AS country,
       COUNT(*) AS total,
       SUM(CASE WHEN p.is_active = 1 THEN 1 ELSE 0 END) AS active
     FROM proxy_assets p
     LEFT JOIN id_recharge_proxy_country_labels l ON l.proxy_id = p.id
-    GROUP BY country ORDER BY total DESC`);
+    GROUP BY l.country_code ORDER BY total DESC`);
   out.proxyTotals = proxyTotals;
-  out.proxyByCountry = proxyByCountry;
+  out.proxyByCountry = proxyByCountry.map(row => ({ ...row, country: row.country ?? '(未标注)' }));
+  // 与发布前置的 --require-idle 判定对应：任一非零都会挡住发布。
+  const [[assetLocks]] = await db.query(`SELECT
+      (SELECT COUNT(*) FROM phone_assets WHERE in_use = 1) AS phoneInUse,
+      (SELECT COUNT(*) FROM card_assets WHERE in_use = 1) AS cardInUse,
+      (SELECT COUNT(*) FROM pool_emails WHERE registered = 0 AND in_use = 1) AS emailInUse,
+      (SELECT COUNT(*) FROM orbitcard_card_usage WHERE in_use = 1) AS orbitInUse`);
+  out.assetLocks = assetLocks;
   const [tasks] = await db.query(`SELECT job_key, status, cdk_code, created_at FROM task_logs
     WHERE status NOT IN ('success','failed','card_invalid') LIMIT 10`);
   out.pending = tasks;
