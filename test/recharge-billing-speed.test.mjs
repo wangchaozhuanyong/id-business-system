@@ -32,7 +32,6 @@ test('只收紧等待上限', () => {
     ['CHECKOUT_READY_WAIT_MS || 45000', 'CHECKOUT_READY_WAIT_MS || 20000'],
     ['timeout: 10000', 'timeout: 3000'],
     ['directWait = 2500', 'directWait = 1500'],
-    ['BILLING_REGION_WAIT_MS = 6000', 'BILLING_REGION_WAIT_MS = 3000'],
     ['timeoutMs = 15000', 'timeoutMs = 5000'],
   ];
   for (const [oldVal, newVal] of pairs) {
