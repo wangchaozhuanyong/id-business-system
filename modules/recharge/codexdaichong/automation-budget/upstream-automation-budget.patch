@@ -1,5 +1,5 @@
 diff --git a/stripe-payment.js b/stripe-payment.js
-index e905998c..28948b2e 100644
+index e905998c..2f749539 100644
 --- a/stripe-payment.js
 +++ b/stripe-payment.js
 @@ -22,6 +22,14 @@ const {
@@ -168,7 +168,7 @@ index e905998c..28948b2e 100644
              console.log('[Stripe] Step 9: 点击订阅/支付...');
              dispatched = true;
              console.log('PAYMENT_SUBMIT_DISPATCH');
-@@ -2951,3 +2991,29 @@ module.exports = {
+@@ -2951,3 +2991,34 @@ module.exports = {
      ensureCheckoutTaxFreeAmount,
      captureCheckoutDueAmount
  };
@@ -181,8 +181,13 @@ index e905998c..28948b2e 100644
 +}
 +async function fillLinkEmailField(page, email) {
 +    try {
-+        const candidate = page.locator('input[type="email"], input[name="email"], input[autocomplete="email"], input[placeholder*="Email" i], input[placeholder*="邮箱"], input[aria-label*="邮箱"]').filter({ visible: true }).first();
-+        if (!(await candidate.count())) return false;
++        const selector = 'input[type="email"], input[name="email"], input[autocomplete="email"], input[placeholder*="Email" i], input[placeholder*="邮箱"], input[aria-label*="邮箱"], input[aria-label*="Email" i]';
++        let candidate = null;
++        for (const frame of page.frames()) {
++            const loc = frame.locator(selector).filter({ visible: true }).first();
++            if (await loc.count().catch(() => 0)) { candidate = loc; break; }
++        }
++        if (!candidate) return false;
 +        const optional = await candidate.evaluate(el => {
 +            const hint = String(el.getAttribute('placeholder') || '') + ' ' + String(el.getAttribute('aria-label') || '');
 +            const required = el.required || el.getAttribute('aria-required') === 'true';
