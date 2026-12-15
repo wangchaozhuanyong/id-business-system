@@ -1,5 +1,5 @@
 diff --git a/stripe-payment.js b/stripe-payment.js
-index e905998c..2f749539 100644
+index e905998c..e8edad4e 100644
 --- a/stripe-payment.js
 +++ b/stripe-payment.js
 @@ -22,6 +22,14 @@ const {
@@ -168,7 +168,7 @@ index e905998c..2f749539 100644
              console.log('[Stripe] Step 9: 点击订阅/支付...');
              dispatched = true;
              console.log('PAYMENT_SUBMIT_DISPATCH');
-@@ -2951,3 +2991,34 @@ module.exports = {
+@@ -2951,3 +2991,48 @@ module.exports = {
      ensureCheckoutTaxFreeAmount,
      captureCheckoutDueAmount
  };
@@ -187,7 +187,21 @@ index e905998c..2f749539 100644
 +            const loc = frame.locator(selector).filter({ visible: true }).first();
 +            if (await loc.count().catch(() => 0)) { candidate = loc; break; }
 +        }
-+        if (!candidate) return false;
++        if (!candidate) {
++            try {
++                const inventory = [];
++                for (const frame of page.frames()) {
++                    const items = await frame.locator('input').evaluateAll(els => els.map(el => ({
++                        type: el.type, name: el.name, placeholder: el.placeholder,
++                        aria: el.getAttribute('aria-label'), autocomplete: el.autocomplete,
++                        visible: !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length)
++                    }))).catch(() => []);
++                    inventory.push({ frame: frame.url().slice(0, 70), total: items.length, inputs: items.filter(i => i.visible).slice(0, 8) });
++                }
++                console.log('[Stripe] Link 邮箱未找到，input 清单: ' + JSON.stringify(inventory).slice(0, 1800));
++            } catch (_) { /* ignore */ }
++            return false;
++        }
 +        const optional = await candidate.evaluate(el => {
 +            const hint = String(el.getAttribute('placeholder') || '') + ' ' + String(el.getAttribute('aria-label') || '');
 +            const required = el.required || el.getAttribute('aria-required') === 'true';
