@@ -270,12 +270,22 @@ index 998caab9..3645dd62 100644
 +  return remainingAutomationBudget() || fallback;
 +}
 diff --git a/pricing-checkout.js b/pricing-checkout.js
-index c64d4c1d..ee1b14e3 100644
+index c64d4c1d..d124dbf7 100644
 --- a/pricing-checkout.js
 +++ b/pricing-checkout.js
-@@ -645,9 +645,9 @@ async function pageShowsCurrency(page, regionCode) {
+@@ -644,15 +644,32 @@ async function pageShowsCurrency(page, regionCode) {
+     return pageShowsTargetRegionPricing(page, regionCode);
  }
  
++async function hasPricingContent(page) {
++    try {
++        const personal = page.getByText(/^(?:Personal|个人)$/i).first();
++        if (await personal.isVisible({ timeout: 1500 }).catch(() => false)) return true;
++        const seeAll = page.getByText(/^(?:See all plans|View all plans|查看更多套餐)$/i).first();
++        if (await seeAll.isVisible({ timeout: 1500 }).catch(() => false)) return true;
++        return false;
++    } catch (_) { return false; }
++}
  async function waitForPricingPage(page, timeout = 60000) {
 -    await page.goto(PRICING_URL, { waitUntil: 'domcontentloaded', timeout });
 -    await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
@@ -286,7 +296,20 @@ index c64d4c1d..ee1b14e3 100644
  
      await clearHumanVerification(page, { phase: 'pricing-page', maxWaitMs: 120000 });
  
-@@ -698,7 +698,11 @@ async function selectPricingRegion(page, regionCode) {
+     await assertChatGptLoggedIn(page, '定价页');
+ 
++    if (!(await hasPricingContent(page))) {
++        console.log('[Info] 定价页内容未出现（疑似首页），强制重新加载 #pricing...');
++        const forced = PRICING_URL.replace('#pricing', '?pricing=1#pricing');
++        await page.goto(forced, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
++        await page.waitForTimeout(800);
++        await clearHumanVerification(page, { phase: 'pricing-page-reload', maxWaitMs: 60000 });
++    }
++
+     const url = page.url();
+     if (!url.includes('chatgpt.com')) {
+         throw new Error(`定价页打开失败，当前 URL: ${url}`);
+@@ -698,7 +715,11 @@ async function selectPricingRegion(page, regionCode) {
              if (!selected) {
                  console.warn(`[Warn] 地区菜单已打开，但未找到 ${code} 对应选项（将尝试滚动列表）`);
              } else {
@@ -299,7 +322,7 @@ index c64d4c1d..ee1b14e3 100644
              }
          } else {
              console.warn('[Warn] 未能打开地区选择器，尝试直接滚动/点击目标地区');
-@@ -706,7 +710,7 @@ async function selectPricingRegion(page, regionCode) {
+@@ -706,7 +727,7 @@ async function selectPricingRegion(page, regionCode) {
              await page.waitForTimeout(1500);
          }
  
@@ -308,7 +331,7 @@ index c64d4c1d..ee1b14e3 100644
          await page.waitForTimeout(1000);
  
          if (await pageShowsTargetRegionPricing(page, code)) {
-@@ -1011,11 +1015,18 @@ async function waitForCheckoutPage(page, timeout = 90000) {
+@@ -1011,11 +1032,18 @@ async function waitForCheckoutPage(page, timeout = 90000) {
  }
  
  async function openPricingCheckout(page, { region, planType }) {
@@ -327,7 +350,7 @@ index c64d4c1d..ee1b14e3 100644
      if (proSelection) await verifyProPricingCheckout(page, proSelection);
      return checkoutUrl;
  }
-@@ -1032,3 +1043,11 @@ module.exports = {
+@@ -1032,3 +1060,11 @@ module.exports = {
      waitForCheckoutPage,
      pageShowsTargetRegionPricing
  };
