@@ -1,5 +1,5 @@
 diff --git a/stripe-payment.js b/stripe-payment.js
-index e905998c..2faecb67 100644
+index e905998c..d2af25bb 100644
 --- a/stripe-payment.js
 +++ b/stripe-payment.js
 @@ -22,6 +22,14 @@ const {
@@ -143,7 +143,7 @@ index e905998c..2faecb67 100644
              console.log('[Stripe] Step 9: 点击订阅/支付...');
              dispatched = true;
              console.log('PAYMENT_SUBMIT_DISPATCH');
-@@ -2951,3 +2976,23 @@ module.exports = {
+@@ -2951,3 +2976,29 @@ module.exports = {
      ensureCheckoutTaxFreeAmount,
      captureCheckoutDueAmount
  };
@@ -158,6 +158,12 @@ index e905998c..2faecb67 100644
 +    try {
 +        const candidate = page.locator('input[type="email"], input[name="email"], input[autocomplete="email"], input[placeholder*="Email" i]').filter({ visible: true }).first();
 +        if (!(await candidate.count())) return false;
++        const optional = await candidate.evaluate(el => {
++            const hint = String(el.getAttribute('placeholder') || '') + ' ' + String(el.getAttribute('aria-label') || '');
++            const required = el.required || el.getAttribute('aria-required') === 'true';
++            return !required && /optional|可选/i.test(hint);
++        }).catch(() => false);
++        if (optional) return false;
 +        const current = String(await candidate.inputValue().catch(() => '')).trim();
 +        if (current.toLowerCase() === String(email).toLowerCase()) return true;
 +        await candidate.click({ timeout: 2000 }).catch(() => {});
