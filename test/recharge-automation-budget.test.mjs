@@ -10,7 +10,7 @@ const firstPassManifest = JSON.parse(read('../modules/recharge/codexdaichong/che
 
 test('automation-budget 覆盖五个文件并声明了总预算', () => {
   const files = Object.keys(budgetManifest.files).sort();
-  assert.deepEqual(files, ['chatgpt.js', 'index.js', 'payment-retry.js', 'pricing-checkout.js', 'stripe-payment.js']);
+  assert.deepEqual(files, ['chatgpt.js', 'index.js', 'payment-retry.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js']);
   assert.ok(budgetPatch.includes('remainingAutomationBudget'));
   assert.ok(budgetPatch.includes('automationTimeout'));
   assert.ok(budgetPatch.includes('__AUTOMATION_DEADLINE__'));

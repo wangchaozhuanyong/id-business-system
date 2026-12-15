@@ -50,7 +50,7 @@ const checkoutLoadFastFiles = ['chatgpt.js', 'stripe-payment.js'];
 const checkoutFirstPassPatch = new URL('./checkout-first-pass/upstream-checkout-first-pass.patch', import.meta.url);
 const checkoutFirstPassFiles = ['chatgpt.js', 'stripe-payment.js'];
 const automationBudgetPatch = new URL('./automation-budget/upstream-automation-budget.patch', import.meta.url);
-const automationBudgetFiles = ['chatgpt.js', 'index.js', 'payment-retry.js', 'pricing-checkout.js', 'stripe-payment.js'];
+const automationBudgetFiles = ['chatgpt.js', 'index.js', 'payment-retry.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
 // git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
 // git apply 在不同版本/参数下会产生字节形式不同的等价结果，这些形态都视为已批准。
 const SCF_EQUIVALENT_HASHES = [
