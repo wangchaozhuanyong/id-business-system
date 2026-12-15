@@ -362,7 +362,7 @@ index af9e6368..e6db4364 100644
  
      if (await hasVisibleLoginChrome(page)) {
 diff --git a/index.js b/index.js
-index 22c5153a..61be67af 100644
+index 22c5153a..a0b8eee2 100644
 --- a/index.js
 +++ b/index.js
 @@ -1,3 +1,4 @@
@@ -370,6 +370,30 @@ index 22c5153a..61be67af 100644
  const { executePaymentWithRetry } = require('./payment-retry');
  const { requireReadablePlanType } = require('./plan-registry');
  const { openPricingCheckout } = require('./pricing-checkout');
+@@ -627,14 +628,20 @@ async function run() {
+         let checkoutResult = null;
+         const planNameOverride = String(CONFIG.planNameOverride || '').trim() || undefined;
+ 
+-        if (checkoutMode !== 'ui') {
++        // Plus 直接走定价页 UI（API 在风控下必 400）；PLUS_API_PROBE=1 可恢复 API 探测。
++        const plusProbe = planType === 'plus' && process.env.PLUS_API_PROBE === '1';
++        const skipPlusApi = planType === 'plus' && !plusProbe;
++        const apiCountry = (plusProbe && process.env.PLUS_API_COUNTRY) || billingCountry;
++        const apiCurrency = (plusProbe && process.env.PLUS_API_CURRENCY) || billingCurrency;
++        if (planType === 'plus' && !plusProbe) console.log('[Info] Plus 直接走定价页 UI（跳过 API）');
++        if (checkoutMode !== 'ui' && !skipPlusApi) {
+             try {
+                 checkoutResult = await openApiCheckout(page, {
+                     accessToken: loginInfo.session?.accessToken || CONFIG.chatgptToken,
+                     sessionData: loginInfo.session,
+                     planType,
+-                    country: billingCountry,
+-                    currency: billingCurrency,
++                    country: apiCountry,
++                    currency: apiCurrency,
+                     planNameOverride,
+                     verifyPage: !debugOnly
+                 });
 diff --git a/payment-retry.js b/payment-retry.js
 index ec17fe0b..1b7d1344 100644
 --- a/payment-retry.js
