@@ -50,7 +50,7 @@ const checkoutLoadFastFiles = ['chatgpt.js', 'stripe-payment.js'];
 const checkoutFirstPassPatch = new URL('./checkout-first-pass/upstream-checkout-first-pass.patch', import.meta.url);
 const checkoutFirstPassFiles = ['chatgpt.js', 'stripe-payment.js'];
 const automationBudgetPatch = new URL('./automation-budget/upstream-automation-budget.patch', import.meta.url);
-const automationBudgetFiles = ['index.js', 'stripe-payment.js'];
+const automationBudgetFiles = ['chatgpt.js', 'index.js', 'pricing-checkout.js', 'stripe-payment.js'];
 // git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
 // git apply 在不同版本/参数下会产生字节形式不同的等价结果，这些形态都视为已批准。
 const SCF_EQUIVALENT_HASHES = [
@@ -138,6 +138,7 @@ async function approvedAutomationBudget(checkoutFirstPass) {
       JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(automationBudgetFiles) ||
       JSON.stringify(names) !== JSON.stringify(automationBudgetFiles) ||
       manifest.files['stripe-payment.js'].original !== checkoutFirstPass.files['stripe-payment.js'].approved ||
+      manifest.files['chatgpt.js'].original !== checkoutFirstPass.files['chatgpt.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('总预算补丁与审查清单不符');
   return manifest;

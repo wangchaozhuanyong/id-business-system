@@ -111,6 +111,85 @@ index e905998c..b66936ce 100644
              console.log('[Stripe] Step 9: 点击订阅/支付...');
              dispatched = true;
              console.log('PAYMENT_SUBMIT_DISPATCH');
+diff --git a/chatgpt.js b/chatgpt.js
+index 998caab9..af57153d 100644
+--- a/chatgpt.js
++++ b/chatgpt.js
+@@ -400,8 +400,8 @@ async function activateSubscription({ page, accessToken, planType, cdkCode, emai
+     const checkoutUrl = checkout.checkoutUrl;
+     notify('正在打开 Stripe Checkout 页面...');
+ 
+-    await page.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
+-    await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
++    await page.goto(checkoutUrl, { waitUntil: 'domcontentloaded', timeout: automationTimeout(90000) });
++    await page.waitForLoadState('networkidle', { timeout: automationTimeout(30000) }).catch(() => {});
+ 
+     notify('Checkout 页面已打开，开始信用卡支付...');
+ 
+@@ -480,7 +480,7 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+ 
+     const openedAt = Date.now();
+     try {
+-        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
++        await page.goto(url, { waitUntil: 'domcontentloaded', timeout: automationTimeout(90000) });
+         console.log(`[Timing] Checkout 页面导航 ${Date.now() - openedAt}ms`);
+         const readyStartedAt = Date.now();
+ 
+@@ -499,7 +499,7 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+             maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 120000),
+             maxBypassRounds: 6,
+             requireCheckoutReady: true,
+-            checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 60000)
++            checkoutReadyWaitMs: automationTimeout(Number(process.env.CHECKOUT_READY_WAIT_MS || 60000))
+         });
+         if (!captchaResult.cleared) {
+             const err = captchaResult.sessionRequired
+@@ -589,7 +589,7 @@ async function verifyCheckoutDebugPage(page, { checkoutUrl, timeoutMs = 120000 }
+     }
+     if (page.url() !== target) {
+         console.log('🔗 [调试] 正在打开支付链接并检查页面...');
+-        await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 90000 });
++        await page.goto(target, { waitUntil: 'domcontentloaded', timeout: automationTimeout(90000) });
+     }
+ 
+     console.log('[调试] 正在等待支付表单加载（不填卡、不提交）...');
+@@ -710,3 +710,11 @@ module.exports.verifyCheckoutDebugPage = verifyCheckoutDebugPage;
+ module.exports.createHostedCheckoutLink = createHostedCheckoutLink;
+ module.exports.buildCheckoutPayload = buildCheckoutPayload;
+ module.exports.formatApiErrorDetail = formatApiErrorDetail;
++
++function remainingAutomationBudget() {
++  const deadline = Number(globalThis.__AUTOMATION_DEADLINE__);
++  return Number.isFinite(deadline) && deadline > 0 ? Math.max(1, deadline - Date.now()) : 0;
++}
++function automationTimeout(fallback) {
++  return remainingAutomationBudget() || fallback;
++}
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+index c64d4c1d..90e75f02 100644
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -706,7 +706,7 @@ async function selectPricingRegion(page, regionCode) {
+             await page.waitForTimeout(1500);
+         }
+ 
+-        await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
++        await page.waitForLoadState('networkidle', { timeout: automationTimeout(8000) }).catch(() => {});
+         await page.waitForTimeout(1000);
+ 
+         if (await pageShowsTargetRegionPricing(page, code)) {
+@@ -1032,3 +1032,11 @@ module.exports = {
+     waitForCheckoutPage,
+     pageShowsTargetRegionPricing
+ };
++
++function remainingAutomationBudget() {
++  const deadline = Number(globalThis.__AUTOMATION_DEADLINE__);
++  return Number.isFinite(deadline) && deadline > 0 ? Math.max(1, deadline - Date.now()) : 0;
++}
++function automationTimeout(fallback) {
++  return remainingAutomationBudget() || fallback;
++}
 diff --git a/index.js b/index.js
 index 22c5153a..61be67af 100644
 --- a/index.js
