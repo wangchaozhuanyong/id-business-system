@@ -1,0 +1,122 @@
+diff --git a/stripe-payment.js b/stripe-payment.js
+index e905998c..b66936ce 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -22,6 +22,14 @@ const {
+ } = require('./human-verification');
+ 
+ // ==================== Helper Functions ====================
++function remainingAutomationBudget() {
++    const deadline = Number(globalThis.__AUTOMATION_DEADLINE__);
++    return Number.isFinite(deadline) && deadline > 0 ? Math.max(1, deadline - Date.now()) : 0;
++}
++function automationTimeout(fallback) {
++    return remainingAutomationBudget() || fallback;
++}
++
+ 
+ /**
+  * 返回 50-200 之间的随机整数（含两端），用于模拟人类打字延迟
+@@ -412,7 +420,7 @@ async function ensureCheckoutTaxFreeAmount(page, address, baselineAmount) {
+     console.warn(
+         `  [Stripe] ⚠️ 仍为含税 ${due.amount}，免税应约 ${taxFreeMax.toFixed(2)}，重试州/邮编…`
+     );
+-    const regionIssue = await selectBillingRegions(page, address, Date.now() + BILLING_REGION_WAIT_MS);
++    const regionIssue = await selectBillingRegions(page, address, Date.now() + automationTimeout(BILLING_REGION_WAIT_MS));
+     if (regionIssue) return { ok: false, due, error: `账单地址未完整填写 (缺失: ${regionIssue})` };
+     await fillBillingControl(
+         page,
+@@ -421,7 +429,7 @@ async function ensureCheckoutTaxFreeAmount(page, address, baselineAmount) {
+         '邮编'
+     );
+     await blurActiveBillingField(page);
+-    const retry = await waitForCheckoutTaxRecalculation(page, { baselineAmount, maxWaitMs: 8000 });
++    const retry = await waitForCheckoutTaxRecalculation(page, { baselineAmount, maxWaitMs: automationTimeout(8000) });
+     if (retry.ok && retry.due?.amount <= taxFreeMax) {
+         const region = await readBillingRegionStatus(page, address);
+         if (region.country && region.state) return { ...retry, addressUpdated: true };
+@@ -560,7 +568,7 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+             maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 90000),
+             maxBypassRounds: 3,
+             requireCheckoutReady: true,
+-            checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 20000)
++            checkoutReadyWaitMs: automationTimeout(Number(process.env.CHECKOUT_READY_WAIT_MS || 20000))
+         });
+         if (!captchaClear.cleared) {
+             const screenshotPath = await saveDebugScreenshot(page, captchaClear.checkoutNotReady ? 'checkout_not_ready' : 'captcha_before_card_fill');
+@@ -1403,7 +1411,7 @@ async function focusOpenAiBillingSection(page) {
+ 
+ async function getBillingInputsBelowHeading(page) {
+     const heading = page.getByText(/^Billing address$|^账单地址$/i).first();
+-    await heading.waitFor({ state: 'visible', timeout: 3000 });
++    await heading.waitFor({ state: 'visible', timeout: automationTimeout(3000) });
+     const headingBox = await heading.boundingBox().catch(() => null);
+     const minY = headingBox ? headingBox.y - 6 : 0;
+ 
+@@ -2009,7 +2017,7 @@ async function hasBillingValidationError(page) {
+  */
+ async function fillOpenAiCheckoutBilling(page, address, fullName) {
+     const startedAt = Date.now();
+-    const deadline = startedAt + 15000;
++    const deadline = Date.now() + automationTimeout(15000);
+     const expected = { name: fullName, line1: address.line1, city: address.city, postal: address.postal_code };
+     const stateAliases = [normalizeStateFullName(address.state), address.state];
+     const fail = missing => ({ ok: false, error: `账单地址未完整填写 (缺失: ${missing.join(', ')})` });
+@@ -2018,7 +2026,7 @@ async function fillOpenAiCheckoutBilling(page, address, fullName) {
+     const preBillingDue = await readCheckoutDueAmount(page);
+     const baselineAmount = preBillingDue?.amount || null;
+     const country = await selectBillingRegion(page, 'country', BILLING_COUNTRY_ALIASES,
+-        Math.min(deadline, Date.now() + BILLING_REGION_WAIT_MS));
++        Math.min(deadline, Date.now() + automationTimeout(BILLING_REGION_WAIT_MS)));
+     if (!country) return fail(['country']);
+     const scope = await openAiBillingScope(country);
+     if (!scope) return fail(Object.keys(expected));
+@@ -2026,7 +2034,7 @@ async function fillOpenAiCheckoutBilling(page, address, fullName) {
+     // The first address line can mount the remaining controls. Write the name again only if a redraw clears it.
+     await fillOpenAiBillingInputs(page, scope, expected, ['line1'], deadline);
+     await selectBillingRegion(page, 'state', stateAliases,
+-        Math.min(deadline, Date.now() + BILLING_REGION_WAIT_MS), scope);
++        Math.min(deadline, Date.now() + automationTimeout(BILLING_REGION_WAIT_MS)), scope);
+     await fillOpenAiBillingInputs(page, scope, expected, ['name', 'city', 'postal'], deadline);
+     let status = await readOpenAiBillingStatus(page, scope, expected, stateAliases, deadline);
+     let missing = missingFields(status);
+@@ -2464,7 +2472,7 @@ async function clickCheckoutSubmitButton(page, approvalCard) {
+         }
+     };
+ 
+-    const waitForSubmitEnabled = async (target, label, timeoutMs = 5000) => {
++    const waitForSubmitEnabled = async (target, label, timeoutMs = automationTimeout(5000)) => {
+         const readAriaDisabled = async () => {
+             if (typeof target.getAttribute !== 'function') return null;
+             try { return await target.getAttribute('aria-disabled'); } catch (_) { return null; }
+@@ -2500,11 +2508,17 @@ async function clickCheckoutSubmitButton(page, approvalCard) {
+             await target.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+             await page.waitForTimeout(randomBetween(150, 350));
+             atBoundary = true;
+-            if (!await authorizeSubmit({ approvals, card: approvalCard, jobKey: process.env.JOB_KEY, plan: process.env.CDK_PLAN_TYPE,
+-                admissionVersion: Number(process.env.PAYMENT_ADMISSION_VERSION), debug: process.env.CHECKOUT_DEBUG_ONLY === '1',
++            const approvalStartedAt = Date.now();
++            const approvalAuthorized = await authorizeSubmit({ approvals, card: approvalCard, jobKey: process.env.JOB_KEY,
++                plan: process.env.CDK_PLAN_TYPE, admissionVersion: Number(process.env.PAYMENT_ADMISSION_VERSION),
++                debug: process.env.CHECKOUT_DEBUG_ONLY === '1',
+                 currentPage: () => page.isClosed() ? '' : page.url(),
+-                readQuote: async () => checkoutQuote(await page.locator('body').innerText({ timeout: 3000 })) }))
+-                throw new Error('approval_stopped');
++                readQuote: async () => checkoutQuote(await page.locator('body').innerText({ timeout: 3000 })) });
++            // 人工确认等待期间暂停总预算：把等待时间加回截止时间。
++            if (globalThis.__AUTOMATION_DEADLINE__) {
++                globalThis.__AUTOMATION_DEADLINE__ += Date.now() - approvalStartedAt;
++            }
++            if (!approvalAuthorized) throw new Error('approval_stopped');
+             console.log('[Stripe] Step 9: 点击订阅/支付...');
+             dispatched = true;
+             console.log('PAYMENT_SUBMIT_DISPATCH');
+diff --git a/index.js b/index.js
+index 22c5153a..61be67af 100644
+--- a/index.js
++++ b/index.js
+@@ -1,3 +1,4 @@
++globalThis.__AUTOMATION_DEADLINE__ = Date.now() + Number(process.env.AUTOMATION_BUDGET_MS || 180000);
+ const { executePaymentWithRetry } = require('./payment-retry');
+ const { requireReadablePlanType } = require('./plan-registry');
+ const { openPricingCheckout } = require('./pricing-checkout');

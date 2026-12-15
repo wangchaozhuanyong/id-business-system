@@ -1,0 +1,14 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "2bd117c2b239afa8dd201b5b356bf9c60c79fb05a5c10db8cd88fbf9cb0936e0",
+  "files": {
+    "stripe-payment.js": {
+      "original": "e905998c84d4bd4986f2af15c17fcbc6862018a8",
+      "approved": "b66936ce4e99e6ad5af63f78ef5f155ecd700777"
+    },
+    "index.js": {
+      "original": "22c5153a7df432e1c85d8e1555d81eb9a37ce467",
+      "approved": "61be67afb9b604cf23df6cf3cac02fe3f85d5796"
+    }
+  }
+}

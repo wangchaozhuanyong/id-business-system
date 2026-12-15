@@ -35,6 +35,8 @@ before(async () => {
     'checkout-api-session.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
   // prepared 已含全部补丁；从链尾往前逆向，才能得到各批次的输入。
+  const automationBudgetPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/automation-budget/upstream-automation-budget.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', automationBudgetPatch], { cwd: beforeApproval });
   const checkoutFirstPassPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/checkout-first-pass/upstream-checkout-first-pass.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', checkoutFirstPassPatch], { cwd: beforeApproval });
   const checkoutLoadFastPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/checkout-load-fast/upstream-checkout-load-fast.patch', import.meta.url));
