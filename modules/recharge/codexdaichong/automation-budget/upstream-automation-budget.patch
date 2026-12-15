@@ -270,7 +270,7 @@ index 998caab9..3645dd62 100644
 +  return remainingAutomationBudget() || fallback;
 +}
 diff --git a/pricing-checkout.js b/pricing-checkout.js
-index c64d4c1d..0ca55844 100644
+index c64d4c1d..ee1b14e3 100644
 --- a/pricing-checkout.js
 +++ b/pricing-checkout.js
 @@ -645,9 +645,9 @@ async function pageShowsCurrency(page, regionCode) {
@@ -286,7 +286,48 @@ index c64d4c1d..0ca55844 100644
  
      await clearHumanVerification(page, { phase: 'pricing-page', maxWaitMs: 120000 });
  
-@@ -1032,3 +1032,11 @@ module.exports = {
+@@ -698,7 +698,11 @@ async function selectPricingRegion(page, regionCode) {
+             if (!selected) {
+                 console.warn(`[Warn] 地区菜单已打开，但未找到 ${code} 对应选项（将尝试滚动列表）`);
+             } else {
+-                await page.waitForTimeout(2500);
++                const __regionWaitUntil = Date.now() + 8000;
++                while (Date.now() < __regionWaitUntil) {
++                    if (await pageShowsTargetRegionPricing(page, code)) break;
++                    await page.waitForTimeout(250);
++                }
+             }
+         } else {
+             console.warn('[Warn] 未能打开地区选择器，尝试直接滚动/点击目标地区');
+@@ -706,7 +710,7 @@ async function selectPricingRegion(page, regionCode) {
+             await page.waitForTimeout(1500);
+         }
+ 
+-        await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
++        await page.waitForTimeout(200);
+         await page.waitForTimeout(1000);
+ 
+         if (await pageShowsTargetRegionPricing(page, code)) {
+@@ -1011,11 +1015,18 @@ async function waitForCheckoutPage(page, timeout = 90000) {
+ }
+ 
+ async function openPricingCheckout(page, { region, planType }) {
++    const __t0 = Date.now();
+     await waitForPricingPage(page);
++    const __t1 = Date.now();
+     await switchToPersonalPlans(page);
++    const __t2 = Date.now();
+     await selectPricingRegion(page, region);
++    const __t3 = Date.now();
+     const proSelection = await clickPlanUpgrade(page, planType, { currency: getRegionConfig(region || 'PH')?.currency });
++    const __t4 = Date.now();
+     const checkoutUrl = await waitForCheckoutPage(page);
++    const __t5 = Date.now();
++    console.log('[Timing] pricing wait=' + (__t1-__t0) + ' personal=' + (__t2-__t1) + ' region=' + (__t3-__t2) + ' plan=' + (__t4-__t3) + ' checkout=' + (__t5-__t4));
+     if (proSelection) await verifyProPricingCheckout(page, proSelection);
+     return checkoutUrl;
+ }
+@@ -1032,3 +1043,11 @@ module.exports = {
      waitForCheckoutPage,
      pageShowsTargetRegionPricing
  };
