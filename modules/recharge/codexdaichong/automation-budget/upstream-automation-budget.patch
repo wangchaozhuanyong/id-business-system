@@ -420,7 +420,7 @@ index 22c5153a..ed873c91 100644
                      verifyPage: !debugOnly
                  });
 diff --git a/plan-registry.js b/plan-registry.js
-index aaa1dc80..1675d6da 100644
+index aaa1dc80..ffe1804f 100644
 --- a/plan-registry.js
 +++ b/plan-registry.js
 @@ -20,7 +20,7 @@ const PLAN_REGISTRY = Object.freeze({
@@ -428,7 +428,7 @@ index aaa1dc80..1675d6da 100644
          label: 'Pro 100',
          displayLabel: 'ChatGPT Pro 100',
 -        checkoutPlanName: '',
-+        checkoutPlanName: 'chatgptpro',
++        checkoutPlanName: 'chatgptprolite',
          desolatePlanCode: '',
          credentialAliases: Object.freeze(['pro100', 'pro_100', 'pro-100', 'pro 100', 'chatgptpro100', 'chatgpt_pro100', 'chatgpt-pro100', 'chatgpt pro 100']),
          orbitcardPriceAliases: Object.freeze(['pro100', 'pro_100', 'pro-100', 'pro 100', 'pro']),
@@ -437,7 +437,7 @@ index aaa1dc80..1675d6da 100644
          label: 'Pro 500',
          displayLabel: 'ChatGPT Pro 500',
 -        checkoutPlanName: '',
-+        checkoutPlanName: 'chatgptpro',
++        checkoutPlanName: 'chatgptpromax',
          desolatePlanCode: '',
          credentialAliases: Object.freeze(['pro500', 'pro_500', 'pro-500', 'pro 500', 'chatgptpro500', 'chatgpt_pro500', 'chatgpt-pro500', 'chatgpt pro 500']),
          orbitcardPriceAliases: Object.freeze(['pro500', 'pro_500', 'pro-500']),

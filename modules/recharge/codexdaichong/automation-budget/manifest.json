@@ -1,6 +1,6 @@
 {
   "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
-  "patchSha256": "ca0ca4ea29c44d93b2d4f8912ebe0b04679a12b7e6d2bfad43bfc5aea035a261",
+  "patchSha256": "16645dfb423c7199f927e0bee84fcf0ad254b22500f5d654e785f0233c1a07fa",
   "files": {
     "stripe-payment.js": {
       "original": "e905998c84d4bd4986f2af15c17fcbc6862018a8",
@@ -24,7 +24,7 @@
     },
     "plan-registry.js": {
       "original": "aaa1dc800b4cd78e74eb3d7b7bea18f92e82bd1a",
-      "approved": "1675d6da1b61a643f3bda2b3eed6f23bee74a8cc"
+      "approved": "ffe1804fd758fbfcecaf14cf8d95024e5694bcf1"
     },
     "payment-retry.js": {
       "original": "ec17fe0b1a02b00f72cebb662fb52c9523aeb36b",
