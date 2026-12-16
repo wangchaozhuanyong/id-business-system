@@ -1,6 +1,6 @@
 {
   "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
-  "patchSha256": "ec05309ca6cccc675633161b64ede9345c51ff8e3e562f1aefce15f10fa85dd0",
+  "patchSha256": "579985cb7a821943abf28b632d4a762116ce91533fbe37e8f29d7ac06a623283",
   "files": {
     "stripe-payment.js": {
       "original": "e905998c84d4bd4986f2af15c17fcbc6862018a8",
@@ -12,7 +12,7 @@
     },
     "pricing-checkout.js": {
       "original": "c64d4c1dbc61834b7e634b951b1a7c0b8d911e04",
-      "approved": "915e61640678bb4c4d8dad2bb6847a23043b8ed2"
+      "approved": "1f5e5a5155a49ae9e30b7c66a65d9250d0763a74"
     },
     "session-auth.js": {
       "original": "af9e6368dcb64251494b128b2e8cb8d51c204ded",
