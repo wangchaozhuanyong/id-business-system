@@ -324,9 +324,9 @@ async function checkoutPhase(source, { debugOnly, failApi = false, apiOnly = fal
   const checkoutUrl = 'https://chatgpt.com/checkout/openai_llc/oaics_synthetic';
   const sandbox = {
     console: quiet, process: { env: { CHECKOUT_MODE: 'api', CHECKOUT_API_ONLY: apiOnly ? '1' : '0' } },
-    debugOnly, CONFIG: { planNameOverride: 'chatgptplusplan', chatgptToken: 'synthetic-token' },
+    debugOnly, CONFIG: { planNameOverride: 'chatgptpro', chatgptToken: 'synthetic-token' },
     loginInfo: { session: { accessToken: 'synthetic-token' } },
-    planType: 'plus', billingCountry: 'MY', billingCurrency: 'MYR',
+    planType: 'pro200', billingCountry: 'MY', billingCurrency: 'MYR',
     cdkCode: 'synthetic-code', email: 'fixture@example.test', context: {}, paymentSucceeded: false,
     page: { url: () => checkoutUrl }, sanitizeCheckoutDiagnostic: (value) => value,
     openApiCheckout: async (_page, options) => {
@@ -376,9 +376,9 @@ test('API-first checkout, same-region UI fallback and the no-payment debug stop 
       ...(scenario.debugOnly ? ['verify', 'screenshot'] : ['payment'])]);
     assert.equal(integrated.calls[0][1].country, 'MY');
     assert.equal(integrated.calls[0][1].currency, 'MYR');
-    assert.equal(integrated.calls[0][1].planType, 'plus');
+    assert.equal(integrated.calls[0][1].planType, 'pro200');
     if (scenario.failApi)
-      assert.deepEqual(integrated.calls[1], ['ui', { region: 'MY', planType: 'plus' }]);
+      assert.deepEqual(integrated.calls[1], ['ui', { region: 'MY', planType: 'pro200' }]);
   }
 });
 
