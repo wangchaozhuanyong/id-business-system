@@ -1,5 +1,5 @@
 diff --git a/stripe-payment.js b/stripe-payment.js
-index e905998c..68138975 100644
+index e905998c..a925dab7 100644
 --- a/stripe-payment.js
 +++ b/stripe-payment.js
 @@ -22,6 +22,14 @@ const {
@@ -140,7 +140,7 @@ index e905998c..68138975 100644
 -                readQuote: async () => checkoutQuote(await page.locator('body').innerText({ timeout: 3000 })) }))
 -                throw new Error('approval_stopped');
 +            const approvalStartedAt = Date.now();
-+            const approvalHeartbeat = setInterval(() => console.log('[Keepalive] 等待人工确认...'), 30000);
++            const approvalHeartbeat = typeof setInterval === 'function' ? setInterval(() => console.log('[Keepalive] 等待人工确认...'), 30000) : null;
 +            let approvalAuthorized;
 +            try {
 +                approvalAuthorized = await authorizeSubmit({ approvals, card: approvalCard, jobKey: process.env.JOB_KEY,
@@ -149,7 +149,7 @@ index e905998c..68138975 100644
 +                    currentPage: () => page.isClosed() ? '' : page.url(),
 +                    readQuote: async () => checkoutQuote(await page.locator('body').innerText({ timeout: 3000 })) });
 +            } finally {
-+                clearInterval(approvalHeartbeat);
++                if (approvalHeartbeat && typeof clearInterval === 'function') clearInterval(approvalHeartbeat);
 +            }
 +            // 人工确认等待期间暂停总预算：把等待时间加回截止时间。
 +            if (globalThis.__AUTOMATION_DEADLINE__) {
