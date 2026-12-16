@@ -270,10 +270,10 @@ index 998caab9..3645dd62 100644
 +  return remainingAutomationBudget() || fallback;
 +}
 diff --git a/pricing-checkout.js b/pricing-checkout.js
-index c64d4c1d..3fc4158d 100644
+index c64d4c1d..915e6164 100644
 --- a/pricing-checkout.js
 +++ b/pricing-checkout.js
-@@ -644,15 +644,45 @@ async function pageShowsCurrency(page, regionCode) {
+@@ -644,15 +644,46 @@ async function pageShowsCurrency(page, regionCode) {
      return pageShowsTargetRegionPricing(page, regionCode);
  }
  
@@ -298,7 +298,9 @@ index c64d4c1d..3fc4158d 100644
 +    await page.locator('main, [role="dialog"]').first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
 +    await page.waitForTimeout(300);
  
-     await clearHumanVerification(page, { phase: 'pricing-page', maxWaitMs: 120000 });
+-    await clearHumanVerification(page, { phase: 'pricing-page', maxWaitMs: 120000 });
++    const __hv = await clearHumanVerification(page, { phase: 'pricing-page', maxWaitMs: 120000 });
++    if (__hv && __hv.cleared === false) throw new Error('定价页人机验证未通过（Cloudflare）');
  
      await assertChatGptLoggedIn(page, '定价页');
  
@@ -322,7 +324,7 @@ index c64d4c1d..3fc4158d 100644
      const url = page.url();
      if (!url.includes('chatgpt.com')) {
          throw new Error(`定价页打开失败，当前 URL: ${url}`);
-@@ -698,7 +728,11 @@ async function selectPricingRegion(page, regionCode) {
+@@ -698,7 +729,11 @@ async function selectPricingRegion(page, regionCode) {
              if (!selected) {
                  console.warn(`[Warn] 地区菜单已打开，但未找到 ${code} 对应选项（将尝试滚动列表）`);
              } else {
@@ -335,7 +337,7 @@ index c64d4c1d..3fc4158d 100644
              }
          } else {
              console.warn('[Warn] 未能打开地区选择器，尝试直接滚动/点击目标地区');
-@@ -706,7 +740,7 @@ async function selectPricingRegion(page, regionCode) {
+@@ -706,7 +741,7 @@ async function selectPricingRegion(page, regionCode) {
              await page.waitForTimeout(1500);
          }
  
@@ -344,7 +346,7 @@ index c64d4c1d..3fc4158d 100644
          await page.waitForTimeout(1000);
  
          if (await pageShowsTargetRegionPricing(page, code)) {
-@@ -1011,11 +1045,18 @@ async function waitForCheckoutPage(page, timeout = 90000) {
+@@ -1011,11 +1046,18 @@ async function waitForCheckoutPage(page, timeout = 90000) {
  }
  
  async function openPricingCheckout(page, { region, planType }) {
@@ -363,7 +365,7 @@ index c64d4c1d..3fc4158d 100644
      if (proSelection) await verifyProPricingCheckout(page, proSelection);
      return checkoutUrl;
  }
-@@ -1032,3 +1073,11 @@ module.exports = {
+@@ -1032,3 +1074,11 @@ module.exports = {
      waitForCheckoutPage,
      pageShowsTargetRegionPricing
  };
