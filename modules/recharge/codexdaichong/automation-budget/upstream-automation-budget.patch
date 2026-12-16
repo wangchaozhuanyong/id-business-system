@@ -423,6 +423,28 @@ index 22c5153a..a0b8eee2 100644
                      planNameOverride,
                      verifyPage: !debugOnly
                  });
+diff --git a/plan-registry.js b/plan-registry.js
+index aaa1dc80..1675d6da 100644
+--- a/plan-registry.js
++++ b/plan-registry.js
+@@ -20,7 +20,7 @@ const PLAN_REGISTRY = Object.freeze({
+         type: 'pro100',
+         label: 'Pro 100',
+         displayLabel: 'ChatGPT Pro 100',
+-        checkoutPlanName: '',
++        checkoutPlanName: 'chatgptpro',
+         desolatePlanCode: '',
+         credentialAliases: Object.freeze(['pro100', 'pro_100', 'pro-100', 'pro 100', 'chatgptpro100', 'chatgpt_pro100', 'chatgpt-pro100', 'chatgpt pro 100']),
+         orbitcardPriceAliases: Object.freeze(['pro100', 'pro_100', 'pro-100', 'pro 100', 'pro']),
+@@ -44,7 +44,7 @@ const PLAN_REGISTRY = Object.freeze({
+         type: 'pro500',
+         label: 'Pro 500',
+         displayLabel: 'ChatGPT Pro 500',
+-        checkoutPlanName: '',
++        checkoutPlanName: 'chatgptpro',
+         desolatePlanCode: '',
+         credentialAliases: Object.freeze(['pro500', 'pro_500', 'pro-500', 'pro 500', 'chatgptpro500', 'chatgpt_pro500', 'chatgpt-pro500', 'chatgpt pro 500']),
+         orbitcardPriceAliases: Object.freeze(['pro500', 'pro_500', 'pro-500']),
 diff --git a/payment-retry.js b/payment-retry.js
 index ec17fe0b..1b7d1344 100644
 --- a/payment-retry.js
