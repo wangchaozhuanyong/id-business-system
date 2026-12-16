@@ -1,10 +1,10 @@
 {
   "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
-  "patchSha256": "579985cb7a821943abf28b632d4a762116ce91533fbe37e8f29d7ac06a623283",
+  "patchSha256": "487906f8e44f9fc009ef621dd6c021a9582d1425b75508f06ff18240016af902",
   "files": {
     "stripe-payment.js": {
       "original": "e905998c84d4bd4986f2af15c17fcbc6862018a8",
-      "approved": "e8edad4e2f338fbef4cb182ff78c462f614fe90e"
+      "approved": "681389755d77159d3f66da645c1e6eb56fa10aa3"
     },
     "chatgpt.js": {
       "original": "998caab9eb70f3b075e4aeff49a2c18512a67604",

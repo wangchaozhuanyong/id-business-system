@@ -1,5 +1,5 @@
 diff --git a/stripe-payment.js b/stripe-payment.js
-index e905998c..e8edad4e 100644
+index e905998c..68138975 100644
 --- a/stripe-payment.js
 +++ b/stripe-payment.js
 @@ -22,6 +22,14 @@ const {
@@ -130,15 +130,6 @@ index e905998c..e8edad4e 100644
      await fillOpenAiBillingInputs(page, scope, expected, ['name', 'city', 'postal'], deadline);
      let status = await readOpenAiBillingStatus(page, scope, expected, stateAliases, deadline);
      let missing = missingFields(status);
-@@ -2464,7 +2492,7 @@ async function clickCheckoutSubmitButton(page, approvalCard) {
-         }
-     };
- 
--    const waitForSubmitEnabled = async (target, label, timeoutMs = 5000) => {
-+    const waitForSubmitEnabled = async (target, label, timeoutMs = automationTimeout(5000)) => {
-         const readAriaDisabled = async () => {
-             if (typeof target.getAttribute !== 'function') return null;
-             try { return await target.getAttribute('aria-disabled'); } catch (_) { return null; }
 @@ -2500,11 +2528,23 @@ async function clickCheckoutSubmitButton(page, approvalCard) {
              await target.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
              await page.waitForTimeout(randomBetween(150, 350));
