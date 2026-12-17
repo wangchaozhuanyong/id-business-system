@@ -38,7 +38,7 @@ function section(first, next) {
 
 const selection = section('const OPENAI_BILLING_FIELD_SELECTORS', 'async function resolveElementTag')
   + section('const US_STATE_LABELS', 'async function fillInputLocator')
-  + section('const BILLING_REGION_WAIT_MS', 'async function locateOpenAiBillingHeading');
+  + section('const BILLING_REGION_WAIT_MS', 'async function fillBillingByDomOrder');
 let browser;
 before(async () => { browser = await chromium.launch(); });
 after(async () => {
@@ -56,7 +56,8 @@ async function withPage(html, check) {
   }
 }
 
-const region = runInNewContext(selection + '({ selectBillingRegions, selectBillingRegion, billingRegionMatches });');
+const VM_SHIM = "function automationTimeout(fallback) { return fallback; }\nasync function verifyCardNumberInput() { return true; }\n";
+const region = runInNewContext(VM_SHIM + selection + '({ selectBillingRegions, selectBillingRegion, billingRegionMatches });');
 const states = [
   '<option value="NY">New York</option>',
   '<option value="DE">Delaware</option>'
@@ -185,29 +186,153 @@ test('a neighboring form cannot supply the missing billing state', async () => {
   });
 });
 
-test('a state reset after text filling cannot pass verification or reach the amount guard', async () => {
-  await withPage(`${country}<label>State<select autocomplete="billing address-level1">${states}</select></label>`, async page => {
-    const messages = [];
-    const done = async () => {};
+const billingAddress = { line1: '1 Test Street', city: 'Test City', postal_code: '19901', state: 'DE' };
+const cardFixture = '<iframe srcdoc="<input>"></iframe>'.repeat(3);
+const fillCard = runInNewContext(
+  VM_SHIM +
+  section('function normalizeCardExpiry', 'async function findVisibleInput')
+  + section('async function typeIntoFrameLocator', 'function isOpenAiCustomCheckout')
+  + 'fillCardFieldsOpenAiCheckout', {
+    prepareCheckoutCardSection: async () => {},
+    console: { log() {} }
+  });
+const billingFixture = `
+  <label>全名（可选）<input value="Optional name"></label>
+  <section><h2>账单地址</h2><label>全名<input></label>
+  ${country}<div id="address"></div><div id="details"></div></section>
+  <script>
+    document.querySelector('select[name=country]').onchange = () => {
+      document.querySelector('#address').innerHTML = '<label>地址<input></label>';
+      document.querySelector('#address input').oninput = () => setTimeout(() => {
+        document.querySelector('#details').innerHTML = '<label>城市<input></label><label>邮编<input></label>'
+          + '<label>地址第 2 行<input></label><label>州<select>${states}</select></label>';
+        document.querySelector('#details select').onchange = () => {
+          document.querySelector('label input').value = 'Optional name';
+          document.querySelector('section > label input').value = '';
+        };
+      }, 120);
+    };
+  </script>`;
+
+function billingHarness(context = {}) {
+  return runInNewContext(VM_SHIM + selection
+    + section('const OPENAI_BILLING_TEXT', 'async function findBillingControl')
+    + section('async function fillOpenAiCheckoutBilling', 'const BILLING_FULL_NAME_SELECTORS')
+    + 'fillOpenAiCheckoutBilling', {
+    console: { log() {}, warn() {} },
+    readCheckoutDueAmount: async () => null,
+    ensureCheckoutTaxFreeAmount: async () => ({ ok: true }),
+    resolveBillingDueResult: async () => ({}),
+    ...context
+  });
+}
+
+for (const plan of ['Plus', 'Pro100', 'Pro200', 'Pro500']) {
+  test(`${plan} fills the expanded Chinese billing form on the first pass`, async () => {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await withPage(cardFixture + billingFixture, async page => {
+        const messages = [];
+        const started = performance.now();
+        const card = await fillCard(page, { number: '4242424242424242', expiry: '1230', cvc: '123' }, 5000);
+        assert.equal(card.ok, true);
+        const billingStarted = performance.now();
+        const fill = billingHarness({ console: { log: msg => messages.push(msg) } });
+        const result = await fill(page, billingAddress, 'Billing Name');
+        assert.equal(result.ok, true, result.error);
+        assert.equal(await page.getByLabel('全名', { exact: true }).inputValue(), 'Billing Name');
+        assert.equal(await page.getByLabel('全名（可选）', { exact: true }).inputValue(), 'Optional name');
+        assert.equal(await page.getByLabel('地址第 2 行', { exact: true }).inputValue(), '');
+        assert.equal(await page.getByLabel('城市', { exact: true }).inputValue(), billingAddress.city);
+        assert.equal(await page.getByLabel('邮编', { exact: true }).inputValue(), billingAddress.postal_code);
+        assert.equal(messages.some(message => message.includes('仍需补填')), false);
+        const billingElapsed = Math.round(performance.now() - billingStarted);
+        const total = Math.round(performance.now() - started);
+        assert(billingElapsed < 7000, `Billing took ${billingElapsed}ms`);
+        assert(total < 15000, `Card and billing took ${total}ms`);
+        console.log(`[fixture] ${plan} ${attempt}/3 billing=${billingElapsed}ms total=${total}ms`);
+      });
+    }
+  });
+}
+
+test('a state that resets after typing cannot reach the amount guard', async () => {
+  await withPage(billingFixture, async page => {
+    await page.evaluate(() => {
+      document.addEventListener('input', event => {
+        const state = document.querySelector('#details select');
+        if (event.target.matches('#details input') && state) state.value = 'NY';
+      });
+      document.addEventListener('blur', event => {
+        if (event.target.matches('#details input') && event.target.value) event.target.value = '';
+      }, true);
+    });
     let amountChecks = 0;
-    const fill = runInNewContext(selection
-      + section('async function fillOpenAiCheckoutBilling', 'const BILLING_FULL_NAME_SELECTORS')
-      + section('async function readBillingFieldStatus', 'async function billingFullNameHasValue')
-      + 'fillOpenAiCheckoutBilling', {
-      console: { log: message => messages.push(message), warn: message => messages.push(message) },
-      suppressGoogleAddressAutocomplete: done, dismissAddressAutocomplete: done,
-      readCheckoutDueAmount: async () => null, locateOpenAiBillingHeading: done, focusOpenAiBillingSection: done,
-      readBillingInputValues: async () => ({ name: 'Fixture', line1: '', city: 'Fixture', postal: 'Fixture' }),
-      fillOpenAiBillingDirect: async () => {
-        await page.getByRole('combobox', { name: 'State' }).selectOption('NY');
-        return { line1: true, state: true, country: true };
-      },
+    const fill = billingHarness({
       ensureCheckoutTaxFreeAmount: async () => { amountChecks++; return { ok: true }; }
     });
-    const result = await fill(page, { state: 'DE' }, 'Fixture');
+    const result = await fill(page, billingAddress, 'Billing Name');
     assert.equal(result.ok, false);
-    assert.match(result.error, /state/);
+    assert.match(result.error, /city|postal/);
     assert.equal(amountChecks, 0);
-    assert.equal(messages.some(message => /账单地址校验通过/.test(message)), false);
+  });
+});
+
+test('a redraw after the postal write repairs only the changed billing name', async () => {
+  await withPage(billingFixture, async page => {
+    await page.evaluate(() => {
+      window.billingWrites = [];
+      document.querySelector('section').addEventListener('input', event => {
+        window.billingWrites.push(event.target.parentElement.textContent.trim());
+      });
+      document.querySelector('section').addEventListener('blur', event => {
+        if (event.target.parentElement.textContent.trim() === '邮编') {
+          document.querySelector('section > label input').value = '';
+        }
+      }, true);
+    });
+    let checked = false;
+    const fill = billingHarness({
+      readCheckoutDueAmount: async () => ({ amount: 112, currency: 'PHP' }),
+      ensureCheckoutTaxFreeAmount: async (candidate, address, baseline) => {
+        assert.equal(candidate, page);
+        assert.deepEqual(address, billingAddress);
+        assert.equal(baseline, 112);
+        assert.equal(await page.getByLabel('全名', { exact: true }).inputValue(), 'Billing Name');
+        checked = true;
+        return { ok: true };
+      }
+    });
+    assert.equal((await fill(page, billingAddress, 'Billing Name')).ok, true);
+    assert.equal(checked, true);
+    const writes = await page.evaluate(() => window.billingWrites);
+    assert.equal(writes.filter(label => label === '全名').length, 2);
+    assert.equal(writes.filter(label => label === '邮编').length, 1);
+  });
+});
+
+test('checkout shortcut requires a live card input on the current checkout', async () => {
+  const isReady = runInNewContext(section('async function isCustomCheckoutCardReady', 'async function completeStripeCardPayment')
+    + 'isCustomCheckoutCardReady', {
+    URL,
+    isHumanVerificationVisible: page => page.getByText('Verify you are human').isVisible(),
+    require: () => ({ isCheckoutLoginGate: async () => false, hasVisibleLoginChrome: async () => false })
+  });
+  await withPage('<h1>Due today</h1><input type="email"><input autocomplete="cc-number" disabled>', async page => {
+    const url = 'https://chatgpt.com/checkout/openai_llc/test123';
+    const fixture = {
+      url: () => url,
+      locator: page.locator.bind(page),
+      getByText: page.getByText.bind(page),
+      frames: page.frames.bind(page),
+      mainFrame: page.mainFrame.bind(page)
+    };
+    assert.equal(await isReady(fixture), false);
+    await page.locator('[autocomplete="cc-number"]').evaluate(input => { input.disabled = false; });
+    assert.equal(await isReady(fixture, url + 'other'), false);
+    assert.equal(await isReady(fixture), true);
+    await page.locator('body').evaluate(body => body.insertAdjacentHTML('beforeend', '<dialog open>Verify you are human</dialog>'));
+    assert.equal(await isReady(fixture), false);
+    await page.setContent('<h1>Due today</h1><p>Something went wrong</p><input autocomplete="cc-number">');
+    assert.equal(await isReady(fixture), false);
   });
 });
