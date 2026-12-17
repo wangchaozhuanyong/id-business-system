@@ -1,0 +1,34 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "48398f32011a3d01085715b8cea57282e240b88e3e5703490260ec112c7e32f5",
+  "files": {
+    "stripe-payment.js": {
+      "original": "e905998c84d4bd4986f2af15c17fcbc6862018a8",
+      "approved": "a925dab75c1ba6573f7763239d5dd644f873d017"
+    },
+    "chatgpt.js": {
+      "original": "998caab9eb70f3b075e4aeff49a2c18512a67604",
+      "approved": "3645dd62d62ea558d06f812a5e22aacaae097064"
+    },
+    "pricing-checkout.js": {
+      "original": "c64d4c1dbc61834b7e634b951b1a7c0b8d911e04",
+      "approved": "1f5e5a5155a49ae9e30b7c66a65d9250d0763a74"
+    },
+    "session-auth.js": {
+      "original": "af9e6368dcb64251494b128b2e8cb8d51c204ded",
+      "approved": "e6db4364e4f1e1bf88b266df27e7946a8368f487"
+    },
+    "index.js": {
+      "original": "22c5153a7df432e1c85d8e1555d81eb9a37ce467",
+      "approved": "9fcacab5926a6b5f812f4f16d25cc2fc5cb06e7b"
+    },
+    "plan-registry.js": {
+      "original": "aaa1dc800b4cd78e74eb3d7b7bea18f92e82bd1a",
+      "approved": "ffe1804fd758fbfcecaf14cf8d95024e5694bcf1"
+    },
+    "payment-retry.js": {
+      "original": "ec17fe0b1a02b00f72cebb662fb52c9523aeb36b",
+      "approved": "1b7d1344e3a7f239577c7f1f08d8e9af3d3084d9"
+    }
+  }
+}

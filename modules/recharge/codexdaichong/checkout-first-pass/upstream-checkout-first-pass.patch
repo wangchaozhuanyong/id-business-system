@@ -1,0 +1,546 @@
+diff --git a/chatgpt.js b/chatgpt.js
+index 1c4f2683..998caab9 100644
+--- a/chatgpt.js
++++ b/chatgpt.js
+@@ -429,17 +429,7 @@ async function assertCheckoutPageReady(page) {
+         throw new Error('Checkout 页面仍被 Cloudflare 人机验证拦截');
+     }
+ 
+-    if (await isCheckoutPaymentReady(page)) {
+-        return currentUrl;
+-    }
+-
+-    const checkoutReady = /Configure your plan|Subscribe|Plus plan|Pro plan|Due today|Card number|Expiration date|Security code|Monthly subscription/i.test(pageText);
+-
+-    if (checkoutReady) {
+-        return currentUrl;
+-    }
+-
+-    if (/Page not found|could not be found|Something went wrong|contact the merchant/i.test(pageText)) {
++    if (/Page not found|could not be found|Something went wrong|contact the merchant|checkout could not be completed|checkout session has expired/i.test(pageText)) {
+         throw new Error(`支付链接无效: ${currentUrl.slice(0, 120)}`);
+     }
+ 
+@@ -451,6 +441,11 @@ async function assertCheckoutPageReady(page) {
+         throw new Error(`支付链接无效 (404): ${currentUrl.slice(0, 120)}`);
+     }
+ 
++    if (await isCheckoutPaymentReady(page)
++        || /Configure your plan|Subscribe|Plus plan|Pro plan|Due today|Card number|Expiration date|Security code|Monthly subscription/i.test(pageText)) {
++        return currentUrl;
++    }
++
+     throw new Error(`无法确认 Checkout 支付表单已加载: ${currentUrl.slice(0, 120)}`);
+ }
+ 
+@@ -464,7 +459,9 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+     console.log(`🧭 [步骤] 正在通过 API 创建 Checkout (country=${region}, currency=${billingCurrency}, plan=${planType})...`);
+ 
+     const request = page.context().request;
++    const sessionStartedAt = Date.now();
+     const actualSession = await readCheckoutSession(request, { accessToken, sessionData });
++    console.log(`[Timing] Checkout 会话准备 ${Date.now() - sessionStartedAt}ms`);
+     const token = actualSession.accessToken;
+     const gpt = new ChatGPTService(request, token);
+     const checkout = await gpt.createCheckoutSession(planType, region, billingCurrency, planNameOverride, page);
+@@ -484,7 +481,8 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+     const openedAt = Date.now();
+     try {
+         await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
+-        // 表单就绪由下面的 clearHumanVerification 轮询确认；不再等 networkidle 与固定 2 秒。
++        console.log(`[Timing] Checkout 页面导航 ${Date.now() - openedAt}ms`);
++        const readyStartedAt = Date.now();
+ 
+         const { hasVisibleLoginChrome, isCheckoutLoginGate, buildSessionNotLoggedInError } = require('./auth-page-detect');
+         if (await isCheckoutLoginGate(page) || await hasVisibleLoginChrome(page)) {
+@@ -494,7 +492,9 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+         }
+ 
+         const { clearHumanVerification, buildCaptchaRequiredError } = require('./human-verification');
+-        const captchaResult = await clearHumanVerification(page, {
++        const { isCustomCheckoutCardReady } = require('./stripe-payment');
++        const cardReady = await isCustomCheckoutCardReady(page, url);
++        const captchaResult = cardReady ? { cleared: true } : await clearHumanVerification(page, {
+             phase: 'checkout-open',
+             maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 120000),
+             maxBypassRounds: 6,
+@@ -517,6 +517,7 @@ async function openApiCheckout(page, { accessToken, sessionData, planType, count
+         const currentUrl = await assertCheckoutPageReady(page);
+ 
+         await assertChatGptLoggedIn(page, 'Checkout');
++        console.log(`[Timing] Checkout 就绪核验 ${Date.now() - readyStartedAt}ms`);
+         console.log(`✅ [步骤] Checkout 页面已打开: ${currentUrl.slice(0, 100)}...`);
+         return { checkoutUrl: currentUrl, sessionId: checkout.sessionId, diagnostic: checkout.diagnostic };
+     } catch (error) {
+diff --git a/stripe-payment.js b/stripe-payment.js
+index 954bb339..e905998c 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -14,7 +14,6 @@ const fs = require('fs');
+ const path = require('path');
+ const {
+     isHumanVerificationVisible,
+-    isCheckoutPaymentReady,
+     clearHumanVerification,
+     buildCaptchaRequiredError,
+     hasCheckoutCaptchaOverlayText,
+@@ -425,7 +424,7 @@ async function ensureCheckoutTaxFreeAmount(page, address, baselineAmount) {
+     const retry = await waitForCheckoutTaxRecalculation(page, { baselineAmount, maxWaitMs: 8000 });
+     if (retry.ok && retry.due?.amount <= taxFreeMax) {
+         const region = await readBillingRegionStatus(page, address);
+-        if (region.country && region.state) return retry;
++        if (region.country && region.state) return { ...retry, addressUpdated: true };
+         const missing = region.country ? 'state' : 'country';
+         return { ok: false, due: retry.due, error: `账单地址未完整填写 (缺失: ${missing})` };
+     }
+@@ -511,6 +510,29 @@ function verifyAccountPlan(accessToken) {
+     });
+ }
+ 
++async function isCustomCheckoutCardReady(page, expectedUrl = page.url()) {
++    try {
++        const expected = new URL(expectedUrl);
++        const current = new URL(page.url());
++        if (current.origin !== 'https://chatgpt.com' || current.origin !== expected.origin
++            || current.pathname !== expected.pathname || !/^\/checkout\/openai_llc\/[^/]+\/?$/.test(current.pathname)) return false;
++        const summary = await page.locator('body').innerText({ timeout: 1000 });
++        if (!/(?:total due today|due today|今日应付)/i.test(summary)
++            || /could not be completed|something went wrong|page not found|session has expired|loading checkout|getting your plan ready/i.test(summary)) return false;
++        const selector = 'input[autocomplete~="cc-number"], input[name="cardnumber"], input[data-elements-stable-field-name="cardNumber"]';
++        for (const frame of page.frames()) {
++            if (frame !== page.mainFrame() && !/^https:\/\/(?:js|checkout)\.stripe\.com\//.test(frame.url())) continue;
++            const input = frame.locator(selector).filter({ visible: true });
++            if (await input.count() === 1 && await input.isEditable({ timeout: 500 }).catch(() => false)) {
++                const { isCheckoutLoginGate, hasVisibleLoginChrome } = require('./auth-page-detect');
++                return !(await isCheckoutLoginGate(page) || await hasVisibleLoginChrome(page)
++                    || await isHumanVerificationVisible(page));
++            }
++        }
++    } catch (_) { /* The navigation may still be replacing the checkout document. */ }
++    return false;
++}
++
+ async function completeStripeCardPayment(page, cardInfo, address, options = {}) {
+     const ELEMENT_TIMEOUT = 45000;
+     const cardAttempt = Number(options.cardAttempt) || 1;
+@@ -532,16 +554,14 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+             }
+         } else {
+         console.log('[Stripe] Step 0: 等待 Checkout 支付页就绪...');
+-        // 结账页刚由 openApiCheckout 验过支付表单与登录门；已就绪时不再重复清一轮验证。
+-        const captchaClear = await isCheckoutPaymentReady(page).catch(() => false)
+-            ? { cleared: true, skipped: true, via: 'already-ready' }
++        const captchaClear = await isCustomCheckoutCardReady(page) ? { cleared: true }
+             : await clearHumanVerification(page, {
+-                phase: 'pre-fill-card',
+-                maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 90000),
+-                maxBypassRounds: 3,
+-                requireCheckoutReady: true,
+-                checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 20000)
+-            });
++            phase: 'pre-fill-card',
++            maxWaitMs: Number(process.env.CAPTCHA_CLEAR_TIMEOUT_MS || 90000),
++            maxBypassRounds: 3,
++            requireCheckoutReady: true,
++            checkoutReadyWaitMs: Number(process.env.CHECKOUT_READY_WAIT_MS || 20000)
++        });
+         if (!captchaClear.cleared) {
+             const screenshotPath = await saveDebugScreenshot(page, captchaClear.checkoutNotReady ? 'checkout_not_ready' : 'captcha_before_card_fill');
+             if (captchaClear.checkoutNotReady) {
+@@ -628,12 +648,12 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+         }
+ 
+         // 离开卡号 iframe，点击账单区确保主文档获得焦点
+-        await focusOpenAiBillingSection(page);
++        if (!openAiCheckout) await focusOpenAiBillingSection(page);
+ 
+         // 等待账单地址区域出现（chatgpt.com/checkout 在填完卡号后才会展示）
+         console.log('[Stripe] Step 5: 等待账单地址表单出现...');
+         await waitForBillingFields(page, 8000);
+-        await page.waitForTimeout(1200);
++        if (!openAiCheckout) await page.waitForTimeout(1200);
+ 
+         holderName = generateRandomName();
+ 
+@@ -1550,84 +1570,67 @@ async function selectBillingComboboxItem(page, item, optionLabels, logLabel) {
+     return false;
+ }
+ 
+-async function fillOpenAiBillingDirect(page, address, fullName) {
+-    const filled = { name: false, line1: false, city: false, postal: false };
+-    const filledAt = Date.now();
+-    const directWait = 1500;
+-    // 街道先填：先填邮编再填街道，Stripe 的地址联想/重算会把邮编冲掉。
+-    filled.line1 = await fillBillingLine1Strict(page, address.line1);
+-    if (!filled.line1) {
+-        filled.line1 = await fillFirstVisibleSelector(
+-            page,
+-            OPENAI_BILLING_FIELD_SELECTORS.line1,
+-            address.line1,
+-            '街道地址',
+-            directWait
+-        );
+-    }
+-    if (filled.line1) {
+-        await dismissAddressAutocomplete(page);
+-        await page.waitForTimeout(400);
+-    }
+-    filled.city = await fillFirstVisibleSelector(
+-        page,
+-        OPENAI_BILLING_FIELD_SELECTORS.city,
+-        address.city,
+-        '城市',
+-        directWait
+-    );
+-    filled.postal = await fillFirstVisibleSelector(
+-        page,
+-        OPENAI_BILLING_FIELD_SELECTORS.postal,
+-        address.postal_code,
+-        '邮编',
+-        directWait
+-    );
+-    filled.name = await fillFirstVisibleSelector(
+-        page,
+-        OPENAI_BILLING_FIELD_SELECTORS.name,
+-        fullName,
+-        '账单全名',
+-        directWait
+-    );
+-    console.log(`  [Timing] 账单字段填写 ${Date.now() - filledAt}ms`);
++const OPENAI_BILLING_TEXT = {
++    name: [/^(?:full name|billing name|name|全名|姓名)$/i, 'input[autocomplete="billing name"]'],
++    line1: [/^(?:address|address line\s*1|street address|地址|地址第\s*1\s*行|街道地址)$/i, 'input[autocomplete~="address-line1"]'],
++    city: [/^(?:city|locality|城市)$/i, 'input[autocomplete~="address-level2"], input[name="city"]'],
++    postal: [/^(?:zip(?: code)?|postal code|邮编|邮政编码)$/i, 'input[autocomplete~="postal-code"], input[name="postal_code"]']
++};
+ 
+-    return filled;
++async function openAiBillingScope(country) {
++    const section = country.field.locator(
++        'xpath=ancestor::*[self::form or .//*[translate(normalize-space(text()), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")="billing address" or normalize-space(text())="账单地址"]][1]'
++    );
++    return await section.count() === 1 ? { frame: country.frame, root: section } : null;
+ }
+ 
+-async function fillOpenAiBillingBySectionMeta(page, address, fullName) {
+-    const filled = { name: false, line1: false, city: false, postal: false };
+-
+-    await focusOpenAiBillingSection(page);
+-    let items = await getBillingInputsBelowHeading(page);
+-    console.log(`  [Stripe] Billing 区可见控件: ${items.length} 个`);
++async function findOpenAiBillingInput(scope, key) {
++    const [name, extra] = OPENAI_BILLING_TEXT[key];
++    const { root } = scope;
++    const input = root.locator('input:not([type="hidden"]), textarea');
++    const candidates = root.locator([...OPENAI_BILLING_FIELD_SELECTORS[key], extra].join(', '))
++        .or(root.getByRole('textbox', { name })).or(root.getByLabel(name)).or(root.getByPlaceholder(name))
++        .and(input).filter({ visible: true });
++    return await candidates.count() === 1 ? candidates : null;
++}
+ 
+-    if (items.length === 0) {
+-        await page.waitForTimeout(1500);
+-        items = await getBillingInputsBelowHeading(page);
+-        console.log(`  [Stripe] 重试后 Billing 区控件: ${items.length} 个`);
+-    }
++function normalizeOpenAiBillingValue(value) {
++    return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
++}
+ 
+-    const nameItem = await pickBillingItem(items, [/full name/, /billing name/, /^name$/, /姓名/, /全名/])
+-        || items.find((item) => /name/.test(item.hay) && !/country|address|city|state|postal|zip/.test(item.hay))
+-        || items[0];
+-    filled.name = await fillBillingTextItem(nameItem, fullName, '账单全名');
++async function readOpenAiBillingInput(field, expected, deadline) {
++    if (!field || Date.now() >= deadline || !normalizeOpenAiBillingValue(expected)) return false;
++    const value = await field.evaluate(node => node.getAttribute('aria-invalid') === 'true' ? null : node.value,
++        undefined, { timeout: Math.max(1, deadline - Date.now()) }).catch(() => null);
++    return normalizeOpenAiBillingValue(value) === normalizeOpenAiBillingValue(expected);
++}
+ 
+-    const line1Item = await findBillingLine1ItemAfterCountry(page)
+-        || await pickBillingItem(items, [/address-line1/, /address line 1/, /line1/, /street/]);
+-    if (line1Item?.el) {
+-        filled.line1 = await fillBillingLine1Element(line1Item.el, address.line1, 'section-meta');
+-    } else {
+-        filled.line1 = await fillBillingLine1Strict(page, address.line1);
++async function fillOpenAiBillingInputs(page, scope, expected, keys, deadline) {
++    const pending = new Set(keys);
++    while (pending.size && Date.now() < deadline) {
++        const candidates = await Promise.all([...pending].map(async key => [key, await findOpenAiBillingInput(scope, key)]));
++        for (const [key, field] of candidates) {
++            if (!field || Date.now() >= deadline || !normalizeOpenAiBillingValue(expected[key])) continue;
++            if (!await readOpenAiBillingInput(field, expected[key], deadline)) {
++                if (Date.now() >= deadline) break;
++                try {
++                    await field.fill(String(expected[key]), { timeout: Math.max(1, deadline - Date.now()) });
++                    if (Date.now() < deadline) await field.blur({ timeout: Math.max(1, deadline - Date.now()) });
++                } catch (_) { continue; /* The checkout may replace an input while updating the address. */ }
++            }
++            pending.delete(key);
++        }
++        if (pending.size && Date.now() < deadline) await page.waitForTimeout(Math.min(75, deadline - Date.now()));
+     }
++}
+ 
+-    const cityItem = await pickBillingItem(items, [/address-level2/, /^city$/, /城市/]);
+-    filled.city = await fillBillingTextItem(cityItem, address.city, '城市');
+-
+-    const postalItem = await pickBillingItem(items, [/postal-code/, /postal code/, /zip code/, /^zip$/, /邮编/, /邮政/]);
+-    filled.postal = await fillBillingTextItem(postalItem, address.postal_code, '邮编');
+-
+-    return filled;
++async function readOpenAiBillingStatus(page, scope, expected, stateAliases, deadline) {
++    const fields = await Promise.all(Object.entries(expected).map(async ([key, value]) => [
++        key, await readOpenAiBillingInput(await findOpenAiBillingInput(scope, key), value, deadline)
++    ]));
++    const country = await billingRegionMatches(page, 'country', BILLING_COUNTRY_ALIASES, scope, deadline);
++    const state = country && await billingRegionMatches(page, 'state', stateAliases, scope, deadline);
++    return { ...Object.fromEntries(fields), country, state };
+ }
+ 
+ async function findBillingControl(page, labelPatterns, role = 'textbox') {
+@@ -1903,7 +1906,8 @@ async function billingRegionScope({ frame, field }) {
+     return { frame, root: await form.count().catch(() => 0) ? form : frame };
+ }
+ 
+-async function billingRegionMatches(page, key, values, scope) {
++async function billingRegionMatches(page, key, values, scope, deadline = Date.now() + 500) {
++    if (Date.now() >= deadline) return false;
+     const candidate = await findBillingRegionControl(page, key, scope);
+     if (!candidate) return false;
+     const state = await readBillingRegionControl(candidate.field, normalizeBillingRegionAliases(values), 500);
+@@ -1920,14 +1924,6 @@ async function readBillingRegionStatus(page, address) {
+     return { country, state };
+ }
+ 
+-async function locateOpenAiBillingHeading(page) {
+-    const heading = page.getByText(/^Billing address$|^账单地址$/i).first();
+-    await heading.waitFor({ state: 'visible', timeout: 3000 });
+-    await heading.scrollIntoViewIfNeeded();
+-    return heading;
+-}
+-
+-/** 按 Billing address 标题下方的 DOM 顺序兜底填写 */
+ async function fillBillingByDomOrder(page, fullName, address, stateFullName) {
+     console.log('  [Stripe] 尝试按 DOM 顺序兜底填写...');
+     const items = await getBillingInputsBelowHeading(page);
+@@ -2012,127 +2008,57 @@ async function hasBillingValidationError(page) {
+  * OpenAI custom checkout 账单区 — getByLabel / combobox 为主
+  */
+ async function fillOpenAiCheckoutBilling(page, address, fullName) {
+-    let filled = { name: false, line1: false, city: false, postal: false };
+-
+-    console.log('  [Stripe] 开始填写账单地址（必填项）...');
+-    await suppressGoogleAddressAutocomplete(page);
+-    await dismissAddressAutocomplete(page);
++    const startedAt = Date.now();
++    const deadline = startedAt + 15000;
++    const expected = { name: fullName, line1: address.line1, city: address.city, postal: address.postal_code };
++    const stateAliases = [normalizeStateFullName(address.state), address.state];
++    const fail = missing => ({ ok: false, error: `账单地址未完整填写 (缺失: ${missing.join(', ')})` });
++    const missingFields = status => Object.keys(status).filter(key => !status[key]);
+ 
+     const preBillingDue = await readCheckoutDueAmount(page);
+     const baselineAmount = preBillingDue?.amount || null;
+-    if (baselineAmount) {
+-        const taxFree = estimateTaxFreeAmount(baselineAmount);
+-        console.log(
+-            `  [Stripe] 填地址前应付: ${preBillingDue.currency || ''} ${baselineAmount}`
+-            + (taxFree ? `（免税州目标约 ${taxFree.toFixed(2)}）` : '')
+-        );
+-    }
+-
+-    const deadline = Date.now() + BILLING_REGION_WAIT_MS;
+-    const regionIssue = await selectBillingRegions(page, address, deadline);
+-    if (regionIssue) {
+-        return { ok: false, error: `账单地址未完整填写 (缺失: ${regionIssue})`, filled };
+-    }
+-
+-    if (await isOpenAiBillingFormComplete(page, address)) {
+-        console.log('  [Stripe] ✅ 账单表单已完整，跳过重复填写');
+-        const taxCheck = await ensureCheckoutTaxFreeAmount(page, address, baselineAmount);
+-        if (!taxCheck.ok) {
+-            return { ok: false, error: taxCheck.error, filled, skipped: true };
+-        }
+-        return {
+-            ok: true,
+-            filled,
+-            skipped: true,
+-            ...(await resolveBillingDueResult(page, taxCheck)),
+-        };
+-    }
+-
+-    try {
+-        await locateOpenAiBillingHeading(page);
+-        console.log('  [Stripe] ✅ 已定位账单地址区块');
+-    } catch (e) {
+-        console.warn(`  [Stripe] ⚠️ 账单标题不可见: ${e.message}`);
+-    }
+-
+-    await focusOpenAiBillingSection(page);
+-    filled = await fillOpenAiBillingDirect(page, address, fullName);
+-    filled = await syncFilledFlags(page, filled);
+-    await dismissAddressAutocomplete(page);
+-
+-    if (await isOpenAiBillingFormComplete(page, address, filled)) {
+-        console.log('  [Stripe] ✅ 账单地址校验通过（直连填写）');
+-        const taxCheck = await ensureCheckoutTaxFreeAmount(page, address, baselineAmount);
+-        if (!taxCheck.ok) {
+-            return { ok: false, error: taxCheck.error, filled };
+-        }
+-        return {
+-            ok: true,
+-            filled,
+-            ...(await resolveBillingDueResult(page, taxCheck)),
+-        };
+-    }
+-
+-    let status = await readBillingFieldStatus(page, address, filled);
+-    let missing = listBillingMissing(status);
+-
+-    if (missing.length > 0) {
++    const country = await selectBillingRegion(page, 'country', BILLING_COUNTRY_ALIASES,
++        Math.min(deadline, Date.now() + BILLING_REGION_WAIT_MS));
++    if (!country) return fail(['country']);
++    const scope = await openAiBillingScope(country);
++    if (!scope) return fail(Object.keys(expected));
++
++    // The first address line can mount the remaining controls. Write the name again only if a redraw clears it.
++    await fillOpenAiBillingInputs(page, scope, expected, ['line1'], deadline);
++    await selectBillingRegion(page, 'state', stateAliases,
++        Math.min(deadline, Date.now() + BILLING_REGION_WAIT_MS), scope);
++    await fillOpenAiBillingInputs(page, scope, expected, ['name', 'city', 'postal'], deadline);
++    let status = await readOpenAiBillingStatus(page, scope, expected, stateAliases, deadline);
++    let missing = missingFields(status);
++    console.log(`  [Timing] 账单首轮 ${Date.now() - startedAt}ms 缺项=${missing.join(',') || 'none'}`);
++    if (missing.length && Date.now() < deadline) {
+         console.log(`  [Stripe] 仍需补填: ${missing.join(', ')}`);
+-
+-        if (!status.name) {
+-            filled.name = await fillBillingFullNameStrict(page, fullName);
+-        }
+-        if (!status.line1) {
+-            filled.line1 = await fillBillingLine1Strict(page, address.line1);
+-        }
+-        if (!filled.line1 && !status.line1) {
+-            console.log('  [Stripe] 街道地址仍失败，尝试 section-meta 兜底...');
+-            const sectionFilled = await fillOpenAiBillingBySectionMeta(page, address, fullName);
+-            filled.line1 = filled.line1 || sectionFilled.line1;
+-            filled = await syncFilledFlags(page, filled);
+-        }
+-        if (!status.city) {
+-            filled.city = await fillBillingControl(page, [/^city$/i, /^城市$/i], address.city, '城市');
+-        }
+-        if (!status.postal) {
+-            filled.postal = await fillBillingControl(
+-                page,
+-                [/postal code/i, /zip code/i, /邮政编码/i, /^zip$/i],
+-                address.postal_code,
+-                '邮编'
+-            );
++        if (missing.includes('country')) await selectBillingRegion(page, 'country', BILLING_COUNTRY_ALIASES, deadline, scope);
++        if (missing.includes('line1')) await fillOpenAiBillingInputs(page, scope, expected, ['line1'], deadline);
++        if (missing.includes('state') || missing.includes('country') || missing.includes('line1')) {
++            await selectBillingRegion(page, 'state', stateAliases, deadline, scope);
+         }
+-        filled = await syncFilledFlags(page, filled);
+-        await dismissAddressAutocomplete(page);
++        // Region or street repairs can redraw the remaining fields. The writer preserves matching values.
++        const fields = missing.some(key => ['country', 'state', 'line1'].includes(key))
++            ? ['name', 'city', 'postal'] : missing;
++        await fillOpenAiBillingInputs(page, scope, expected, fields, deadline);
++        status = await readOpenAiBillingStatus(page, scope, expected, stateAliases, deadline);
++        missing = missingFields(status);
+     }
++    if (missing.length) return fail(missing);
+ 
+-    status = await readBillingFieldStatus(page, address, filled);
+-    missing = listBillingMissing(status);
+-
+-    if (missing.length > 0) {
+-        console.warn(`  [Stripe] ⚠️ 账单字段未全部填写: ${missing.join(', ')}`);
+-        if (missing.some(field => ['line1', 'country', 'state'].includes(field)) || await hasBillingValidationError(page)) {
+-            return {
+-                ok: false,
+-                error: `账单地址未完整填写 (缺失: ${missing.join(', ') || '校验未通过'})`,
+-                filled
+-            };
+-        }
+-    }
+-
+-    if (missing.length === 0) console.log('  [Stripe] ✅ 账单地址校验通过');
+-
++    console.log('  [Stripe] ✅ 账单地址校验通过');
+     const taxCheck = await ensureCheckoutTaxFreeAmount(page, address, baselineAmount);
+-    if (!taxCheck.ok) {
+-        return { ok: false, error: taxCheck.error, filled };
++    if (!taxCheck.ok) return { ok: false, error: taxCheck.error, filled: status };
++    if (taxCheck.addressUpdated) {
++        const current = await readOpenAiBillingStatus(page, scope, expected, stateAliases, Date.now() + 1000);
++        const missingAfterQuote = missingFields(current);
++        if (missingAfterQuote.length) return fail(missingAfterQuote);
+     }
+-    return {
+-        ok: true,
+-        filled,
+-        ...(await resolveBillingDueResult(page, taxCheck)),
+-    };
++    return { ok: true, filled: status, ...(await resolveBillingDueResult(page, taxCheck)) };
+ }
+ 
++
+ const BILLING_FULL_NAME_SELECTORS = [
+     '#billingAddress-nameInput',
+     'input[name="billingName"]',
+@@ -2227,42 +2153,6 @@ async function readBillingInputValues(page) {
+     return result;
+ }
+ 
+-async function readBillingFieldStatus(page, address, filled = {}) {
+-    const actual = await readBillingInputValues(page);
+-    const region = await readBillingRegionStatus(page, address);
+-    return {
+-        name: Boolean(actual.name) || Boolean(filled.name),
+-        line1: Boolean(actual.line1) || Boolean(filled.line1),
+-        city: Boolean(actual.city) || Boolean(filled.city),
+-        postal: Boolean(actual.postal) || Boolean(filled.postal),
+-        ...region
+-    };
+-}
+-
+-function listBillingMissing(status) {
+-    const missing = [];
+-    if (!status.name) missing.push('name');
+-    if (!status.line1) missing.push('line1');
+-    if (!status.city) missing.push('city');
+-    if (!status.postal) missing.push('postal');
+-    if (!status.state) missing.push('state');
+-    if (!status.country) missing.push('country');
+-    return missing;
+-}
+-
+-async function syncFilledFlags(page, filled) {
+-    const actual = await readBillingInputValues(page);
+-    if (actual.name) filled.name = true;
+-    if (actual.line1) filled.line1 = true;
+-    if (actual.city) filled.city = true;
+-    if (actual.postal) filled.postal = true;
+-    return filled;
+-}
+-
+-async function isOpenAiBillingFormComplete(page, address, filled = {}) {
+-    return listBillingMissing(await readBillingFieldStatus(page, address, filled)).length === 0;
+-}
+-
+ async function billingFullNameHasValue(page) {
+     const values = await readBillingInputValues(page);
+     if (values.name) return true;
+@@ -3052,6 +2942,7 @@ module.exports = {
+     waitForBillingFields,
+     fillBillingAddress,
+     fillOpenAiCheckoutBilling,
++    isCustomCheckoutCardReady,
+     discoverCardInputs,
+     prepareCheckoutCardSection,
+     readCheckoutDueAmount,

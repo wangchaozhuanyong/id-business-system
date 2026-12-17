@@ -1,0 +1,14 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "94e6dd7ed475a382ea746d615b3ff41a11e77b128ccf0b84ff434ad99afa0377",
+  "files": {
+    "chatgpt.js": {
+      "original": "1c4f2683259593319c5f38edc4419b422bbbb61a",
+      "approved": "998caab9eb70f3b075e4aeff49a2c18512a67604"
+    },
+    "stripe-payment.js": {
+      "original": "954bb3391c23905d69bf5a98f039e56cc4df0716",
+      "approved": "e905998c84d4bd4986f2af15c17fcbc6862018a8"
+    }
+  }
+}
