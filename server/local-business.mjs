@@ -200,7 +200,8 @@ const settingsActions = {
   apple_paid_prices_save: '保存苹果内购代付价',
   gpt_paid_prices_save: '保存 GPT 代付价格',
   claude_paid_prices_save: '保存 Claude 代付价格',
-  personal_paid_prices_save: '保存 Gemini／Grok 代付价格'
+  personal_paid_prices_save: '保存 Gemini／Grok 代付价格',
+  suppliers_save: '保存供应商设置'
 };
 const appleBalanceActions = {
   apple_order_charge: '登记苹果内购扣款或冲正',
@@ -4007,7 +4008,7 @@ function json(response, status, body) {
 function retainSettingsForWrite(data, previous) {
   const next = retainOrderSettings(data, previous);
   for (const key of ['customerTags', 'customerSources', 'costSettings', 'orderPrices', 'stockOrderPrices',
-    'gptPaidPrices', 'claudePaidPrices', 'applePaidPrices']) {
+    'gptPaidPrices', 'claudePaidPrices', 'applePaidPrices', 'suppliers']) {
     if (!Object.hasOwn(next, key) && previous && Object.hasOwn(previous, key)) next[key] = previous[key];
   }
   return next;

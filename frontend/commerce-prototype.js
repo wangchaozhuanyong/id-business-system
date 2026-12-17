@@ -5321,11 +5321,13 @@
       return true;
     }
     const snapshot = await localData.load('settings');
-    const nextData = { ...snapshot.data, suppliers: nextSuppliers };
-    const saved = await localData.save('settings', nextData, { version: snapshot.version, action: '保存供应商设置' });
+    const data = snapshot.data || { costSettings: safeClone(costSettings), mailboxTypes: A.modules.operations?.getMailboxTypes?.() || [] };
+    const nextData = { ...data, suppliers: nextSuppliers };
+    const saved = await localData.save('settings', snapshot.version, nextData, { action: 'suppliers_save' });
     currencySettings = saved.data;
     paymentSettingsVersion = saved.version;
     currencySettingsRevision++;
+    priceLoad = null;
     A.notify(message);
     A.render();
     return true;
