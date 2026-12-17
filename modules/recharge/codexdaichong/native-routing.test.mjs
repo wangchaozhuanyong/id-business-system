@@ -850,20 +850,40 @@ test('a line that holds the same exit across both probes is accepted as a single
   assert.equal(f.calls.filter(call => call[0] === 'probe').length, 2);
 });
 
-test('selection probes one bounded window and stops once a primary and two backups qualify', async () => {
+test('selection probes all eligible proxies in the country and picks the fastest line while reusing its session', async () => {
   const f = fixture({ rows: Array.from({ length: 12 }, (_, index) => proxy(index + 1, 1, 'PH')),
-    measure: () => ({ ip: '8.8.8.8', countryCode: 'PH', latencyMs: 10 }) });
+    measure: url => {
+      const id = Number(new URL(url).port) - 1000;
+      return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: id === 12 ? 5 : 100 + id,
+        endpoint: 'chatgpt', http: 'http/2' };
+    } });
   const route = await f.routing.resolve('plus');
-  assert.equal(route.proxyId, 1);
-  const probes = f.calls.filter(call => call[0] === 'probe').length;
-  assert.ok(probes >= 3 && probes <= 5, 'probes=' + probes);
+  assert.equal(route.proxyId, 12);
+  assert.equal(route.latencyMs, 5);
+  assert.equal(f.calls.filter(call => call[0] === 'probe').length, 12);
+  const launched = [];
+  await f.routing.verifiedStart(route, env => { launched.push(env.PROXY); })({});
+  assert.deepEqual(launched, [route.proxy]);
+  assert.equal(f.substitutions(), 12, 'each proxy session is resolved once during probe and reused at launch');
 });
 
-test('a pool where the whole window fails stops after the bounded batches', async () => {
+test('a pool where all eligible proxies fail probes every candidate and fails closed', async () => {
   const f = fixture({ rows: Array.from({ length: 12 }, (_, index) => proxy(index + 1, 1, 'PH')),
     countries: ['JP'] });
   await assert.rejects(f.routing.resolve('plus'), /未找到已核验/);
-  assert.equal(f.calls.filter(call => call[0] === 'probe').length, 10);
+  assert.equal(f.calls.filter(call => call[0] === 'probe').length, 12);
+});
+
+test('faster latency outranks higher historical success rate within the same grade', async () => {
+  const f = fixture({ rows: [proxy(1, 1, 'PH'), proxy(2, 1, 'PH')],
+    seedStats: [[1, { success: 1, fail: 9 }], [2, { success: 9, fail: 1 }]],
+    measure: url => {
+      const id = Number(new URL(url).port) - 1000;
+      return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: id === 1 ? 10 : 80,
+        endpoint: 'chatgpt', http: 'http/2' };
+    } });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 1);
 });
 
 test('measured success rate breaks a tie between two equally graded lines', async () => {

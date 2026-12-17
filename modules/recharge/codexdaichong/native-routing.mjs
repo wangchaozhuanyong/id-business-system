@@ -32,18 +32,11 @@ const traceEndpoints = Object.freeze({
   cloudflare: 'https://www.cloudflare.com/cdn-cgi/trace'
 });
 // Measured on the live PH pool: one trace takes 2–3 s, so 3.5 s was cutting
-// real lines at the margin. 4.5 s lowers the false-kill rate while five
-// parallel probes still finish well inside the 20 s selection budget.
+// real lines at the margin. Probe all eligible proxies for the target country
+// concurrently within the 20 s selection budget and pick the fastest line.
 const probeTimeoutMs = 4500;
 const selectionTimeoutMs = 20000;
-const probeConcurrency = 4;
-// Probe a bounded window instead of the whole pool, and stop as soon as one
-// primary plus two backups qualify. Every extra probe costs an extraction.
-const candidateWindow = 5;
-const minQualified = 3;
-// A pool where ten lines in a row fail is a pool that needs operator attention,
-// not more probing. Bounding the batches turns that into a fast, visible stop.
-const maxProbeBatches = 2;
+const probeConcurrency = 8;
 const stickyProbeLimit = 2;
 const gradeRanks = Object.freeze({ A: 2, B: 1, C: 0 });
 const neutralHistoryRate = 0.7;
@@ -290,7 +283,7 @@ const shuffle = rows => {
 
 /** Only resolves the startup environment. It never starts, cancels or retries payment. */
 export function createNativeRechargeRouting({ store, engineDir, probe, substituteSession, now = Date.now,
-  chooseOrder = shuffle, stickyVerification = true,
+  chooseOrder = shuffle, stickyVerification = false,
   onWarning = message => console.warn('[Recharge routing] ' + message),
   onStart = message => console.info('[Recharge routing] ' + message) }) {
   const exitProbe = probe ?? createExitProbe(engineDir);
@@ -591,44 +584,34 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     now() + selectionTimeoutMs, new Set([route.proxyId]));
   }
   async function rankCandidates(base, rows, deadline, measureProxy, materialize,
-    { exclude = new Set(), stats = new Map(), window = candidateWindow } = {}) {
+    { exclude = new Set(), stats = new Map() } = {}) {
     const pending = chooseOrder(rows.filter(row => !exclude.has(Number(row.id))));
     const ranked = [];
-    const qualified = () => ranked.length >= minQualified;
-    // An unlimited manual window also means unlimited batches.
-    const batchLimit = Number.isFinite(window) ? maxProbeBatches : Number.POSITIVE_INFINITY;
-    for (let offset = 0, batch = 0; offset < pending.length && batch < batchLimit; offset += window, batch++) {
-      if (now() >= deadline || qualified()) break;
-      const batch = pending.slice(offset, offset + window);
-      let next = 0;
-      async function measure() {
-        while (next < batch.length && now() < deadline) {
-          // Stop launching new probes once the quota is filled; probes already
-          // in flight may still finish and join the ranking.
-          if (qualified()) { next = batch.length; return; }
-          const row = batch[next++];
-          const raw = String(row.proxy_url);
-          const labelCountryCode = labelOf(row);
-          const resolved = materialize(raw);
-          const remaining = deadline - now();
-          if (remaining <= 0) break;
-          let result;
-          try { result = await measureProxy(Number(row.id), raw, resolved, remaining); }
-          catch { continue; }
-          if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
-              result.latencyMs < 0 || result.latencyMs > remaining) continue;
-          ranked.push(Object.freeze({ ...base, ...result, grade: gradeOf(result),
-            proxyId: Number(row.id), proxy: resolved, labelCountryCode }));
-        }
+    let next = 0;
+    async function measure() {
+      while (next < pending.length && now() < deadline) {
+        const row = pending[next++];
+        const raw = String(row.proxy_url);
+        const labelCountryCode = labelOf(row);
+        const resolved = materialize(raw);
+        const remaining = deadline - now();
+        if (remaining <= 0) break;
+        let result;
+        try { result = await measureProxy(Number(row.id), raw, resolved, remaining); }
+        catch { continue; }
+        if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
+            result.latencyMs < 0 || result.latencyMs > remaining) continue;
+        ranked.push(Object.freeze({ ...base, ...result, grade: gradeOf(result),
+          proxyId: Number(row.id), proxy: resolved, labelCountryCode }));
       }
-      await Promise.all(Array.from({ length: Math.min(probeConcurrency, batch.length) }, measure));
     }
-    // Grade first: a slow line that answers the ChatGPT edge beats a fast line
-    // that only reached the CF marketing trace. Latency is a tiebreaker now.
+    await Promise.all(Array.from({ length: Math.min(probeConcurrency, pending.length) }, measure));
+    // Grade first (ChatGPT edge > CF fallback), then lowest measured latency.
     return ranked.sort((a, b) =>
       gradeRanks[b.grade] - gradeRanks[a.grade] ||
+      a.latencyMs - b.latencyMs ||
       historyRate(stats, b.proxyId) - historyRate(stats, a.proxyId) ||
-      a.latencyMs - b.latencyMs || a.proxyId - b.proxyId);
+      a.proxyId - b.proxyId);
   }
   async function eligibleRows(active, country, { manualBrowser = false, loadTypes = readProxyTypes } = {}) {
     const countryCandidates = active.filter(row => labelOf(row) === country || labelOf(row) === null);
@@ -642,10 +625,10 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   }
   async function rankCountry(base, candidates, measureProxy, {
     deadline = now() + selectionTimeoutMs, materialize = substitute, exclude = new Set(),
-    stats = new Map(), window = candidateWindow
+    stats = new Map()
   } = {}) {
     const country = base.region;
-    const rank = rows => rankCandidates(base, rows, deadline, measureProxy, materialize, { exclude, stats, window });
+    const rank = rows => rankCandidates(base, rows, deadline, measureProxy, materialize, { exclude, stats });
     let ranked = await rank(candidates.filter(row => labelOf(row) === country));
     if (!ranked.length) ranked = await rank(candidates.filter(row => labelOf(row) === null));
     return ranked;
@@ -801,13 +784,10 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       if (candidates.length && labelOf(candidates[0]) === null &&
           !(await manualOptions(plan)).choices.some(choice => choice.id === proxyId)) candidates = [];
     }
-    // A manual probe measures every offered row: the operator asked for the
-    // whole list, and the shared pool's probe window does not apply here.
     const [selected] = await rankCountry(base, candidates, (id, raw, address, timeout) => {
       if (!address) throw new RechargeRouteError('所选代理不支持手动浏览器');
       return measureExit(id, raw, address, timeout, { manual: true });
-    }, { materialize: raw => manualBrowserProxy(substitute(raw))?.address,
-      window: Number.POSITIVE_INFINITY });
+    }, { materialize: raw => manualBrowserProxy(substitute(raw))?.address });
     if (!selected) {
       if (proxyId !== 'auto') throw new RechargeRouteError('所选线路测速未通过，请重测或改选线路');
       if (!candidates.length) throw new RechargeRouteError('没有符合测速条件的线路，请核对代理池的国家、启用状态、代理协议、认证方式及会话配置。');
