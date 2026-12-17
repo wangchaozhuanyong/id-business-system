@@ -1302,10 +1302,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     const port = values.port === undefined ? 4347 : Number(values.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('端口无效');
     const publicOrigin = values['public-origin'];
-    if (Boolean(publicOrigin) !== Boolean(values['data-dir']) || (publicOrigin && values['local-data']))
+    const localDataDir = values['local-data'] && values['data-dir'] ? values['data-dir'] : undefined;
+    if ((Boolean(publicOrigin) !== Boolean(values['data-dir']) && !localDataDir) || (publicOrigin && values['local-data']))
       throw new Error('正式站需要同时指定 HTTPS 地址和正式数据目录。');
-    if (publicOrigin) process.umask(0o077);
-    const { databasePath, authPath, relayPath } = publicOrigin
+    if (publicOrigin && process.platform !== 'win32') process.umask(0o077);
+    const { databasePath, authPath, relayPath } = publicOrigin || localDataDir
       ? await productionDataPaths(values['data-dir'])
       : values['local-data'] ? {
           databasePath: fileURLToPath(new URL('../.runtime/local-business.sqlite', import.meta.url)),

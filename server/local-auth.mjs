@@ -104,11 +104,11 @@ function readAccounts(accountPath) {
   }
   try {
     const file = fstatSync(descriptor);
+    const isPosix = process.platform !== 'win32' && typeof process.getuid === 'function';
     if (
       !file.isFile() ||
       file.size > 1024 * 1024 ||
-      (file.mode & 0o077) !== 0 ||
-      (typeof process.getuid === 'function' && file.uid !== process.getuid())
+      (isPosix && ((file.mode & 0o077) !== 0 || file.uid !== process.getuid()))
     ) {
       throw new Error('本机员工配置的文件或权限不正确');
     }

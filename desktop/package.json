@@ -1,0 +1,13 @@
+{
+  "name": "id-business-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI订阅管理系统 · 本机常驻桌面客户端",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "electron": "^35.0.0"
+  }
+}

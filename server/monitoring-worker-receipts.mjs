@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath, rename, unlink } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { recoveryStageLabels } from './monitoring-policy.mjs';
+import { hasPosixGroup, hasPosixMode, hasPosixOwner, isPosix } from './posix-guard.mjs';
 
 const workers = new Set(['backup', 'sheets']);
 const receiptPath = (directory, name) => join(directory, 'monitoring-' + name + '.json');
@@ -14,8 +15,8 @@ async function readReceiptFile(path, { uid, mode, gid }) {
   try {
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const file = await handle.stat();
-    if (!file.isFile() || file.nlink !== 1 || file.size > 1024 || file.uid !== uid ||
-        (gid !== undefined && file.gid !== gid) || (file.mode & 0o777) !== mode) return null;
+    if (!file.isFile() || file.nlink !== 1 || file.size > 1024 || !hasPosixOwner(file, uid) ||
+        !hasPosixGroup(file, gid) || !hasPosixMode(file, mode)) return null;
     const raw = Buffer.alloc(1025);
     const { bytesRead } = await handle.read(raw, 0, raw.length, 0);
     if (bytesRead === file.size) return JSON.parse(raw.subarray(0, bytesRead).toString('utf8'));
@@ -32,14 +33,15 @@ function validWorkerReceipt(value) {
 
 export async function readWorkerReceipt(directory, name) {
   if (!directory || !workers.has(name)) return null;
-  const value = await readReceiptFile(receiptPath(directory, name), { uid: process.getuid(), mode: 0o600 });
+  const value = await readReceiptFile(receiptPath(directory, name),
+    { uid: isPosix ? process.getuid() : undefined, mode: 0o600 });
   return validWorkerReceipt(value) ? value : null;
 }
 
 export async function readSheetsMonitorReceipt(directory) {
   if (!directory) return null;
   const value = await readReceiptFile(join(directory, 'sheets-status.json'),
-    { uid: 0, gid: process.getgid(), mode: 0o640 });
+    { uid: 0, gid: isPosix ? process.getgid() : undefined, mode: 0o640 });
   return validWorkerReceipt(value) ? value : null;
 }
 
@@ -77,7 +79,7 @@ export async function readSheetsSyncStatus({
 export async function readBackupMonitorReceipt(directory) {
   if (!isAbsolute(directory || '')) return null;
   const report = await readReceiptFile(join(directory, 'backup-status.json'),
-    { uid: 0, gid: process.getgid(), mode: 0o640 });
+    { uid: 0, gid: isPosix ? process.getgid() : undefined, mode: 0o640 });
   if (!report || !timestamp(report.at) || typeof report.mysqlTimerActive !== 'boolean' ||
       typeof report.mysqlAttemptFailed !== 'boolean' ||
       (report.mysqlAttemptDeferred !== undefined && (typeof report.mysqlAttemptDeferred !== 'boolean' ||
@@ -96,7 +98,8 @@ export async function readBackupMonitorReceipt(directory) {
 export async function readRestoreEvidence(directory) {
   if (!isAbsolute(directory || '')) return {};
   const results = await Promise.all(['business', 'recharge'].map(async key => [key, await readReceiptFile(
-    join(directory, 'restore-' + key + '.json'), { uid: 0, gid: process.getgid(), mode: 0o640 })]));
+    join(directory, 'restore-' + key + '.json'),
+    { uid: 0, gid: isPosix ? process.getgid() : undefined, mode: 0o640 })]));
   return Object.fromEntries(results);
 }
 
@@ -113,7 +116,7 @@ export function createWorkerReceipt(directory, name, dataDirectory, clock = Date
       if (current && current.failures === failures && current.integrityFailure === integrityFailure &&
           !verified && at - current.at < 60_000) return;
       const root = await lstat(directory);
-      if (!root.isDirectory() || root.uid !== process.getuid() || (root.mode & 0o777) !== 0o700 ||
+      if (!root.isDirectory() || !hasPosixOwner(root) || !hasPosixMode(root, 0o700) ||
           await realpath(directory) !== directory) return;
       const capture = verified ? capturedAt : current?.capturedAt;
       const next = { at, failures, integrityFailure, verifiedAt: verified ? at : current?.verifiedAt ?? null };
