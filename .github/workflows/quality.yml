@@ -46,3 +46,11 @@ jobs:
           set -euo pipefail
           node modules/recharge/codexdaichong/assets.mjs "$PWD/.runtime/recharge-assets.json"
           ID_CODEXDAICHONG_ASSETS_FILE="$PWD/.runtime/recharge-assets.json" node test/check-ui-contract.mjs
+      - name: Print offline check logs on failure
+        if: failure()
+        run: |
+          set +e
+          for f in unit browser spacing mailbox tabs feedback; do
+            p=".runtime/ui-contract/$f.log"
+            if [ -f "$p" ]; then echo "===== $f ====="; tail -n 150 "$p"; fi
+          done
