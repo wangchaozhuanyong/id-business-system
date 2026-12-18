@@ -4,6 +4,7 @@ import { auditAppleWallets } from './finance/apple-wallet-audit.mjs';
 import { reconcileOrders } from './finance/reconcile-orders.mjs';
 import { auditInventoryLinkage } from './inventory-reconcile.mjs';
 import { readBusinessAuditDocuments } from './local-business.mjs';
+import { hasPosixMode, hasPosixOwner } from './posix-guard.mjs';
 import { productionDataPaths } from './production-data.mjs';
 
 async function readSnapshot(directory) {
@@ -12,8 +13,8 @@ async function readSnapshot(directory) {
   const key = Buffer.alloc(32);
   try {
     const stat = await keyFile.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() ||
-        (stat.mode & 0o777) !== 0o600 || stat.size !== key.length ||
+    if (!stat.isFile() || stat.nlink !== 1 || !hasPosixOwner(stat) ||
+        !hasPosixMode(stat, 0o600) || stat.size !== key.length ||
         (await keyFile.read(key, 0, key.length, 0)).bytesRead !== key.length)
       throw new Error('无效的业务库密钥文件');
     return readBusinessAuditDocuments(databasePath, key);

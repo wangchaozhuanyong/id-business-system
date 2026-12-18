@@ -9,8 +9,8 @@ const digestPattern = /^[0-9a-f]{64}$/;
 const maxSessions = 1024;
 
 function privateOwnedFile(stat) {
-  return (stat.mode & 0o077) === 0 &&
-    (typeof process.getuid !== 'function' || stat.uid === process.getuid());
+  if (process.platform === 'win32' || typeof process.getuid !== 'function') return true;
+  return (stat.mode & 0o077) === 0 && stat.uid === process.getuid();
 }
 
 export function openLocalSessionStore(directory) {

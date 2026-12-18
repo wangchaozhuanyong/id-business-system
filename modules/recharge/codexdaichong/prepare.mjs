@@ -803,7 +803,11 @@ async function extractPinnedSource(directory) {
   const archive = resolve(temporary, 'source.tar');
   try {
     await exec('git', ['-C', sourceRoot, 'archive', '--format=tar', '--output', archive, CODEXDAICHONG_REVISION]);
-    await exec('tar', ['-xf', archive, '-C', directory]);
+    if (process.platform === 'win32') {
+      await exec('python', ['-c', 'import tarfile, sys; tarfile.open(sys.argv[1], encoding="utf-8").extractall(sys.argv[2])', archive, directory]);
+    } else {
+      await exec('tar', ['-xf', archive, '-C', directory]);
+    }
   } finally {
     await rm(temporary, { recursive: true, force: true });
   }
@@ -994,7 +998,7 @@ export async function verifyCodexdaichongSource(directory) {
       throw new Error('原版充值文件缺失或类型改变：' + name);
     if (mode !== '120000' && !isDescendant(destination, await realpath(path)))
       throw new Error('原版充值文件不能指向运行目录外');
-    if (mode !== '120000' && Boolean(stat.mode & 0o111) !== (mode === '100755'))
+    if (mode !== '120000' && process.platform !== 'win32' && Boolean(stat.mode & 0o111) !== (mode === '100755'))
       throw new Error('原版充值文件权限改变：' + name);
     const content = mode === '120000' ? Buffer.from(await readlink(path)) : await readFile(path);
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');

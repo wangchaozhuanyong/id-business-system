@@ -8,6 +8,7 @@ import { backup, DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import { verifyBusinessDocumentPayloads } from '../local-business.mjs';
+import { hasPosixMode, hasPosixOwner, isPosixPrivate } from '../posix-guard.mjs';
 import { productionDataPaths } from '../production-data.mjs';
 
 const root = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -124,8 +125,8 @@ export async function createRuntimeSnapshot({ dataDir, output }) {
   const target = resolve(output);
   const parent = dirname(target);
   const info = await lstat(parent);
-  if (!info.isDirectory() || info.uid !== process.getuid() ||
-      (info.mode & 0o777) !== 0o700 || await realpath(parent) !== parent ||
+  if (!info.isDirectory() || !hasPosixOwner(info) ||
+      !hasPosixMode(info, 0o700) || await realpath(parent) !== parent ||
       parent === resolve(dataDir))
     throw new BackupError('自动备份必须使用单独的私有目录');
   return snapshot(databasePath, target);
@@ -214,7 +215,7 @@ export async function verifySnapshot(input) {
 
 async function readRecoveryKey(path) {
   const stat = await regularFile(path, '恢复密钥');
-  if (stat.size !== 32 || (stat.mode & 0o077))
+  if (stat.size !== 32 || !isPosixPrivate(stat))
     throw new BackupError('恢复密钥应为 32 字节，且仅文件所有者可访问');
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {

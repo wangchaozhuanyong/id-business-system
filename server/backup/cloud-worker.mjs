@@ -3,6 +3,7 @@ import { lstat, open, realpath, rename, rm, rmdir, statfs } from 'node:fs/promis
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { hasPosixMode, hasPosixOwner, isPosix, isPosixPrivate } from '../posix-guard.mjs';
 import { productionDataPaths } from '../production-data.mjs';
 import { createRuntimeSnapshot } from './local-sqlite.mjs';
 import { archiveDigest, sealSnapshot } from './cloud-archive.mjs';
@@ -54,8 +55,8 @@ export async function privateBackupFile(path, limit) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
-    if (!info.isFile() || info.uid !== process.getuid() || info.nlink !== 1 ||
-        info.mode & 0o077 || info.size > limit)
+    if (!info.isFile() || !hasPosixOwner(info) || info.nlink !== 1 ||
+        !isPosixPrivate(info) || info.size > limit)
       throw new Error('BACKUP_CONFIG_FILE_INVALID');
     return handle.readFile('utf8');
   } finally {
@@ -64,6 +65,7 @@ export async function privateBackupFile(path, limit) {
 }
 
 async function syncDirectory(path) {
+  if (!isPosix) return;
   const handle = await open(path, 'r');
   try { await handle.sync(); } finally { await handle.close(); }
 }
@@ -79,7 +81,7 @@ export async function createCloudBackupWorker({
   if (!Number.isFinite(minIntervalMs) || minIntervalMs < 0)
     throw new Error('BACKUP_WORKER_CONFIG_INVALID');
   const info = await lstat(outbox);
-  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o777) !== 0o700 ||
+  if (!info.isDirectory() || !hasPosixOwner(info) || !hasPosixMode(info, 0o700) ||
       await realpath(outbox) !== outbox)
     throw new Error('BACKUP_OUTBOX_INVALID');
   const { databasePath } = await productionDataPaths(dataDir);

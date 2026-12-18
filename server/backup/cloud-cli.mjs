@@ -3,8 +3,9 @@ import { createWorkerReceipt } from '../monitoring-worker-receipts.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPrivateKey } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { lstat, open, realpath } from 'node:fs/promises';
+import { lstat, open, readFile, realpath, unlink } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { hasPosixMode, hasPosixOwner, isPosix, isPosixPrivate } from '../posix-guard.mjs';
 import { unpackSnapshot } from './cloud-archive.mjs';
 import { createBackupDrive } from './cloud-drive.mjs';
 import { createCloudBackupWorker, privateBackupFile } from './cloud-worker.mjs';
@@ -19,15 +20,27 @@ const message = (error) => /^[A-Z][A-Z0-9_]{3,70}$/.test(error?.message) ? error
 async function lockOutbox(outbox, shutdown) {
   if (typeof outbox !== 'string' || !isAbsolute(outbox)) throw new Error('BACKUP_OUTBOX_INVALID');
   const directory = await lstat(outbox);
-  if (!directory.isDirectory() || directory.uid !== process.getuid() ||
-      (directory.mode & 0o777) !== 0o700 || await realpath(outbox) !== outbox)
+  if (!directory.isDirectory() || !hasPosixOwner(directory) ||
+      !hasPosixMode(directory, 0o700) || await realpath(outbox) !== outbox)
     throw new Error('BACKUP_OUTBOX_INVALID');
   const path = join(outbox, '.worker.lock');
+  if (!isPosix) {
+    const existingPid = Number(await readFile(path, 'utf8').catch(() => ''));
+    if (Number.isInteger(existingPid) && existingPid > 0) {
+      let alive = false;
+      try { process.kill(existingPid, 0); alive = true; } catch {}
+      if (alive) { shutdown.abort(); throw new Error('BACKUP_LOCK_UNAVAILABLE'); }
+      await unlink(path).catch(() => {});
+    }
+    const handle = await open(path, 'wx');
+    try { await handle.writeFile(String(process.pid)); } finally { await handle.close(); }
+    return { stdin: { end: () => { unlink(path).catch(() => {}); } } };
+  }
   await open(path, 'wx', 0o600).then((file) => file.close()).catch((error) => {
     if (error.code !== 'EEXIST') throw error;
   });
   const info = await lstat(path);
-  if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() || info.mode & 0o077)
+  if (!info.isFile() || info.nlink !== 1 || !hasPosixOwner(info) || !isPosixPrivate(info))
     throw new Error('BACKUP_LOCK_INVALID');
   const child = spawn('flock', ['-n', path, 'cat'], { stdio: ['pipe', 'pipe', 'ignore'] });
   child.stdin.on('error', () => {});

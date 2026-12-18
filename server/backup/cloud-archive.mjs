@@ -60,7 +60,7 @@ export async function sealSnapshot({ input, output, recipient, source, batch }) 
   })());
   await pipeline(plaintext, createGzip({ level: 1 }), cipher, createWriteStream(output, { flags: 'a' }));
   await appendFile(output, cipher.getAuthTag());
-  const file = await open(output, 'r');
+  const file = await open(output, process.platform === 'win32' ? 'r+' : 'r');
   try { await file.sync(); } finally { await file.close(); }
   return archiveDigest(output);
 }

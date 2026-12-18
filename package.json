@@ -9,6 +9,10 @@
   "scripts": {
     "dev": "node server/preview.mjs",
     "dev:local": "node server/preview.mjs --local-data --port 4348",
+    "local:server": "node local-server/supervisor.mjs",
+    "local:desktop": "npm --prefix desktop start",
+    "local:export-aws": "node local-server/aws-export-live.mjs",
+    "local:import-aws": "node local-server/import-live-bundle.mjs",
     "setup:admin": "node server/setup-local-admin.mjs",
     "test": "node --test frontend/*.spec.mjs test/*.test.mjs modules/recharge/codexdaichong/*.test.mjs",
     "prepare:codexdaichong": "node modules/recharge/codexdaichong/prepare.mjs"
