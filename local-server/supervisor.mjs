@@ -229,6 +229,7 @@ async function startAll() {
     env: {
       ...process.env,
       ID_RECHARGE_BRIDGE_SECRET: bridgeSecret,
+      ID_LOCAL_ENABLE_MFA: '1',
       ID_MONITOR_BACKUP_RECEIPTS_DIR: PATHS.receiptsDir,
       ID_MONITOR_WORKER_RECEIPTS_DIR: PATHS.driveOutboxDir
     }
