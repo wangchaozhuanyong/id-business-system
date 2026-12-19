@@ -1,3 +1,7 @@
+Set fso = CreateObject("Scripting.FileSystemObject")
+rootDir = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
+desktopDir = rootDir & "\desktop"
+electronExe = desktopDir & "\node_modules\electron\dist\electron.exe"
 Set WshShell = CreateObject("WScript.Shell")
-WshShell.CurrentDirectory = "E:\源码文件夹\代充系统\desktop"
-WshShell.Run """E:\源码文件夹\代充系统\desktop\node_modules\.bin\electron.cmd"" .", 0, False
+WshShell.CurrentDirectory = desktopDir
+WshShell.Run """" & electronExe & """ """ & desktopDir & """", 1, False

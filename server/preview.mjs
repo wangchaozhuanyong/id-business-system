@@ -445,7 +445,7 @@ export async function startPreview(
   if (localBusiness) {
     try {
       if (authPath) {
-        if (publicUrl && !loginSecurity.mfaKey)
+        if ((publicUrl || process.env.ID_LOCAL_ENABLE_MFA === '1') && !loginSecurity.mfaKey)
           loginSecurity.mfaKey = () => store.loginAuthenticatorKey();
         const { createLocalAuth, createLocalAdminSetup, localAdminEmail } = await import('./local-auth.mjs');
         loadAuth = () => createLocalAuth(authPath, {
