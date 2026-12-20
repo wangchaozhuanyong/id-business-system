@@ -1,5 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
@@ -18,9 +18,41 @@ import {
 
 ensureDataDirectories();
 
+const LOG_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+function pruneOldLogs() {
+  try {
+    const cutoff = Date.now() - LOG_RETENTION_MS;
+    for (const name of readdirSync(PATHS.logsDir)) {
+      if (!name.endsWith('.log')) continue;
+      const full = join(PATHS.logsDir, name);
+      try {
+        if (statSync(full).mtimeMs < cutoff) unlinkSync(full);
+      } catch {}
+    }
+  } catch {}
+}
+
+function redactLogText(text) {
+  return text
+    .replace(/(^\s*-\s*cookie:\s*).+$/gim, '$1[REDACTED]')
+    .replace(/(__Secure-next-auth\.session-token(?:\.\d+)?=)[^\s;'"\\]+/gi, '$1[REDACTED]')
+    .replace(/("(?:accessToken|sessionToken|cookieHeader|refresh_token|client_secret|password)"\s*:\s*")[^"]+(")/gi, '$1[REDACTED]$2')
+    .replace(/(Bearer\s+)[A-Za-z0-9._-]{20,}/g, '$1[REDACTED]');
+}
+
 function logStream(name) {
   const day = new Date().toISOString().slice(0, 10);
-  return createWriteStream(join(PATHS.logsDir, `${name}-${day}.log`), { flags: 'a' });
+  const stream = createWriteStream(join(PATHS.logsDir, `${name}-${day}.log`), { flags: 'a' });
+  return {
+    write(chunk) {
+      const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
+      stream.write(redactLogText(text));
+    },
+    end() {
+      stream.end();
+    }
+  };
 }
 
 function tcpOpen(port, host = '127.0.0.1', timeoutMs = 1000) {
@@ -42,8 +74,33 @@ async function waitForPort(port, timeoutMs = 20_000) {
   return false;
 }
 
+async function waitForPortClosed(port, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await tcpOpen(port))) return true;
+    await delay(250);
+  }
+  return false;
+}
+
+function killProcessTree(child) {
+  if (!child || !child.pid) return Promise.resolve();
+  const pid = child.pid;
+  if (process.platform === 'win32') {
+    return new Promise((resolve) => {
+      execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
+        windowsHide: true,
+        timeout: 8000
+      }, () => resolve());
+    });
+  }
+  try { child.kill('SIGTERM'); } catch {}
+  return Promise.resolve();
+}
+
 const services = new Map();
 let shuttingDown = false;
+let restarting = false;
 
 function setStatus(name, patch) {
   const current = services.get(name) || { name, state: 'stopped', pid: null, restarts: 0, lastError: '', updatedAt: Date.now() };
@@ -54,9 +111,10 @@ function spawnManaged(name, command, args, options = {}) {
   let child = null;
   let backoff = 2000;
   let stopped = false;
+  let retryTimer = null;
 
   const start = () => {
-    if (shuttingDown || stopped) return;
+    if (shuttingDown || stopped || child) return;
     const out = logStream(name);
     setStatus(name, { state: 'starting', lastError: '' });
     child = spawn(command, args, {
@@ -65,34 +123,44 @@ function spawnManaged(name, command, args, options = {}) {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     });
-    setStatus(name, { state: 'running', pid: child.pid });
-    child.stdout?.on('data', (chunk) => out.write(chunk));
-    child.stderr?.on('data', (chunk) => out.write(chunk));
+    const currentChild = child;
+    setStatus(name, { state: 'running', pid: currentChild.pid });
+    currentChild.stdout?.on('data', (chunk) => out.write(chunk));
+    currentChild.stderr?.on('data', (chunk) => out.write(chunk));
     const startedAt = Date.now();
-    child.once('exit', (code, signal) => {
+    currentChild.once('exit', (code, signal) => {
       out.end();
       const ranMs = Date.now() - startedAt;
-      child = null;
+      if (child === currentChild) child = null;
       setStatus(name, { state: 'stopped', pid: null, lastError: code ? `exit=${code}` : (signal || '') });
       if (shuttingDown || stopped) return;
       backoff = ranMs > 30_000 ? 2000 : Math.min(backoff * 2, 30_000);
       setStatus(name, { restarts: (services.get(name)?.restarts || 0) + 1 });
-      setTimeout(start, backoff);
+      retryTimer = setTimeout(() => { retryTimer = null; start(); }, backoff);
     });
   };
 
   start();
   return {
-    stop() {
+    async stop() {
       stopped = true;
-      if (child && !child.killed) {
-        try { child.kill('SIGTERM'); } catch {}
-      }
+      if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      const target = child;
+      if (!target) return;
+      const exited = new Promise((resolve) => target.once('exit', resolve));
+      await killProcessTree(target);
+      await Promise.race([exited, delay(5000)]);
     },
-    restart() {
-      if (child && !child.killed) {
-        try { child.kill('SIGTERM'); } catch {}
-      } else {
+    async restart(readyPort) {
+      await this.stop();
+      if (readyPort) await waitForPortClosed(readyPort, 5000);
+      stopped = false;
+      backoff = 2000;
+      start();
+      if (readyPort) await waitForPort(readyPort, 15_000);
+    },
+    startIfStopped() {
+      if (!child && !shuttingDown) {
         stopped = false;
         start();
       }
@@ -104,9 +172,31 @@ let mysqlOwned = false;
 let mysqlChild = null;
 const managers = new Map();
 
+function findFullChromePath() {
+  try {
+    const entries = readdirSync(PATHS.playwrightBrowsersDir)
+      .filter((name) => /^chromium-\d+$/.test(name))
+      .sort()
+      .reverse();
+    for (const dir of entries) {
+      const candidate = join(PATHS.playwrightBrowsersDir, dir, 'chrome-win64', 'chrome.exe');
+      if (existsSync(candidate)) return candidate;
+    }
+  } catch {}
+  return '';
+}
+
+function hasLocalPlaywrightBrowsers() {
+  try {
+    return readdirSync(PATHS.playwrightBrowsersDir).some((name) => name.startsWith('chromium'));
+  } catch {
+    return false;
+  }
+}
+
 async function ensureMysql() {
   if (await tcpOpen(PORTS.mysql)) {
-    setStatus('mysql', { state: 'running', pid: null, note: 'external-or-existing' });
+    setStatus('mysql', { state: 'running', pid: mysqlChild?.pid || null, note: mysqlOwned ? 'managed' : 'external-or-existing' });
     return true;
   }
   const mysqld = join(PATHS.mysqlBinDir, 'mysqld.exe');
@@ -115,41 +205,51 @@ async function ensureMysql() {
     return false;
   }
   const out = logStream('mysql');
-  setStatus('mysql', { state: 'starting' });
+  setStatus('mysql', { state: 'starting', lastError: '' });
   mysqlOwned = true;
   mysqlChild = spawn(mysqld, [`--defaults-file=${PATHS.mysqlIni}`, '--console'], {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true
   });
-  mysqlChild.stdout?.on('data', (chunk) => out.write(chunk));
-  mysqlChild.stderr?.on('data', (chunk) => out.write(chunk));
-  mysqlChild.once('exit', (code) => {
+  const currentMysql = mysqlChild;
+  currentMysql.stdout?.on('data', (chunk) => out.write(chunk));
+  currentMysql.stderr?.on('data', (chunk) => out.write(chunk));
+  currentMysql.once('exit', (code) => {
     out.end();
-    mysqlChild = null;
+    if (mysqlChild === currentMysql) mysqlChild = null;
     setStatus('mysql', { state: 'stopped', pid: null, lastError: code ? `exit=${code}` : '' });
+    if (!shuttingDown && mysqlOwned) {
+      setStatus('mysql', { restarts: (services.get('mysql')?.restarts || 0) + 1 });
+      setTimeout(() => { void ensureMysql(); }, 3000);
+    }
   });
   const ok = await waitForPort(PORTS.mysql, 20_000);
-  setStatus('mysql', { state: ok ? 'running' : 'error', pid: mysqlChild?.pid || null });
+  setStatus('mysql', { state: ok ? 'running' : 'error', pid: mysqlChild?.pid || null, note: 'managed' });
   return ok;
 }
 
 async function stopMysqlGracefully() {
-  if (!mysqlOwned || !mysqlChild) return;
+  if (!mysqlOwned && !(await tcpOpen(PORTS.mysql))) return;
+  if (!mysqlOwned) return;
   const creds = loadMysqlCreds();
   const mysqladmin = join(PATHS.mysqlBinDir, 'mysqladmin.exe');
+  const target = mysqlChild;
+  const exited = target ? new Promise((resolve) => target.once('exit', resolve)) : Promise.resolve();
   if (creds?.rootPassword && existsSync(mysqladmin)) {
     await new Promise((resolve) => {
       execFile(mysqladmin, [
         '--protocol=TCP', '-h127.0.0.1', `-P${PORTS.mysql}`, '-uroot', 'shutdown'
-      ], { env: { ...process.env, MYSQL_PWD: creds.rootPassword }, timeout: 10_000 }, () => resolve());
+      ], { env: { ...process.env, MYSQL_PWD: creds.rootPassword }, timeout: 12_000, windowsHide: true }, () => resolve());
     });
   }
+  await Promise.race([exited, waitForPortClosed(PORTS.mysql, 10_000)]);
   if (mysqlChild && !mysqlChild.killed) {
-    try { mysqlChild.kill('SIGTERM'); } catch {}
+    await killProcessTree(mysqlChild);
   }
 }
 
 async function startAll() {
+  pruneOldLogs();
   const bridgeSecret = loadOrCreateBridgeSecret();
   const mysqlOk = await ensureMysql();
   const mysqlCreds = loadMysqlCreds();
@@ -169,9 +269,15 @@ async function startAll() {
         !(typeof val === 'string' && val.startsWith('/'))
       )
     );
+    const fullChromePath = findFullChromePath();
     const nativeEnv = {
       ...process.env,
       ...cleanOptions,
+      TMP: PATHS.tmpDir,
+      TEMP: PATHS.tmpDir,
+      ...(hasLocalPlaywrightBrowsers() ? { PLAYWRIGHT_BROWSERS_PATH: PATHS.playwrightBrowsersDir } : {}),
+      ...(fullChromePath ? { CHROMIUM_FULL_PATH: fullChromePath } : {}),
+      NODE_OPTIONS: '--dns-result-order=ipv4first',
       PORT: String(PORTS.rechargeNative),
       HOST: '127.0.0.1',
       DB_HOST: mysqlCreds.host || '127.0.0.1',
@@ -182,7 +288,11 @@ async function startAll() {
       ID_RECHARGE_BRIDGE_SECRET: bridgeSecret,
       ADMIN_TOKEN_SECRET: resolveNativeAdminTokenSecret({ ID_RECHARGE_BRIDGE_SECRET: bridgeSecret }),
       ID_RECHARGE_RUNTIME_MODE: 'production',
-      BROWSER_POOL: rechargeOptions.BROWSER_POOL ?? '1',
+      // Windows 下常驻浏览器池（connectOverCDP + 持久化 slot-0）会触发 OpenAI Plus Sentinel HTTP 400；
+      // 改为独立冷启动完整 Chrome（browser-standalone.js + CHROMIUM_FULL_PATH）。
+      BROWSER_POOL: process.platform === 'win32'
+        ? (rechargeOptions.LOCAL_BROWSER_POOL ?? '0')
+        : (rechargeOptions.BROWSER_POOL ?? '1'),
       BROWSER_POOL_SIZE: rechargeOptions.BROWSER_POOL_SIZE ?? '1'
     };
 
@@ -193,7 +303,7 @@ async function startAll() {
       { cwd: PATHS.codexdaichongDir, env: nativeEnv }
     ));
 
-    await waitForPort(PORTS.rechargeNative, 15_000);
+    await waitForPort(PORTS.rechargeNative, 30_000);
 
     managers.set('recharge-adapter', spawnManaged(
       'recharge-adapter',
@@ -222,14 +332,17 @@ async function startAll() {
     '--port', String(PORTS.app)
   ];
   if (managers.has('recharge-adapter')) {
-    appArgs.push('--codexdaichong-url', `http://127.0.0.1:${PORTS.rechargeAdapter}`);
+    appArgs.push('--codexdaichong-url', `http://127.0.0.1:${PORTS.rechargeAdapter}`, '--recharge-order-sync');
   }
   managers.set('app', spawnManaged('app', process.execPath, appArgs, {
     cwd: PROJECT_ROOT,
     env: {
       ...process.env,
+      TMP: PATHS.tmpDir,
+      TEMP: PATHS.tmpDir,
       ID_RECHARGE_BRIDGE_SECRET: bridgeSecret,
       ID_LOCAL_ENABLE_MFA: '1',
+      ID_LOCAL_PERSIST_SESSIONS: '1',
       ID_MONITOR_BACKUP_RECEIPTS_DIR: PATHS.receiptsDir,
       ID_MONITOR_WORKER_RECEIPTS_DIR: PATHS.driveOutboxDir
     }
@@ -244,7 +357,12 @@ async function startAll() {
       [join(PROJECT_ROOT, 'server', 'backup', 'cloud-cli.mjs'), 'run', '--config', PATHS.driveConfigFile],
       {
         cwd: PROJECT_ROOT,
-        env: { ...process.env, ID_MONITOR_WORKER_RECEIPTS_DIR: PATHS.driveOutboxDir }
+        env: {
+          ...process.env,
+          TMP: PATHS.tmpDir,
+          TEMP: PATHS.tmpDir,
+          ID_MONITOR_WORKER_RECEIPTS_DIR: PATHS.driveOutboxDir
+        }
       }
     ));
     if (mysqlOk && mysqlCreds) {
@@ -252,12 +370,33 @@ async function startAll() {
         'mysql-drive-backup',
         process.execPath,
         [join(PROJECT_ROOT, 'local-server', 'mysql-drive-backup.mjs')],
-        { cwd: PROJECT_ROOT, env: process.env }
+        { cwd: PROJECT_ROOT, env: { ...process.env, TMP: PATHS.tmpDir, TEMP: PATHS.tmpDir } }
       ));
     }
   } else {
     setStatus('sqlite-drive-backup', { state: 'unconfigured', lastError: '等待导入 Google Drive 备份配置' });
     setStatus('mysql-drive-backup', { state: 'unconfigured', lastError: '等待导入 Google Drive 备份配置' });
+  }
+}
+
+async function restartOrdered() {
+  if (restarting || shuttingDown) return;
+  restarting = true;
+  try {
+    await ensureMysql();
+    const order = [
+      ['recharge-native', PORTS.rechargeNative],
+      ['recharge-adapter', PORTS.rechargeAdapter],
+      ['app', PORTS.app],
+      ['sqlite-drive-backup', null],
+      ['mysql-drive-backup', null]
+    ];
+    for (const [name, port] of order) {
+      const mgr = managers.get(name);
+      if (mgr) await mgr.restart(port);
+    }
+  } finally {
+    restarting = false;
   }
 }
 
@@ -284,15 +423,22 @@ const controlServer = createServer(async (req, res) => {
     return;
   }
   if (req.url === '/restart' && req.method === 'POST') {
-    for (const mgr of managers.values()) mgr.restart();
+    void restartOrdered();
     res.end(JSON.stringify({ restarted: true }));
     return;
   }
   if (req.url === '/backup-now' && req.method === 'POST') {
     spawn(process.execPath, [join(PROJECT_ROOT, 'local-server', 'mysql-drive-backup.mjs'), '--once'], {
-      cwd: PROJECT_ROOT, stdio: 'ignore', windowsHide: true
+      cwd: PROJECT_ROOT, stdio: 'ignore', windowsHide: true, env: { ...process.env, TMP: PATHS.tmpDir, TEMP: PATHS.tmpDir }
     });
-    res.end(JSON.stringify({ triggered: true }));
+    // Restart sqlite-drive-backup so it immediately runs a tick (subject to cloud-worker change detection).
+    void managers.get('sqlite-drive-backup')?.restart(null);
+    res.end(JSON.stringify({ triggered: true, targets: ['mysql', 'sqlite'] }));
+    return;
+  }
+  if (req.url === '/shutdown' && req.method === 'POST') {
+    res.end(JSON.stringify({ shuttingDown: true }));
+    void shutdown();
     return;
   }
   res.statusCode = 404;
@@ -303,8 +449,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   controlServer.close();
-  for (const mgr of managers.values()) mgr.stop();
-  await delay(1000);
+  await Promise.allSettled([...managers.values()].map((mgr) => mgr.stop()));
   await stopMysqlGracefully();
   process.exit(0);
 }

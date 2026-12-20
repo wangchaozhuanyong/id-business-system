@@ -2019,6 +2019,9 @@ function restorePageScroll(top) {
   const maxScroll = Math.max(0, document.documentElement.scrollHeight - innerHeight);
   window.scrollTo({ top: Math.min(top, maxScroll), behavior: 'instant' });
 }
+function clearPendingPageScroll() {
+  pendingPageScroll = null;
+}
 function restorePendingPageScroll() {
   if (mobileSidebarScroll !== null) restorePageScroll(mobileSidebarScroll);
   else if (pendingPageScroll?.route === state.route) restorePageScroll(pendingPageScroll.top);
@@ -3883,6 +3886,7 @@ window.IDDesignAPI = {
   finishRegionRead,
   activePageRegion,
   clearPageRegions,
+  clearPendingPageScroll,
   restorePendingPageScroll,
   revealActiveTab: window.IDTabNavigation.reveal,
   $,

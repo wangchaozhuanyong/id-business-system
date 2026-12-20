@@ -31,12 +31,11 @@ const traceEndpoints = Object.freeze({
   chatgpt: 'https://chatgpt.com/cdn-cgi/trace',
   cloudflare: 'https://www.cloudflare.com/cdn-cgi/trace'
 });
-// Measured on the live PH pool: one trace takes 2–3 s, so 3.5 s was cutting
-// real lines at the margin. Probe all eligible proxies for the target country
-// concurrently within the 20 s selection budget and pick the fastest line.
+// Probe all eligible proxies for the target country in a single wave and pick
+// the fastest line (4.5 s per trace avoids false-kills on PH residential/mobile gateways).
 const probeTimeoutMs = 4500;
 const selectionTimeoutMs = 20000;
-const probeConcurrency = 8;
+const probeConcurrency = 18;
 const stickyProbeLimit = 2;
 const gradeRanks = Object.freeze({ A: 2, B: 1, C: 0 });
 const neutralHistoryRate = 0.7;
@@ -175,7 +174,8 @@ export function createExitProbe(engineDir, { lookup = dnsLookup } = {}) {
     try {
       const dial = manual ? await manualProxyDialOptions(proxy, { timeout: Math.min(3000, timeout) }) : {};
       signal.throwIfAborted();
-      agent = proxy ? new ProxyAgent({ getProxyForUrl: () => proxy, ...dial }) : undefined;
+      const dialProxy = typeof proxy === 'string' ? proxy.replace(/^socks5?:\/\//i, 'socks5h://') : proxy;
+      agent = dialProxy ? new ProxyAgent({ getProxyForUrl: () => dialProxy, ...dial }) : undefined;
       const result = await axios.get(address, {
         ...(agent ? { httpAgent: agent, httpsAgent: agent } : {}),
         // SOCKS4 carries an IPv4 destination. Match the browser relay's local
@@ -219,8 +219,7 @@ const safeId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0
 const labelOf = row => row?.label_country_code ?? null;
 const comparableIp = ip => isIP(ip) === 6 ? new URL(`http://[${ip}]/`).hostname : ip;
 const proxyRouteName = id => id ? `proxy#${id}` : 'direct';
-const allowsProxyTemplate = (url, type) =>
-  (type !== 'mobile' && type !== 'dynamic_residential') || /\{session\}/i.test(url);
+const allowsProxyTemplate = () => true;
 
 function maskedExit(ip) {
   if (isIP(ip) === 4) return `***.***.${ip.split('.').slice(-2).join('.')}`;
@@ -287,7 +286,10 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   onWarning = message => console.warn('[Recharge routing] ' + message),
   onStart = message => console.info('[Recharge routing] ' + message) }) {
   const exitProbe = probe ?? createExitProbe(engineDir);
-  const substitute = substituteSession ?? createRequire(join(engineDir, 'package.json'))('./proxy-pool').substituteProxySession;
+  const substitute = substituteSession ?? (() => {
+    const rawSubstitute = createRequire(join(engineDir, 'package.json'))('./proxy-pool').substituteProxySession;
+    return raw => String(rawSubstitute(raw)).replace(/^socks5?:\/\//i, 'socks5h://');
+  })();
   // Keep measured backup sessions private and scoped to the accepted attempt.
   const alternatives = new WeakMap();
   const pendingProbeRecords = new Map();
@@ -436,18 +438,19 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     try {
       result = await exitProbe(resolved, timeout, { ...options, endpoint: 'chatgpt' });
     } catch {
+      if (options?.skipFallback?.()) throw new RechargeRouteError('出口国家检测失败，请检查线路后重试');
       // Anything the ChatGPT edge refuses (challenge, bot wall, timeout) falls
       // back to the CF trace: that still proves the exit country, but such a
       // line is only ever a downgraded candidate, never the primary pick.
-      result = await exitProbe(resolved, timeout, { ...options, endpoint: 'cloudflare' });
+      result = await exitProbe(resolved, Math.min(timeout, 1500), { ...options, endpoint: 'cloudflare' });
     }
     if (!publicIp(result?.ip ?? '') || !/^[A-Z]{2}$/.test(result?.countryCode ?? '') || result.countryCode === 'XX')
       throw new RechargeRouteError('检测服务没有提供可核实的国家');
     return { ...result, configHash: hash };
   }
-  async function inspectExit(id, raw, resolved, timeout, waitForObservation = true) {
+  async function inspectExit(id, raw, resolved, timeout, waitForObservation = true, options = {}) {
     let result;
-    try { result = await measureExit(id, raw, resolved, timeout); }
+    try { result = await measureExit(id, raw, resolved, timeout, options); }
     catch { result = null; }
     const hash = result?.configHash ?? (id ? fingerprint(raw.trim()) : directHash);
     const observation = { hash, result, checkedAt: now() };
@@ -597,8 +600,11 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
         const remaining = deadline - now();
         if (remaining <= 0) break;
         let result;
-        try { result = await measureProxy(Number(row.id), raw, resolved, remaining); }
-        catch { continue; }
+        try {
+          result = await measureProxy(Number(row.id), raw, resolved, remaining, {
+            skipFallback: () => ranked.some(item => item.grade === 'A')
+          });
+        } catch { continue; }
         if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
             result.latencyMs < 0 || result.latencyMs > remaining) continue;
         ranked.push(Object.freeze({ ...base, ...result, grade: gradeOf(result),
@@ -652,7 +658,7 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     const candidates = await eligibleRows(active, country, { loadTypes: () => read(readProxyTypes) });
     const stats = await proxyStats();
     const ranked = await rankCountry(base, candidates,
-      (id, raw, resolved, timeout) => inspectExit(id, raw, resolved, timeout, false),
+      (id, raw, resolved, timeout, options) => inspectExit(id, raw, resolved, timeout, false, options),
       { deadline, exclude, stats });
     const { selected, backups } = stickyVerification
       ? await keepSticky(ranked, deadline, base.routeRef)

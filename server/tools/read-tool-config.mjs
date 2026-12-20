@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { isPosix } from '../posix-guard.mjs';
 
 const run = promisify(execFile);
 const maxBytes = 64 * 1024;
@@ -22,9 +23,9 @@ function isPrivate(stat, uid, limit) {
   const mode = stat.mode & 0o7777n;
   return (
     stat.isFile() &&
-    stat.uid === uid &&
+    (!isPosix || stat.uid === uid) &&
     stat.nlink === 1n &&
-    (mode === 0o600n || mode === 0o400n) &&
+    (!isPosix || mode === 0o600n || mode === 0o400n) &&
     stat.size > 0n &&
     stat.size <= BigInt(limit)
   );
@@ -53,13 +54,12 @@ async function assertNoMacAcl(path) {
 }
 
 async function readPrivateFile(path, limit) {
-  const uid = BigInt(process.geteuid());
+  const uid = isPosix ? BigInt(process.geteuid()) : 0n;
   if (
     typeof path !== 'string' ||
     !path.trim() ||
     path.split(sep).includes('..') ||
-    !Number.isInteger(constants.O_NOFOLLOW) ||
-    !Number.isInteger(constants.O_NONBLOCK)
+    (isPosix && (!Number.isInteger(constants.O_NOFOLLOW) || !Number.isInteger(constants.O_NONBLOCK)))
   )
     throw new Error();
   const absolute = resolve(path);
@@ -67,10 +67,10 @@ async function readPrivateFile(path, limit) {
   const initial = await lstat(absolute, { bigint: true });
   if (!isPrivate(initial, uid, limit)) throw new Error();
 
-  const file = await open(
-    absolute,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
-  );
+  const openFlags = isPosix
+    ? constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    : constants.O_RDONLY;
+  const file = await open(absolute, openFlags);
   let bytes;
   try {
     const before = await file.stat({ bigint: true });

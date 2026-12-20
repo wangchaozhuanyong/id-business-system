@@ -1,0 +1,39 @@
+diff --git a/browser-standalone.js b/browser-standalone.js
+index 7418193..8ca1030 100644
+--- a/browser-standalone.js
++++ b/browser-standalone.js
+@@ -4,6 +4,7 @@
+  * 独立浏览器模式：每任务冷启动 Chromium（不经浏览器池）
+  */
+ 
++const fs = require('fs');
+ const { chromium } = require('playwright-extra');
+ const StealthPlugin = require('puppeteer-extra-plugin-stealth');
+ 
+@@ -12,6 +13,13 @@ chromium.use(StealthPlugin());
+ const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36';
+ 
+ async function probeUserAgent(browser, fallback = DEFAULT_UA) {
++    try {
++        const version = typeof browser?.version === 'function' ? String(browser.version() || '').trim() : '';
++        const major = version.match(/^(\d+)\./)?.[1];
++        if (major) {
++            return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
++        }
++    } catch (_) { /* ignore */ }
+     try {
+         const tmpCtx = await browser.newContext();
+         const tmpPage = await tmpCtx.newPage();
+@@ -50,6 +58,12 @@ async function connectStandaloneBrowser(options = {}) {
+     if (chromiumChannel) {
+         launchOptions.channel = chromiumChannel;
+     }
++    const FULL_CHROME_PATH = process.env.CHROMIUM_FULL_PATH
++        || '/root/.cache/ms-playwright/chromium-1217/chrome-linux64/chrome';
++    if (!chromiumChannel && fs.existsSync(FULL_CHROME_PATH)) {
++        launchOptions.executablePath = FULL_CHROME_PATH;
++        console.log('[Browser/standalone] 使用完整 Chrome: ' + FULL_CHROME_PATH);
++    }
+     if (options.proxyConfig) {
+         launchOptions.proxy = options.proxyConfig;
+     }

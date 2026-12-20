@@ -1108,6 +1108,10 @@
       return;
     }
     if (event.data?.source !== 'id-codexdaichong') return;
+    if (message.type === 'user-interaction') {
+      api.clearPendingPageScroll?.();
+      return;
+    }
     if (message.type === 'edit-card-type') {
       const key = message.cardKey;
       if (!isAdmin() || frame !== visibleRechargeCardFrame() || $('#drawer')?.open ||

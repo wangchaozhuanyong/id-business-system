@@ -9,6 +9,7 @@ import { RelayError, createVendureMailboxProvider } from './vendure-provider.mjs
 import { registrationEmail, registrationOccupancy } from '../inventory-registration.mjs';
 import { createRelayMailUpdates, supportsRelayUpdates } from './mail-updates.mjs';
 import { createSourceLimit } from '../login-security.mjs';
+import { hasPosixOwner, isPosixPrivate } from '../posix-guard.mjs';
 
 const prefix = '/api/local/apple-relay/';
 const timingScope = new AsyncLocalStorage();
@@ -103,8 +104,8 @@ export async function loadAppleRelayConfig(path) {
     const details = await file.stat();
     if (
       !details.isFile() ||
-      details.mode & 0o077 ||
-      (process.getuid && details.uid !== process.getuid()) ||
+      !isPosixPrivate(details) ||
+      !hasPosixOwner(details) ||
       details.size > 128 * 1024
     ) {
       throw new RelayError(503, '本机 Vendure 邮箱配置必须为当前用户的私有文件');

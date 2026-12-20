@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { productionDataPaths } from '../production-data.mjs';
+import { hasPosixMode, hasPosixOwner } from '../posix-guard.mjs';
 import { managedMailboxDomain, mailboxPoolMetadata } from '../tools/mailbox-pool.mjs';
 
 const platforms = { google: 'Google', apple: 'Apple', microsoft: 'Microsoft', gpt: 'GPT',
@@ -94,8 +95,8 @@ export async function openReportSource(dataDir) {
   let key;
   try {
     const info = await keyFile.stat();
-    if (!info.isFile() || info.uid !== process.getuid() || info.nlink !== 1 ||
-        (info.mode & 0o777) !== 0o600 || info.size !== 32) throw new Error('SHEETS_SOURCE_KEY_INVALID');
+    if (!info.isFile() || !hasPosixOwner(info) || info.nlink !== 1 ||
+        !hasPosixMode(info, 0o600) || info.size !== 32) throw new Error('SHEETS_SOURCE_KEY_INVALID');
     key = await keyFile.readFile();
   } finally {
     await keyFile.close();

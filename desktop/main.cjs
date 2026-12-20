@@ -11,6 +11,14 @@ const APP_PORT = Number(process.env.ID_LOCAL_APP_PORT || 4348);
 const SUPERVISOR_PORT = Number(process.env.ID_LOCAL_SUPERVISOR_PORT || 4349);
 const APP_URL = `http://127.0.0.1:${APP_PORT}/`;
 const SUPERVISOR_URL = `http://127.0.0.1:${SUPERVISOR_PORT}`;
+const STARTUP_SHORTCUT = process.platform === 'win32' && process.env.APPDATA
+  ? path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'AI订阅管理系统.lnk')
+  : null;
+
+// Give this desktop client a dedicated Windows AppUserModelId so it never collides with other Electron apps.
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.idbusiness.desktop');
+}
 
 // Store ALL Electron cache, cookies, and persistent login sessions on D:\IDBusinessData (never C:).
 fs.mkdirSync(PROFILE_DIR, { recursive: true });
@@ -20,28 +28,65 @@ app.setPath('cache', path.join(PROFILE_DIR, 'cache'));
 
 const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {
-  app.quit();
-  process.exit(0);
+  app.exit(0);
 }
 
 let mainWindow = null;
 let tray = null;
 let supervisorProcess = null;
 let isQuitting = false;
+let shutdownCompleted = false;
 let lastStatus = null;
+let lastTraySignature = '';
 
-function createTrayIcon(healthy = true) {
-  // Simple crisp 16x16 PNG data URL (emerald green when healthy, amber when starting/degraded).
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="7" fill="${healthy ? '#0f766e' : '#b45309'}"/>
-    <text x="16" y="22" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">ID</text>
-  </svg>`;
-  return nativeImage.createFromDataURL('data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64'));
+const APP_ICON_ICO = path.join(__dirname, 'app-icon.ico');
+
+function loadAppIcon(size = 32) {
+  const candidates = [
+    path.join(PROJECT_ROOT, 'frontend', 'brand', 'ai-subscription-mark.png'),
+    path.join(PROJECT_ROOT, 'frontend', 'brand', 'favicon-32.png'),
+    path.join(PROJECT_ROOT, 'frontend', 'brand', 'apple-touch-icon.png'),
+    APP_ICON_ICO
+  ];
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    const img = nativeImage.createFromPath(file);
+    if (!img.isEmpty()) return size ? img.resize({ width: size, height: size }) : img;
+  }
+  return nativeImage.createEmpty();
 }
 
-function httpRequest(url, method = 'GET') {
+function isAutoStartEnabled() {
+  if (STARTUP_SHORTCUT) return fs.existsSync(STARTUP_SHORTCUT);
+  return app.getLoginItemSettings().openAtLogin;
+}
+
+function setAutoStartEnabled(enabled) {
+  if (STARTUP_SHORTCUT) {
+    if (enabled) {
+      fs.mkdirSync(path.dirname(STARTUP_SHORTCUT), { recursive: true });
+      const ok = shell.writeShortcutLink(STARTUP_SHORTCUT, 'replace', {
+        target: process.execPath,
+        args: `"${__dirname}"`,
+        cwd: __dirname,
+        description: 'AI订阅管理系统（本机常驻版）',
+        icon: fs.existsSync(APP_ICON_ICO) ? APP_ICON_ICO : process.execPath,
+        iconIndex: 0
+      });
+      if (!ok) {
+        dialog.showErrorBox('开机自启设置失败', '无法写入 Windows 启动目录快捷方式。');
+      }
+    } else if (fs.existsSync(STARTUP_SHORTCUT)) {
+      fs.unlinkSync(STARTUP_SHORTCUT);
+    }
+    return;
+  }
+  app.setLoginItemSettings({ openAtLogin: enabled, path: process.execPath, args: [__dirname] });
+}
+
+function httpRequest(url, method = 'GET', timeout = 3000) {
   return new Promise((resolve, reject) => {
-    const req = http.request(url, { method, timeout: 3000 }, (res) => {
+    const req = http.request(url, { method, timeout }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => { body += chunk; });
@@ -87,7 +132,12 @@ async function ensureSupervisorStarted() {
     stdio: 'ignore',
     windowsHide: true
   });
-  supervisorProcess.once('exit', () => { supervisorProcess = null; });
+  supervisorProcess.once('exit', () => {
+    supervisorProcess = null;
+    if (!isQuitting) {
+      setTimeout(() => { void ensureSupervisorStarted(); }, 2000);
+    }
+  });
 }
 
 async function waitForAppReady(timeoutMs = 30_000) {
@@ -105,6 +155,20 @@ async function waitForAppReady(timeoutMs = 30_000) {
   return false;
 }
 
+async function shutdownSupervisorGracefully() {
+  try {
+    await httpRequest(`${SUPERVISOR_URL}/shutdown`, 'POST', 5000);
+  } catch {}
+  const deadline = Date.now() + 12_000;
+  while (Date.now() < deadline) {
+    if (!(await isSupervisorRunning())) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  if (supervisorProcess && !supervisorProcess.killed) {
+    try { supervisorProcess.kill(); } catch {}
+  }
+}
+
 function serviceLabel(key, title) {
   const state = lastStatus?.services?.[key]?.state || 'starting';
   const mark = state === 'running' ? '● 正常'
@@ -115,12 +179,23 @@ function serviceLabel(key, title) {
   return `${title}：${mark}`;
 }
 
-function updateTrayMenu() {
+function updateTrayMenu(force = false) {
   if (!tray) return;
   const healthy = Boolean(lastStatus?.checks?.appUp && lastStatus?.checks?.mysqlUp);
-  tray.setImage(createTrayIcon(healthy));
+  const loginEnabled = isAutoStartEnabled();
+  const signature = JSON.stringify([
+    healthy,
+    loginEnabled,
+    lastStatus?.services?.app?.state,
+    lastStatus?.services?.mysql?.state,
+    lastStatus?.services?.['recharge-native']?.state,
+    lastStatus?.services?.['sqlite-drive-backup']?.state,
+    lastStatus?.services?.['mysql-drive-backup']?.state
+  ]);
+  if (!force && signature === lastTraySignature) return;
+  lastTraySignature = signature;
+
   tray.setToolTip(healthy ? 'AI订阅管理系统（本机服务器运行中）' : 'AI订阅管理系统（正在启动/检查服务）');
-  const loginEnabled = app.getLoginItemSettings().openAtLogin;
 
   const menu = Menu.buildFromTemplate([
     { label: '打开 AI 订阅管理系统', click: () => showWindow() },
@@ -141,7 +216,11 @@ function updateTrayMenu() {
       label: '重启后台服务',
       click: async () => {
         try { await httpRequest(`${SUPERVISOR_URL}/restart`, 'POST'); } catch {}
-        setTimeout(() => mainWindow?.reload(), 2500);
+        await new Promise((r) => setTimeout(r, 1500));
+        if (await waitForAppReady(30_000)) {
+          mainWindow?.reload();
+        }
+        updateTrayMenu(true);
       }
     },
     { label: '打开本地数据目录 (D:\\IDBusinessData)', click: () => shell.openPath(DATA_ROOT) },
@@ -150,11 +229,8 @@ function updateTrayMenu() {
       type: 'checkbox',
       checked: loginEnabled,
       click: (item) => {
-        app.setLoginItemSettings({
-          openAtLogin: item.checked,
-          path: process.execPath,
-          args: [__dirname]
-        });
+        setAutoStartEnabled(item.checked);
+        updateTrayMenu(true);
       }
     },
     { type: 'separator' },
@@ -170,10 +246,15 @@ function updateTrayMenu() {
 }
 
 function showWindow() {
-  if (!mainWindow) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    void mainWindow.loadURL(APP_URL);
+  }
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
+  mainWindow.setAlwaysOnTop(true);
   mainWindow.focus();
+  mainWindow.setAlwaysOnTop(false);
 }
 
 function createWindow() {
@@ -183,7 +264,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 680,
     title: 'AI订阅管理系统 · 本机常驻版',
-    icon: createTrayIcon(true),
+    icon: loadAppIcon(64),
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
@@ -216,11 +297,18 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  // Auto-recover if the local server momentarily restarts.
-  mainWindow.webContents.on('did-fail-load', () => {
-    if (!isQuitting) {
-      setTimeout(() => mainWindow?.loadURL(APP_URL), 2000);
-    }
+  // Auto-recover only when main frame fails to load (never on aborted/subresource requests).
+  let reloadTimer = null;
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
+    if (isQuitting || !isMainFrame || errorCode === -3) return;
+    if (validatedURL && !validatedURL.startsWith(APP_URL)) return;
+    if (reloadTimer) return;
+    reloadTimer = setTimeout(() => {
+      reloadTimer = null;
+      if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+        void mainWindow.loadURL(APP_URL);
+      }
+    }, 2000);
   });
 }
 
@@ -228,13 +316,14 @@ app.on('second-instance', () => showWindow());
 
 app.whenReady().then(async () => {
   createWindow();
-  tray = new Tray(createTrayIcon(false));
+  tray = new Tray(loadAppIcon(16));
+  tray.on('click', () => showWindow());
   tray.on('double-click', () => showWindow());
-  updateTrayMenu();
+  updateTrayMenu(true);
 
   await ensureSupervisorStarted();
   const ready = await waitForAppReady(30_000);
-  updateTrayMenu();
+  updateTrayMenu(true);
 
   if (ready) {
     await mainWindow.loadURL(APP_URL);
@@ -243,6 +332,7 @@ app.whenReady().then(async () => {
   }
 
   setInterval(async () => {
+    if (isQuitting) return;
     try {
       const res = await httpRequest(`${SUPERVISOR_URL}/status`);
       if (res.json) {
@@ -256,13 +346,16 @@ app.whenReady().then(async () => {
   }, 5000);
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (shutdownCompleted) return;
+  event.preventDefault();
   isQuitting = true;
-  if (supervisorProcess && !supervisorProcess.killed) {
-    try { supervisorProcess.kill('SIGTERM'); } catch {}
-  }
+  void shutdownSupervisorGracefully().finally(() => {
+    shutdownCompleted = true;
+    app.exit(0);
+  });
 });
 
 app.on('window-all-closed', () => {
-  if (isQuitting) app.quit();
+  if (isQuitting && shutdownCompleted) app.quit();
 });

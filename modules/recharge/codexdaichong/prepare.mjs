@@ -51,6 +51,8 @@ const checkoutFirstPassPatch = new URL('./checkout-first-pass/upstream-checkout-
 const checkoutFirstPassFiles = ['chatgpt.js', 'stripe-payment.js'];
 const automationBudgetPatch = new URL('./automation-budget/upstream-automation-budget.patch', import.meta.url);
 const automationBudgetFiles = ['chatgpt.js', 'index.js', 'payment-retry.js', 'plan-registry.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
+const standaloneChromePatch = new URL('./standalone-chrome/upstream-standalone-chrome.patch', import.meta.url);
+const standaloneChromeFiles = ['browser-standalone.js'];
 // git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
 // git apply 在不同版本/参数下会产生字节形式不同的等价结果，这些形态都视为已批准。
 const SCF_EQUIVALENT_HASHES = [
@@ -141,6 +143,17 @@ async function approvedAutomationBudget(checkoutFirstPass) {
       manifest.files['chatgpt.js'].original !== checkoutFirstPass.files['chatgpt.js'].approved ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('总预算补丁与审查清单不符');
+  return manifest;
+}
+async function approvedStandaloneChrome() {
+  const manifest = JSON.parse(await readFile(new URL('./standalone-chrome/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(standaloneChromePatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(standaloneChromeFiles) ||
+      JSON.stringify(names) !== JSON.stringify(standaloneChromeFiles) ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('独立完整浏览器补丁与审查清单不符');
   return manifest;
 }
 async function approvedSessionCookieCompleteness(sessionTiming) {
@@ -773,6 +786,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const automationBudgetPath = fileURLToPath(automationBudgetPatch);
   await exec('git', [...args, '--check', automationBudgetPath], { cwd: directory });
   await exec('git', [...args, automationBudgetPath], { cwd: directory });
+  const standaloneChrome = await approvedStandaloneChrome();
+  await verifyPatchPreimage(directory, standaloneChrome);
+  const standaloneChromePath = fileURLToPath(standaloneChromePatch);
+  await exec('git', [...args, '--check', standaloneChromePath], { cwd: directory });
+  await exec('git', [...args, standaloneChromePath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -852,6 +870,7 @@ export async function verifyCodexdaichongSource(directory) {
   const checkoutLoadFast = await approvedCheckoutLoadFast(billingSpeed, apiPageFetch);
   const checkoutFirstPass = await approvedCheckoutFirstPass(checkoutLoadFast);
   const automationBudget = await approvedAutomationBudget(checkoutFirstPass);
+  const standaloneChrome = await approvedStandaloneChrome();
   const sccFile = sessionCookieCompleteness.files;
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -989,6 +1008,9 @@ export async function verifyCodexdaichongSource(directory) {
     const budgetFile = automationBudget.files[name];
     if (budgetFile && budgetFile.original !== firstPassFinal) throw new Error('总预算补丁基准不符：' + name);
     const budgetFinal = budgetFile?.approved || firstPassFinal;
+    const standaloneFile = standaloneChrome.files[name];
+    if (standaloneFile && standaloneFile.original !== budgetFinal) throw new Error('独立完整浏览器补丁基准不符：' + name);
+    const expectedBlob = standaloneFile?.approved || budgetFinal;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -1004,7 +1026,7 @@ export async function verifyCodexdaichongSource(directory) {
     const actual = createHash('sha1').update('blob ' + content.length + '\0').update(content).digest('hex');
     // 会话校验回退补丁在部分 git 版本下会产生与 manifest 记录的略有差异的字节，
     // 这里同时接受 manifest 的 approved 与 apply 后实测的等价形态。
-    const accepted = [budgetFinal, ...SCF_EQUIVALENT_HASHES];
+    const accepted = [expectedBlob, ...SCF_EQUIVALENT_HASHES];
     if (!accepted.includes(actual)) throw new Error('原版充值文件被改写：' + name + ' (' + actual.slice(0, 12) + ')');
     files++;
   }
@@ -1029,6 +1051,7 @@ export async function verifyCodexdaichongSource(directory) {
     checkoutLoadFastFiles: [...checkoutLoadFastFiles], checkoutLoadFastPatchSha256: checkoutLoadFast.patchSha256,
     checkoutFirstPassFiles: [...checkoutFirstPassFiles], checkoutFirstPassPatchSha256: checkoutFirstPass.patchSha256,
     automationBudgetFiles: [...automationBudgetFiles], automationBudgetPatchSha256: automationBudget.patchSha256,
+    standaloneChromeFiles: [...standaloneChromeFiles], standaloneChromePatchSha256: standaloneChrome.patchSha256,
     deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
     checkoutProbeFiles: [...checkoutProbeFiles], checkoutProbePatchSha256: checkoutProbe.patchSha256,
     proTierFiles: [...proTierFiles], proTierPatchSha256: proTier.patchSha256,

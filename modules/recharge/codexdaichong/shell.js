@@ -15,6 +15,11 @@
   }
   root.dataset.rechargeNavigationLocked = 'false';
   let reportType = '';
+  let lastReportedHeight = 0;
+  let prevReportedHeight = 0;
+  let lastResizeAt = 0;
+  let resizeLockUntil = 0;
+  let resizeFrame;
   let updateTableLayout;
   let syncWorkspaceViewport;
   let telegramStatus;
@@ -302,12 +307,31 @@
       }
     }
     if (standalone) return;
+    const rawHeight = Math.ceil(document.body.getBoundingClientRect().height || document.body.offsetHeight);
+    let height = rawHeight;
+    if (type === 'resize') {
+      const now = performance.now();
+      if (height === lastReportedHeight) return;
+      if (now < resizeLockUntil && height < lastReportedHeight) return;
+      if (height === prevReportedHeight && now - lastResizeAt < 400) {
+        // Break any A <-> B oscillation by locking to the larger height briefly.
+        height = Math.max(height, lastReportedHeight);
+        resizeLockUntil = now + 500;
+        if (height === lastReportedHeight) return;
+      }
+      prevReportedHeight = lastReportedHeight;
+      lastResizeAt = now;
+    } else {
+      prevReportedHeight = 0;
+      resizeLockUntil = 0;
+    }
+    lastReportedHeight = height;
     const context = type === 'ready' || type === 'view-context';
     window.parent.postMessage(
       {
         source: 'id-codexdaichong',
         type,
-        height: document.body.offsetHeight,
+        height,
         ...(context ? { description: viewDescription() } : {})
       },
       origin
@@ -924,13 +948,30 @@
     const observer = new ResizeObserver((entries) => {
       for (const { target } of entries) {
         if (target === document.body) {
-          if (reportType === 'ready') report('resize');
+          if (reportType === 'ready' && resizeFrame === undefined) {
+            resizeFrame = requestAnimationFrame(() => {
+              resizeFrame = undefined;
+              if (reportType === 'ready') report('resize');
+            });
+          }
         } else if (target.parentElement?.querySelector('input[id$="_log_autoscroll"]:checked')) {
           target.scrollTop = target.scrollHeight;
         }
       }
     });
     observer.observe(document.body);
+    if (!standalone) {
+      let lastInteractionAt = 0;
+      const notifyHostInteraction = () => {
+        const now = performance.now();
+        if (now - lastInteractionAt < 100) return;
+        lastInteractionAt = now;
+        window.parent.postMessage({ source: 'id-codexdaichong', type: 'user-interaction' }, origin);
+      };
+      for (const eventName of ['pointerdown', 'keydown', 'wheel', 'paste', 'input']) {
+        window.addEventListener(eventName, notifyHostInteraction, { capture: true, passive: true });
+      }
+    }
     if (root.hasAttribute('data-recharge-viewport'))
       for (const log of document.querySelectorAll('.runtime-log-pre-wrap')) observer.observe(log);
   });

@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { open, readFile, rename, unlink } from 'node:fs/promises';
 import { cpus, freemem, totalmem } from 'node:os';
 import { calendarDate, calendarRange } from './calendar-range.mjs';
+import { hasPosixMode, hasPosixOwner } from './posix-guard.mjs';
 
 const hour = 3_600_000;
 const minute = 60_000;
@@ -108,8 +109,8 @@ async function readStored(path, oldest, now) {
   try {
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await handle.stat();
-    if (info.uid !== process.getuid() || !info.isFile() || info.nlink !== 1 ||
-        (info.mode & 0o777) !== 0o600 || info.size > maxFileSize) throw new Error();
+    if (!hasPosixOwner(info) || !info.isFile() || info.nlink !== 1 ||
+        !hasPosixMode(info, 0o600) || info.size > maxFileSize) throw new Error();
     const raw = await handle.readFile();
     if (raw.length !== info.size) throw new Error();
     return loadRows(JSON.parse(raw), oldest, now);

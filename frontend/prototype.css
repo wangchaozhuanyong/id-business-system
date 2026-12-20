@@ -4381,7 +4381,7 @@ details.toolbox-phrase-more[open] > summary {
 }
 /* Monitoring pages share navigation and full-width query workspaces. */
 @media (min-width: 901px) {
-  html:has(#main:is([data-layout-route='monitor'], [data-layout-route='plugins/websites'])) { scrollbar-gutter: stable; }
+  html:has(#main:is([data-layout-route='monitor'], [data-layout-route='plugins/websites'], [data-layout-route='workspace/recharge'], [data-layout-route='recharge/online'])) { scrollbar-gutter: stable; }
 }
 .monitor-navigation { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; }
 .monitor-navigation .tab { flex: none; white-space: nowrap; }
