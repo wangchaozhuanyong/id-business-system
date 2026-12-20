@@ -26,6 +26,8 @@ export const PATHS = Object.freeze({
   mysqlOutboxDir: join(DATA_ROOT, 'backups', 'mysql-outbox'),
   receiptsDir: join(DATA_ROOT, 'backups', 'receipts'),
   logsDir: join(DATA_ROOT, 'logs'),
+  tmpDir: join(DATA_ROOT, 'tmp'),
+  playwrightBrowsersDir: join(DATA_ROOT, 'playwright-browsers'),
   clientProfileDir: join(DATA_ROOT, 'client-profile'),
   codexdaichongDir: join(PROJECT_ROOT, '.runtime', 'codexdaichong')
 });
@@ -43,7 +45,7 @@ export function ensureDataDirectories() {
     PATHS.root, PATHS.sqliteDir, PATHS.mysqlDir, PATHS.mysqlDataDir, PATHS.privateDir,
     PATHS.attachmentsDir, PATHS.rechargeRuntimeDir, PATHS.backupsDir,
     PATHS.driveOutboxDir, PATHS.mysqlOutboxDir, PATHS.receiptsDir,
-    PATHS.logsDir, PATHS.clientProfileDir
+    PATHS.logsDir, PATHS.tmpDir, PATHS.playwrightBrowsersDir, PATHS.clientProfileDir
   ]) {
     mkdirSync(dir, { recursive: true });
   }

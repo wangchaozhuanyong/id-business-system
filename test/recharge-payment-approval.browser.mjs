@@ -51,6 +51,13 @@ test('super-admin receives a spoken pending order, defers, finds it again and co
       await page.locator('#recharge-activity-toggle').evaluate(el => el.click());
       await drawer.getByRole('button',{name:'待确认付款',exact:true}).click();
       await drawer.getByRole('button',{name:'确认付款',exact:true}).click();
+      const confirmDialog = page.locator('#confirm-dialog');
+      await confirmDialog.waitFor({ state: 'visible' });
+      assert.deepEqual(actions,[]);
+      await confirmDialog.getByRole('button',{name:'取消',exact:true}).click();
+      assert.deepEqual(actions,[]);
+      await drawer.getByRole('button',{name:'确认付款',exact:true}).click();
+      await confirmDialog.getByRole('button',{name:'确认立即付款',exact:true}).click();
       await drawer.getByText('暂无待确认付款。').waitFor();
       assert.deepEqual(actions,[[item.id,'approve']]);
       assert.equal(await page.evaluate(() => window.spoken.length),1);

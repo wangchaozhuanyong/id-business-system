@@ -122,6 +122,10 @@ test('all 203 upstream files match the original and the approved patch chain', a
   assert.deepEqual(result.plusTrialFiles, ['browser-pool.js', 'chatgpt.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js']);
   assert.deepEqual(result.sessionRefreshFiles, ['index.js', 'mysql-store.js', 'server.js', 'session-auth.js']);
   assert.match(result.sessionRefreshPatchSha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(result.standaloneChromeFiles, ['browser-standalone.js']);
+  assert.match(result.standaloneChromePatchSha256, /^[0-9a-f]{64}$/);
+  const preparedStandalone = await readFile(join(prepared, 'browser-standalone.js'), 'utf8');
+  assert.match(preparedStandalone, /process\.env\.CHROMIUM_FULL_PATH/, 'browser-standalone.js 应支持 CHROMIUM_FULL_PATH 完整 Chrome');
   const mysql = await readFile(join(prepared, 'mysql-store.js'), 'utf8');
   const previousMysql = await readFile(join(previous, 'mysql-store.js'), 'utf8');
   assert.equal(previousMysql.replace('module.exports = {\n    withTransaction,', 'module.exports = {'), await original('mysql-store.js'));

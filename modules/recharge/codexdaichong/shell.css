@@ -2450,9 +2450,17 @@ body[data-recharge-view='subscription']::before {
   .renewal-management .renewal-management__actions button { gap: 4px; min-height: 44px; padding-inline: 4px !important; }
 }
 
+html:has(> body[data-recharge-view][data-recharge-workspace]:not([data-standalone])) {
+  overflow: hidden;
+}
+
 body[data-recharge-view][data-recharge-workspace] {
   min-height: 0;
   background: var(--surface);
+}
+
+body[data-recharge-view][data-recharge-workspace]:not([data-standalone]) {
+  overflow: hidden;
 }
 
 body[data-recharge-workspace]::before {
@@ -2745,7 +2753,7 @@ body[data-recharge-workspace][data-recharge-view='redeem'] .tab-nav {
 
 [data-recharge-workspace] .workspace-log-viewport {
   min-height: 0;
-  max-height: clamp(245px, 42vh, 420px);
+  max-height: clamp(245px, calc(var(--workspace-available-height, 700px) * 0.42), 420px);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
@@ -3195,7 +3203,7 @@ body[data-recharge-workspace][data-recharge-view='redeem'] .tab-nav {
 
 [data-recharge-workspace] #step2 { align-items: start; gap: 16px; }
 [data-recharge-workspace] #workspaceAccountHeadingText { margin: 0; color: inherit; font: inherit; }
-[data-recharge-workspace] #tokenInput { height: clamp(104px, 15vh, 160px); min-height: 94px; resize: vertical; }
+[data-recharge-workspace] #tokenInput { height: clamp(104px, calc(var(--workspace-available-height, 700px) * 0.15), 160px); min-height: 94px; resize: vertical; }
 
 
 [data-recharge-workspace] .recharge-query-editor {

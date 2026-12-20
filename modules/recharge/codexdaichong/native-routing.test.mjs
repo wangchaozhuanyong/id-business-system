@@ -375,31 +375,31 @@ test('same-country IP drift is accepted for rotating mobile proxies', async () =
   assert.equal(f.substitutions(), 1);
 });
 
-test('typed rotating gateways require a session template for automatic routing but remain manually testable', async () => {
+test('typed mobile and dynamic gateways without a session template also participate in automatic routing', async () => {
   const rotating = proxy(1, 1, 'PH');
   rotating.proxy_url = rotating.proxy_url.replace('synthetic-{session}', 'synthetic-rotating');
-  const f = fixture({ rows: [rotating, proxy(2, 1, 'PH')], types: [[1, 'mobile'], [2, 'dynamic_residential']] });
+  const f = fixture({ rows: [rotating, proxy(2, 1, 'PH')], types: [[1, 'mobile'], [2, 'dynamic_residential']],
+    measure: url => ({ ip: '8.8.8.8', countryCode: 'PH', latencyMs: url.includes('1001') ? 5 : 40 }) });
   const route = await f.routing.resolve('plus');
-  assert.equal(route.proxyId, 2);
-  assert.equal(f.calls.filter(([kind]) => kind === 'probe').length, 1);
+  assert.equal(route.proxyId, 1);
+  assert.equal(f.calls.filter(([kind]) => kind === 'probe').length, 2);
   assert.equal((await f.routing.checkProxy(1)).countryCode, 'PH');
   await f.routing.checkProxy(2);
   await f.routing.checkProxy(2);
   const probes = f.calls.filter(([kind]) => kind === 'probe').map(([, url]) => url);
-  assert.equal(probes[1], rotating.proxy_url);
-  assert.equal(new Set([probes[0], ...probes.slice(2)]).size, 3);
+  assert.equal(probes[0], rotating.proxy_url);
 });
 
-test('an accepted static proxy cannot start once marked rotating without a session template', async () => {
+test('reclassifying an accepted static proxy to mobile without a session template still allows launch', async () => {
   const row = proxy(1, 1, 'PH');
   row.proxy_url = row.proxy_url.replace('{session}', 'fixed');
   const f = fixture({ rows: [row], types: [[1, 'static_residential']] });
   const route = await f.routing.resolve('plus');
   const edit = await f.request('PUT', '/proxies/1/type', { proxyType: 'mobile', expectedProxyType: 'static_residential' });
   assert.equal(edit.statusCode, 200);
-  await assert.rejects(f.routing.verifiedStart(route, () => assert.fail('must not launch'))({}), /会话占位符/);
-  assert.equal(f.calls.filter(([kind]) => kind === 'probe').length, 1);
-  assert.deepEqual(f.starts, []);
+  const launched = [];
+  await f.routing.verifiedStart(route, env => { launched.push(env.PROXY); })({});
+  assert.deepEqual(launched, [row.proxy_url]);
 });
 
 test('startup spends its remaining budget on the probe and will not launch after slow metadata reads', async () => {
@@ -763,7 +763,7 @@ test('manual pool options include saved fixed-session rows, support single and a
   await f.routing.validateManual(selected);
   assert.equal(f.substitutions(), 1);
   const automatic = await f.routing.resolve('plus');
-  assert.equal(automatic.proxyId, 4);
+  assert.equal(automatic.proxyId, 6);
 });
 
 test('manual choice measures only requested row; mismatched country has no measured fallback', async () => {

@@ -76,28 +76,32 @@ export function openLocalSessionStore(directory) {
       const next = change(current);
       if (!next) return undefined;
       const temporary = join(directory, '.session-' + randomUUID());
-      const fd = openSync(temporary, 'wx', 0o600);
+      let fd = openSync(temporary, 'wx', 0o600);
       try {
         writeFileSync(fd, JSON.stringify(next));
         fsyncSync(fd);
+        closeSync(fd);
+        fd = undefined;
         renameSync(temporary, join(directory, digest));
       } finally {
-        closeSync(fd);
+        if (fd !== undefined) closeSync(fd);
         try { unlinkSync(temporary); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       }
       return next;
     },
     set(digest, row) {
       if (!digestPattern.test(digest)) throw new Error('登录会话标识不正确');
-      const fd = openSync(join(directory, digest), 'wx', 0o600);
+      let fd = openSync(join(directory, digest), 'wx', 0o600);
       try {
         writeFileSync(fd, JSON.stringify(row));
         fsyncSync(fd);
       } catch (error) {
+        closeSync(fd);
+        fd = undefined;
         remove(digest);
         throw error;
       } finally {
-        closeSync(fd);
+        if (fd !== undefined) closeSync(fd);
       }
     },
     prune(now) {

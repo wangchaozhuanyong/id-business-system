@@ -422,7 +422,10 @@ export function createLocalAuth(accountPath, { onEvent, onMonitoring, now = Date
   const legacyCookieName = publicUrl ? '__Host-id_session' : localCookieName;
   const cookieName = legacyCookieName + '_v2';
   const browserCookie = publicUrl ? '__Host-id_approved_browser' : 'id_local_approved_browser';
-  const sessions = publicUrl ? openLocalSessionStore(accountPath + '.sessions') : new Map();
+  const persistSessions = Boolean(publicUrl || process.env.ID_LOCAL_PERSIST_SESSIONS === '1');
+  const sessions = persistSessions
+    ? openLocalSessionStore(accountPath + '.sessions')
+    : new Map();
   const allowAttempt = createLoginThrottle(now);
   const allowChallenge = createSourceLimit({ maximum: 30, windowMs: 60_000, clock: now });
   const loginChecks = new Map();
@@ -706,7 +709,7 @@ export function createLocalAuth(accountPath, { onEvent, onMonitoring, now = Date
   function finishLogin(request, response, employee, remember, verifiedMethod, recoveryCodes, passwordConfirmedAt) {
     const at = now();
     removeBrowserSessions(request);
-    if (publicUrl) {
+    if (persistSessions) {
       sessions.prune(at);
     } else {
       for (const [token, session] of sessions) {

@@ -42,8 +42,10 @@
     if (navigator.locks) await navigator.locks.request('recharge-payment-voice', say).catch(() => {});
     else say();
   }
+  const planLabels = { plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500', pro_5x: 'Pro 100', pro_20x: 'Pro 200', pro_50x: 'Pro 500' };
+  const planName = plan => planLabels[plan] || plan;
   function card(row, inList) {
-    const fields = [['套餐', ({ plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500', pro_5x: 'Pro 100', pro_20x: 'Pro 200', pro_50x: 'Pro 500' })[row.plan] || row.plan],
+    const fields = [['套餐', planName(row.plan)],
       ['本次应付', row.currency + ' ' + row.amount], ['客户邮箱', row.email || '未提供'],
       ['充值码尾号', row.codeTail || '—'], ['任务尾号', row.jobTail],
       ['确认截止', new Date(row.expires).toLocaleTimeString('zh-CN', { hour12: false })]];
@@ -94,9 +96,32 @@
     }
     render();
   }
+  function confirmDecision(id, action) {
+    const row = rows.find(item => item.id === id);
+    if (!row || row.expires <= Date.now()) { A.notify('此确认已失效。'); return; }
+    if (busy.has(id)) return;
+    const summary = '套餐 ' + planName(row.plan) + '，本次应付 ' + row.currency + ' ' + row.amount +
+      '，客户邮箱 ' + (row.email || '未提供') + '，充值码尾号 ' + (row.codeTail || '—') + '，任务尾号 ' + row.jobTail + '。';
+    if (action === 'approve') {
+      A.confirmAction(
+        '二次确认：确认付款',
+        summary + (row.amount === '0.00' ? '本次应付为 0，确认后将立即提交订阅开通。' : '确认后将立即提交扣款，不可撤回。'),
+        () => void decide(id, 'approve'),
+        '确认立即付款'
+      );
+    } else {
+      A.confirmAction(
+        '二次确认：结束本次验证（不付款）',
+        summary + '确认后将在提交付款前中止本次任务，不会扣款。',
+        () => void decide(id, 'cancel'),
+        '确认结束（不付款）'
+      );
+    }
+  }
   async function decide(id, action) {
     const row = rows.find(item => item.id === id);
-    if (!row || row.expires <= Date.now() || busy.has(id)) return;
+    if (!row || row.expires <= Date.now()) { A.notify('此确认已失效。'); return; }
+    if (busy.has(id)) return;
     busy.add(id); render();
     let message;
     try {
@@ -131,7 +156,7 @@
       } else if (action === 'defer') { deferred.add(node.dataset.id); render(); }
       else if (action === 'refresh') void refresh();
       else if (action === 'voice') speak('有新的充值订单等待确认付款。');
-      else if (['approve','cancel'].includes(action)) void decide(node.dataset.id, action);
+      else if (['approve','cancel'].includes(action)) confirmDecision(node.dataset.id, action);
       return true;
     }
   });

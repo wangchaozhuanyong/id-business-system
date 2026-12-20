@@ -194,10 +194,8 @@ function proxyCountryOptions() {
         (rechargeRoutingView?.proxyCountries || []).map(({ code, name }) =>
             '<option value="' + escapeHtml(code) + '">' + escapeHtml(name + '（' + code + '）') + '</option>').join('');
 }
-function proxySupportsAutoSession(item, proxyType) {
-    if (proxyType !== 'dynamic_residential' && proxyType !== 'mobile') return true;
-    const raw = String(item?.proxy_url || item?.proxy_url_masked || '');
-    return /\{session\}/i.test(raw);
+function proxySupportsAutoSession() {
+    return true;
 }
 function renderRoutePlanReadiness() {
     const container = document.getElementById('route_plan_readiness');

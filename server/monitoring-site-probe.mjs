@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseToolPublicOrigin } from './tools/request-origin.mjs';
 import { signMonitoringReport } from './monitoring-route.mjs';
 import { botTokenPattern, chatIdPattern, monitorReportPath, readyPath, sendTelegram, telegramText } from './monitoring-policy.mjs';
+import { hasPosixMode, hasPosixOwner } from './posix-guard.mjs';
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
@@ -99,13 +100,13 @@ export async function runSiteProbeCycle({ origin, secret, token, chatId, previou
 async function stateFile(directory, origin) {
   if (!isAbsolute(directory || '')) throw new Error('探针状态目录须使用绝对路径');
   const root = await lstat(directory);
-  if (!root.isDirectory() || root.uid !== process.getuid() || (root.mode & 0o777) !== 0o700 ||
+  if (!root.isDirectory() || !hasPosixOwner(root) || !hasPosixMode(root, 0o700) ||
       await realpath(directory) !== directory) throw new Error('探针状态目录必须为服务账号专用目录');
   const file = join(directory, 'site-probe.json');
   let previous;
   try {
     const stat = await lstat(file);
-    if (!stat.isFile() || stat.uid !== root.uid || stat.nlink !== 1 || (stat.mode & 0o777) !== 0o600 ||
+    if (!stat.isFile() || !hasPosixOwner(stat, root.uid) || stat.nlink !== 1 || !hasPosixMode(stat, 0o600) ||
         stat.size > 512 * 1024) throw new Error('探针状态文件无效');
     const saved = JSON.parse(await readFile(file, 'utf8'));
     if (saved.origin !== origin || !saved.state) throw new Error('探针状态归属不匹配');
