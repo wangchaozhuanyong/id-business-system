@@ -1910,14 +1910,6 @@ td.table-number-with-help > .mobile-record-value {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
-.workspace-footer {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 30px 20px;
-  color: var(--muted);
-  font-size: 10px;
-}
 .two-column {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
@@ -3824,11 +3816,6 @@ dialog::backdrop {
   }
   .step-line {
     min-width: 5px;
-  }
-  .workspace-footer {
-    padding: 0 17px 18px;
-    flex-wrap: wrap;
-    line-height: 1.8;
   }
   .drawer-header,
   .drawer-body {

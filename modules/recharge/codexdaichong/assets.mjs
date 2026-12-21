@@ -169,12 +169,12 @@ function adaptAdminPagination(source) {
         });
   `);
   source = replaceSection(source, '        function getPaginationItems(', '        function switchAdminSection(', `
-        function renderSharedAdminPagination(container, stateKey, { page, pageSize, total }) {
+        function renderSharedAdminPagination(container, stateKey, { page, pageSize, total, summaryExtra = '' }) {
             if (!container) return;
             const note = ['log', 'manual_hold', 'admin_login', 'ip_ban'].includes(stateKey)
                 ? '<p class="recharge-pagination-note">仅统计本次已加载的最近记录。</p>' : '';
             const markup = note + window.IDPagination.render({
-                id: 'recharge-' + stateKey, page, pageSize, total, pageSizes: adminPageSizes
+                id: 'recharge-' + stateKey, page, pageSize, total, pageSizes: adminPageSizes, summaryExtra
             });
             // Three-second refreshes must not clear an in-progress jump or steal focus.
             if (paginationMarkup.get(container) === markup && container.firstElementChild) return;
@@ -197,7 +197,7 @@ function adaptAdminPagination(source) {
                 ...paginationState[stateKey], total
             });
         }
-        function paginateAdminRows(body, stateKey, rows) {
+        function paginateAdminRows(body, stateKey, rows, options = {}) {
             const data = getPageItems(rows, stateKey);
             const id = 'recharge_' + stateKey + '_pagination';
             let container = document.getElementById(id);
@@ -207,7 +207,7 @@ function adaptAdminPagination(source) {
                 container.className = 'table-footer';
                 body.closest('table').parentElement.after(container);
             }
-            renderSharedAdminPagination(container, stateKey, data);
+            renderSharedAdminPagination(container, stateKey, { ...data, summaryExtra: options.summaryExtra || '' });
             return data.items;
         }
   `);
@@ -1023,7 +1023,7 @@ function adaptAdminScript(source, routingScript) {
   source = replaceSection(source, 'const TOKEN_KEY', 'const BUSINESS_PAGES', '');
   source = replaceOne(source,
     "const pageRows = paginateAdminRows(tbody, 'proxy_pool', proxyPoolList);",
-    "const filteredProxyRows = typeof getFilteredProxyPoolList === 'function' ? getFilteredProxyPoolList() : proxyPoolList;\n            const pageRows = paginateAdminRows(tbody, 'proxy_pool', filteredProxyRows);");
+    "const filteredProxyRows = typeof getFilteredProxyPoolList === 'function' ? getFilteredProxyPoolList() : proxyPoolList;\n            const activeProxyCount = proxyPoolList.filter((item) => item.is_active).length;\n            const proxySummaryExtra = filteredProxyRows.length !== proxyPoolList.length\n                ? `总计 ${proxyPoolList.length} 条，启用 ${activeProxyCount} 条`\n                : `启用 ${activeProxyCount} 条`;\n            const pageRows = paginateAdminRows(tbody, 'proxy_pool', filteredProxyRows, { summaryExtra: proxySummaryExtra });");
   source = replaceOne(source,
     '<td id="proxy_ip_${item.id}">${ipCell}</td>',
     '<td id="proxy_country_${item.id}" class="proxy-country-cell"></td>\n' +
@@ -2063,19 +2063,21 @@ function adaptRechargeProgress(source, workspace) {
                 : openingResults[status];
             const succeeded = status === 'success';
             if (status === 'manual') pendingReview.add(reviewCode(verifiedCdk));
-            setProgress(succeeded ? 100 : progress, result.label, result.tone);
+            const primaryLabel = ${workspace ? '(status !== \'success\' && data.diagnostics?.summary) ? data.diagnostics.summary : result.label' : 'result.label'};
+            setProgress(succeeded ? 100 : progress, primaryLabel, result.tone);
             const renewalUnconfirmed = succeeded && data.renewalUnconfirmed === true;
             setProgressHint(renewalUnconfirmed ? '自动续订取消状态未确认，请到目标账号账单页核对。' : '');
-            ${workspace ? `window.idRechargeWorkspaceLog?.receipt(result.title + '。' + result.label, result.tone, data.terminalAt);
+            ${workspace ? `const diagText = formatWorkspaceDiagnostics(data.diagnostics);
+            window.idRechargeWorkspaceLog?.receipt(result.title + '。' + (diagText || result.label), result.tone, data.terminalAt);
             if (renewalUnconfirmed) window.idRechargeWorkspaceLog?.receipt('自动续订取消状态未确认，请到目标账号账单页核对。', 'review');
-            window.idRechargeWorkspaceLog?.state('finished');
+            window.idRechargeWorkspaceLog?.state('finished', status);
             if (succeeded) {
                 setWorkspaceOutcome('');
                 workspaceUi.showResult(data, verifiedCdk, verifiedPlan.hidden ? '' : plan.textContent);
             } else if (status === 'failed') {
-                setWorkspaceOutcome('failed', result.title + '：' + result.label + ' 可直接重试或清空开始下一笔。');
+                setWorkspaceOutcome('failed', result.title + '：' + result.label + ' 可直接重试或清空开始下一笔。', data.diagnostics);
             } else if (status === 'manual') {
-                setWorkspaceOutcome('manual', result.title + '：' + result.label);
+                setWorkspaceOutcome('manual', result.title + '：' + result.label, data.diagnostics);
             }` : ''}
             updateFlowUI(2, result.flow);
             setButtonText(startBtn, result.button);
@@ -2356,6 +2358,16 @@ function adaptWorkspaceRecharge(source) {
         <p>提交结果待核对，请用原兑换码查询。</p>
       </div>
       ${taskProgress}
+      <div id="workspacePhaseBar" class="workspace-phase-bar" hidden aria-label="执行阶段与耗时">
+        <ol class="workspace-phase-list">
+          <li data-phase="route"><span>1 选路</span></li>
+          <li data-phase="login"><span>2 登录</span></li>
+          <li data-phase="pricing"><span>3 定价</span></li>
+          <li data-phase="checkout"><span>4 填卡</span></li>
+          <li data-phase="payment"><span>5 付款</span></li>
+        </ol>
+        <span id="workspaceElapsed" class="workspace-elapsed"></span>
+      </div>
       <div id="workspaceLogViewport" class="workspace-log-viewport" tabindex="0" role="region" aria-label="本次充值运行日志">
         <div id="workspaceLogEmpty" class="workspace-log-empty">
           <ol class="workspace-flow-outline" aria-label="充值流程">
@@ -2368,10 +2380,11 @@ function adaptWorkspaceRecharge(source) {
       </div>
       <div id="workspaceOutcomeBar" class="workspace-outcome-bar" hidden>
         <p id="workspaceOutcomeText" role="status"></p>
+        <p id="workspaceOutcomeDetail" class="workspace-outcome-detail" hidden></p>
         <div class="workspace-outcome-actions">
           <button type="button" id="workspaceRetryBtn" class="btn-primary">原资料重试</button>
           <button type="button" id="workspaceCopyPendingBtn" class="btn-primary" hidden>复制核对信息</button>
-          <button type="button" id="workspaceQueryCodeBtn" class="btn-secondary" hidden>去兑换码查询</button>
+          <button type="button" id="workspaceQueryCodeBtn" class="btn-secondary" hidden>查询该兑换码</button>
           <button type="button" id="workspaceUnlockEditBtn" class="btn-secondary">修改账号 / 换码</button>
           <button type="button" id="workspaceNextOrderBtn" class="btn-secondary">清空开始下一笔</button>
         </div>
@@ -2448,22 +2461,39 @@ function adaptWorkspaceRechargeScript(source) {
         });
         const outcomeBar = document.getElementById('workspaceOutcomeBar');
         const outcomeText = document.getElementById('workspaceOutcomeText');
+        const outcomeDetail = document.getElementById('workspaceOutcomeDetail');
         const retryOutcomeBtn = document.getElementById('workspaceRetryBtn');
         const copyPendingBtn = document.getElementById('workspaceCopyPendingBtn');
         const queryCodeBtn = document.getElementById('workspaceQueryCodeBtn');
         const unlockEditBtn = document.getElementById('workspaceUnlockEditBtn');
         const nextOrderBtn = document.getElementById('workspaceNextOrderBtn');
-        function setWorkspaceOutcome(mode, message) {
+        function formatWorkspaceDiagnostics(diagnostics) {
+            if (!diagnostics || typeof diagnostics !== 'object') return '';
+            const parts = [];
+            if (typeof diagnostics.summary === 'string' && diagnostics.summary.trim()) parts.push(diagnostics.summary.trim());
+            const tags = [];
+            if (diagnostics.accountVerifiedFree) tags.push('已核实账号未扣费');
+            if (diagnostics.cdkRolledBack) tags.push('兑换码已自动退回未使用');
+            if (tags.length) parts.push(tags.join(' · '));
+            return parts.join(' ');
+        }
+        function setWorkspaceOutcome(mode, message, diagnostics) {
             if (!outcomeBar) return;
             if (!mode) {
                 outcomeBar.hidden = true;
                 delete outcomeBar.dataset.state;
                 outcomeText.textContent = '';
+                if (outcomeDetail) { outcomeDetail.textContent = ''; outcomeDetail.hidden = true; }
                 return;
             }
             outcomeBar.hidden = false;
             outcomeBar.dataset.state = mode;
             outcomeText.textContent = message || '';
+            const detail = formatWorkspaceDiagnostics(diagnostics);
+            if (outcomeDetail) {
+                outcomeDetail.textContent = detail;
+                outcomeDetail.hidden = !detail;
+            }
             const isFailed = mode === 'failed';
             retryOutcomeBtn.hidden = !isFailed;
             unlockEditBtn.hidden = !isFailed;
@@ -3121,7 +3151,7 @@ function adaptHtml(source, kind, renewalScript) {
       '<tbody id="proxy_pool_body">\n                            <tr><td colspan="10">');
     source = replaceOne(source,
       '<p id="proxy_pool_summary" style="font-size: 13px; color: var(--text-dim); margin-top: 12px;"></p>\n            </div>',
-      '<p id="proxy_pool_summary" style="font-size: 13px; color: var(--text-dim); margin-top: 12px;"></p>\n            </div>\n            </div>');
+      '            </div>\n            </div>');
     source = source.replace('>支付地区设置</h2>', '>其他流程默认地区</h2>')
       .replace('选择支付地区后，系统将使用对应的币种进行 Stripe 支付。账单地址请在上方「免税地址」页面管理。',
         '此设置保留给其他原有流程。自动充值和支付页面调试统一使用上方套餐线路配置；账单地址仍沿用美国地址库。');

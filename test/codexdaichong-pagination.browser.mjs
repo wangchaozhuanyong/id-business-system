@@ -207,7 +207,7 @@ test(
             if (!pager?.getClientRects().length || Number(pager.dataset.total) !== total) return false;
             const panel = frame.closest('.recharge-integration').getBoundingClientRect();
             const main = document.getElementById('main');
-            const availableBottom = innerHeight - main.nextElementSibling.offsetHeight - parseFloat(getComputedStyle(main).paddingBottom);
+            const availableBottom = innerHeight - (main.nextElementSibling?.offsetHeight || 0) - parseFloat(getComputedStyle(main).paddingBottom);
             if (Math.abs(availableBottom - panel.bottom) > 2 || frame.clientHeight + 1 < doc.body.offsetHeight) return false;
             const footer = pager.closest('.table-footer'), viewport = footer.previousElementSibling;
             const tableHeight = viewport.clientHeight;

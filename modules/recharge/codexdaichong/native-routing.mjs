@@ -31,11 +31,13 @@ const traceEndpoints = Object.freeze({
   chatgpt: 'https://chatgpt.com/cdn-cgi/trace',
   cloudflare: 'https://www.cloudflare.com/cdn-cgi/trace'
 });
-// Probe all eligible proxies for the target country in a single wave and pick
-// the fastest line (4.5 s per trace avoids false-kills on PH residential/mobile gateways).
-const probeTimeoutMs = 4500;
+// Probe eligible proxies in moderated waves (7.5 s per trace covers cold mobile/residential
+// gateway session allocation while keeping total selection inside the 20 s budget).
+const probeTimeoutMs = 7500;
+const fallbackProbeTimeoutMs = 3500;
+const coldRetryMinRemainingMs = 4000;
 const selectionTimeoutMs = 20000;
-const probeConcurrency = 18;
+const probeConcurrency = 9;
 const stickyProbeLimit = 2;
 const gradeRanks = Object.freeze({ A: 2, B: 1, C: 0 });
 const neutralHistoryRate = 0.7;
@@ -442,7 +444,7 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       // Anything the ChatGPT edge refuses (challenge, bot wall, timeout) falls
       // back to the CF trace: that still proves the exit country, but such a
       // line is only ever a downgraded candidate, never the primary pick.
-      result = await exitProbe(resolved, Math.min(timeout, 1500), { ...options, endpoint: 'cloudflare' });
+      result = await exitProbe(resolved, Math.min(timeout, fallbackProbeTimeoutMs), { ...options, endpoint: 'cloudflare' });
     }
     if (!publicIp(result?.ip ?? '') || !/^[A-Z]{2}$/.test(result?.countryCode ?? '') || result.countryCode === 'XX')
       throw new RechargeRouteError('检测服务没有提供可核实的国家');
@@ -571,12 +573,20 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     return { ok: true, ...result, configHash: undefined };
   }
   async function resolve(planType) {
-    const deadline = now() + selectionTimeoutMs;
-    const config = await readBeforeDeadline(deadline, policy, selectionTimeoutMessage);
-    const country = Object.hasOwn(config.plans, planType) ? config.plans[planType] : '';
-    if (!country) throw new RechargeRouteError('该套餐尚未配置支付地区', 'plan_route_missing');
-    const base = { planType, region: country, currency: ROUTE_REGIONS[country].currency, configVersion: config.version };
-    return selectRoute(base, true, deadline);
+    const started = now();
+    const deadline = started + selectionTimeoutMs;
+    try {
+      const config = await readBeforeDeadline(deadline, policy, selectionTimeoutMessage);
+      const country = Object.hasOwn(config.plans, planType) ? config.plans[planType] : '';
+      if (!country) throw new RechargeRouteError('该套餐尚未配置支付地区', 'plan_route_missing');
+      const base = { planType, region: country, currency: ROUTE_REGIONS[country].currency, configVersion: config.version };
+      return await selectRoute(base, true, deadline);
+    } catch (error) {
+      const reason = error instanceof RechargeRouteError ? error.message : '未知选路异常';
+      const code = error instanceof RechargeRouteError ? error.code : 'recharge_route_unavailable';
+      report(onWarning, `套餐选路失败 plan=${planType} code=${code} elapsed_ms=${Math.max(0, now() - started)} reason=${reason}`);
+      throw error;
+    }
   }
   // Re-enter only at the upstream outer-attempt proxy selection point. The
   // accepted task's country stays fixed; every new attempt gets a fresh route.
@@ -587,31 +597,49 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     now() + selectionTimeoutMs, new Set([route.proxyId]));
   }
   async function rankCandidates(base, rows, deadline, measureProxy, materialize,
-    { exclude = new Set(), stats = new Map() } = {}) {
+    { exclude = new Set(), stats = new Map(), allowColdRetry = false } = {}) {
     const pending = chooseOrder(rows.filter(row => !exclude.has(Number(row.id))));
-    const ranked = [];
-    let next = 0;
-    async function measure() {
-      while (next < pending.length && now() < deadline) {
-        const row = pending[next++];
-        const raw = String(row.proxy_url);
-        const labelCountryCode = labelOf(row);
-        const resolved = materialize(raw);
-        const remaining = deadline - now();
-        if (remaining <= 0) break;
-        let result;
-        try {
-          result = await measureProxy(Number(row.id), raw, resolved, remaining, {
-            skipFallback: () => ranked.some(item => item.grade === 'A')
-          });
-        } catch { continue; }
-        if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
-            result.latencyMs < 0 || result.latencyMs > remaining) continue;
-        ranked.push(Object.freeze({ ...base, ...result, grade: gradeOf(result),
-          proxyId: Number(row.id), proxy: resolved, labelCountryCode }));
+    if (!pending.length) return [];
+    const prepared = pending.map(row => ({
+      id: Number(row.id),
+      raw: String(row.proxy_url),
+      labelCountryCode: labelOf(row),
+      resolved: null
+    }));
+    async function runWave(entries) {
+      const ranked = [];
+      const attempted = [];
+      let next = 0;
+      let anyReachable = false;
+      async function measure() {
+        while (next < entries.length && now() < deadline) {
+          const entry = entries[next++];
+          if (entry.resolved === null) entry.resolved = materialize(entry.raw);
+          const remaining = deadline - now();
+          if (remaining <= 0) break;
+          attempted.push(entry);
+          let result;
+          try {
+            result = await measureProxy(entry.id, entry.raw, entry.resolved, remaining, {
+              skipFallback: () => ranked.some(item => item.grade === 'A')
+            });
+          } catch { continue; }
+          anyReachable = true;
+          if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
+              result.latencyMs < 0 || result.latencyMs > remaining) continue;
+          ranked.push(Object.freeze({ ...base, ...result, grade: gradeOf(result),
+            proxyId: entry.id, proxy: entry.resolved, labelCountryCode: entry.labelCountryCode }));
+        }
       }
+      await Promise.all(Array.from({ length: Math.min(probeConcurrency, entries.length) }, measure));
+      return { ranked, attempted, anyReachable };
     }
-    await Promise.all(Array.from({ length: Math.min(probeConcurrency, pending.length) }, measure));
+    let { ranked, attempted, anyReachable } = await runWave(prepared);
+    if (allowColdRetry && !ranked.length && !anyReachable && attempted.length &&
+        (deadline - now()) >= coldRetryMinRemainingMs) {
+      report(onWarning, `首轮选路 ${attempted.length} 条候选均无网络响应，复用已热身会话自动复测 1 次 route_ref=${base.routeRef || 'manual'}`);
+      ({ ranked } = await runWave(attempted));
+    }
     // Grade first (ChatGPT edge > CF fallback), then lowest measured latency.
     return ranked.sort((a, b) =>
       gradeRanks[b.grade] - gradeRanks[a.grade] ||
@@ -631,10 +659,10 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   }
   async function rankCountry(base, candidates, measureProxy, {
     deadline = now() + selectionTimeoutMs, materialize = substitute, exclude = new Set(),
-    stats = new Map()
+    stats = new Map(), allowColdRetry = false
   } = {}) {
     const country = base.region;
-    const rank = rows => rankCandidates(base, rows, deadline, measureProxy, materialize, { exclude, stats });
+    const rank = rows => rankCandidates(base, rows, deadline, measureProxy, materialize, { exclude, stats, allowColdRetry });
     let ranked = await rank(candidates.filter(row => labelOf(row) === country));
     if (!ranked.length) ranked = await rank(candidates.filter(row => labelOf(row) === null));
     return ranked;
@@ -659,7 +687,7 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     const stats = await proxyStats();
     const ranked = await rankCountry(base, candidates,
       (id, raw, resolved, timeout, options) => inspectExit(id, raw, resolved, timeout, false, options),
-      { deadline, exclude, stats });
+      { deadline, exclude, stats, allowColdRetry: true });
     const { selected, backups } = stickyVerification
       ? await keepSticky(ranked, deadline, base.routeRef)
       : { selected: ranked[0] ?? null, backups: ranked.slice(1) };

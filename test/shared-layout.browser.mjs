@@ -524,7 +524,7 @@ test('shared layouts preserve alignment, readable controls and stable navigation
         const host = hostFrame.ownerDocument.defaultView;
         const main = hostFrame.closest('main');
         const footer = main.nextElementSibling;
-        const end = host.innerHeight - footer.offsetHeight - parseFloat(host.getComputedStyle(main).paddingBottom);
+        const end = host.innerHeight - (footer?.offsetHeight || 0) - parseFloat(host.getComputedStyle(main).paddingBottom);
         const rect = node.getBoundingClientRect();
         return {
           gap: end - hostFrame.getBoundingClientRect().bottom - host.scrollY,

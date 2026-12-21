@@ -8,7 +8,8 @@ import { normalizeRechargeProxyInput } from './proxy-input.mjs';
 import { isProxyType } from '../bitbrowser/proxy-types.mjs';
 import {
   isPlanCardRejection, originalRechargeNeedsReview, originalRechargeStage, readsRechargePresentation,
-  rechargeBrowserPresentation, rechargeTaskStepHistory, workspaceSuccessReceipt, RECHARGE_STAGE_LABELS
+  rechargeBrowserPresentation, rechargeTaskStepHistory, workspaceSuccessReceipt, workspaceTaskDiagnostics,
+  RECHARGE_STAGE_LABELS
 } from './progress-presentation.mjs';
 
 export const CODEXDAICHONG_PREFIX = '/integrations/codexdaichong';
@@ -351,6 +352,14 @@ export function createCodexdaichongGateway({
       catch { /* The original terminal task remains authoritative if order sync is unavailable. */ }
       const receipt = workspaceSuccessReceipt(task, body, history, savedOrder);
       if (Object.keys(receipt).length) view.receipt = receipt;
+    } else if (task.isTerminal) {
+      const diagnostics = workspaceTaskDiagnostics(task, body);
+      if (diagnostics) {
+        view.diagnostics = diagnostics;
+        // If the task failed before any payment submission and CDK was already rolled back,
+        // let the authenticated workspace show a clear retryable failure instead of a false manual hold.
+        if (diagnostics.beforePayment === true) view.manualReview = false;
+      }
     }
     return view;
   }

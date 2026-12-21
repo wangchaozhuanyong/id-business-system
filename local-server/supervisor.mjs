@@ -288,6 +288,8 @@ async function startAll() {
       ID_RECHARGE_BRIDGE_SECRET: bridgeSecret,
       ADMIN_TOKEN_SECRET: resolveNativeAdminTokenSecret({ ID_RECHARGE_BRIDGE_SECRET: bridgeSecret }),
       ID_RECHARGE_RUNTIME_MODE: 'production',
+      // 仅使用 accessToken + SSR 水合注入，不发送客户 sessionToken Cookie，避免触发原浏览器登出。
+      ACCESS_TOKEN_ONLY: rechargeOptions.ACCESS_TOKEN_ONLY ?? '1',
       // Windows 下常驻浏览器池（connectOverCDP + 持久化 slot-0）会触发 OpenAI Plus Sentinel HTTP 400；
       // 改为独立冷启动完整 Chrome（browser-standalone.js + CHROMIUM_FULL_PATH）。
       BROWSER_POOL: process.platform === 'win32'

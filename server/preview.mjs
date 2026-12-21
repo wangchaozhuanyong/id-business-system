@@ -610,8 +610,7 @@ export async function startPreview(
       .replace(
         '<title>AI订阅管理系统 · 设计预览</title>',
         publicUrl ? '<title>AI订阅管理系统</title>' : '<title>AI订阅管理系统 · 独立本机测试</title>'
-      )
-      .replace('页面设计预览 · 所有资料均为虚构示例', publicUrl ? '内部工作台' : '本机业务模式 · 未接入的模块仍为演示');
+      );
     index.body = Buffer.from(localIndex);
     try {
       financeCollection = createFinanceCollection({ store, provider: financeProvider, fetchQuote: financeFetch });

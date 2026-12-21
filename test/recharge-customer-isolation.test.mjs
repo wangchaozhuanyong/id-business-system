@@ -7,7 +7,7 @@ import test from 'node:test';
 import { signRechargeAssertion, verifyRechargeAssertion } from '../modules/recharge/assertion.mjs';
 import { createCodexdaichongGateway } from '../modules/recharge/codexdaichong/gateway.mjs';
 import { createNativeRechargeAdapter } from '../modules/recharge/codexdaichong/native-adapter.mjs';
-import { rechargeTaskStepHistory } from '../modules/recharge/codexdaichong/progress-presentation.mjs';
+import { rechargeTaskStepHistory, workspaceTaskDiagnostics } from '../modules/recharge/codexdaichong/progress-presentation.mjs';
 
 test('customer route restrictions reject private cards, credentials, diagnostics and media before native transport', async t => {
   let nativeRequests = 0;
@@ -217,4 +217,51 @@ test('第三方执行路径只显示收到的查询与验证事件', () => {
   ]);
   assert.equal(history.terminalAt, undefined);
   assert.doesNotMatch(JSON.stringify(history), /private-/);
+});
+
+test('工作台步骤细化覆盖登录与定价环节，并提取脱敏后的卡拒付原因与 CDK 回滚状态', () => {
+  const jobKey = 'diag-job';
+  const at = Date.parse('2026-12-21T02:31:10Z');
+  const entries = [
+    [0, 'task', '任务已创建，CDK=private-code mode=local'],
+    [1000, 'task', '套餐选路 plan=plus region=PH currency=PHP network=proxy#56'],
+    [4000, 'spawn/a1/stdout', '🔐 [步骤] 正在使用 Session 登录 ChatGPT...'],
+    [9000, 'spawn/a1/stdout', '✅ [步骤] Session 登录成功: private@example.test'],
+    [10000, 'spawn/a1/stdout', '🧭 [步骤] 正在打开定价页并选择升级套餐...'],
+    [15000, 'spawn/a1/stdout', '✅ [步骤] 已打开 ChatGPT 定价页 (#pricing)'],
+    [16000, 'spawn/a1/stdout', '🌏 [步骤] 正在选择账单地区: 菲律宾...'],
+    [17000, 'spawn/a1/stdout', '✅ [步骤] 定价页已显示目标地区价格 (PH)，跳过地区切换'],
+    [18000, 'spawn/a1/stdout', '📦 [步骤] 正在点击升级按钮 (套餐: plus)...'],
+    [20000, 'spawn/a1/stdout', '✅ [步骤] 已点击升级按钮: /Upgrade to Plus/i'],
+    [30000, 'spawn/a1/stdout', '[PaymentRetry] 已预留卡片 #1: ...7072'],
+    [35000, 'spawn/a1/stdout', '[Stripe] ❌ 检测到明确的银行卡拒付提示'],
+    [35100, 'spawn/a1/stdout', '[Stripe] 拒付原因: Your card number is incorrect. private-card-token'],
+    [35200, 'spawn/a1/stdout', '[PaymentRetry] Stripe 拒绝支付，标记卡片已报废 (ID: 17, ...7072)'],
+    [36000, 'spawn/a1/stdout', '[PaymentRetry] 已预留卡片 #2: ...9382'],
+    [40000, 'spawn/a1/stdout', '[Stripe] ❌ 检测到明确的银行卡拒付提示'],
+    [40100, 'spawn/a1/stdout', "[Stripe] 拒付原因: This card type isn't accepted. Try a different card."],
+    [40200, 'spawn/a1/stdout', '[PaymentRetry] Stripe 拒绝支付，标记卡片已报废 (ID: 18, ...9382)'],
+    [40300, 'spawn/a1/stdout', '[PaymentRetry] 卡池已无更多可用卡（已拒 2 张）'],
+    [41000, 'task', 'CDK private-code 已回滚为未使用']
+  ].map(([offset, source, text], index) => ({ id: index + 1, ts: at + offset, jobKey, source, text }));
+
+  const body = { success: true, task: { jobKey, status: 'failed' }, runtimeEntries: entries };
+  const history = rechargeTaskStepHistory(body, { jobKey, status: 'failed' });
+  assert.deepEqual(history.steps.map(step => step.stage), [
+    'created_browser', 'route_selected', 'session_login', 'session_login_ok',
+    'pricing_open', 'pricing_ready', 'region_select', 'region_ready',
+    'plan_click', 'plan_clicked', 'card_reserved', 'payment_decline_detected',
+    'card_declined_marked', 'card_reserved', 'payment_decline_detected',
+    'card_declined_marked', 'cdk_rolled_back'
+  ]);
+  const diagnostics = workspaceTaskDiagnostics({ jobKey, status: 'failed', isTerminal: true }, body);
+  assert.equal(diagnostics.category, 'card_declined');
+  assert.equal(diagnostics.cdkRolledBack, true);
+  assert.deepEqual(diagnostics.cardDeclines, [
+    { last4: '7072', reason: '卡号不正确' },
+    { last4: '9382', reason: '不支持该卡类型' }
+  ]);
+  assert.match(diagnostics.summary, /尾号 7072（卡号不正确）/);
+  assert.match(diagnostics.summary, /尾号 9382（不支持该卡类型）/);
+  assert.doesNotMatch(JSON.stringify({ history, diagnostics }), /private-/);
 });

@@ -1,0 +1,26 @@
+{
+  "revision": "4e9bb201cf481d4bcc85da34970fc26c63ab818a",
+  "patchSha256": "2f075e17ee31ac41fa55f197ff4347daec8a94a7907efe09a342a9214e1ba763",
+  "files": {
+    "checkout-api-session.js": {
+      "original": "c137bb87e532deef836525beef36c9930219116e",
+      "approved": "767832a9cae39b6d88fcb636cb815479d98f779e"
+    },
+    "index.js": {
+      "original": "9fcacab5926a6b5f812f4f16d25cc2fc5cb06e7b",
+      "approved": "868a714f6e94ff586e40d65915b3f3db3f0767e3"
+    },
+    "pricing-checkout.js": {
+      "original": "1f5e5a5155a49ae9e30b7c66a65d9250d0763a74",
+      "approved": "fcec7e4cb52a31e5bb5e5512c8d0201be15abe33"
+    },
+    "session-auth.js": {
+      "original": "e6db4364e4f1e1bf88b266df27e7946a8368f487",
+      "approved": "dca72c15fc7793731c2f0d0b92c85af03b105489"
+    },
+    "stripe-payment.js": {
+      "original": "a925dab75c1ba6573f7763239d5dd644f873d017",
+      "approved": "851952e2c6931acdf78867ae7fb36459a8c309de"
+    }
+  }
+}
