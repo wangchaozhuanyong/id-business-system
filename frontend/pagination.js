@@ -15,7 +15,7 @@
       index && number - numbers[index - 1] > 1 ? [null, number] : [number]);
   }
 
-  function render({ id, page = 1, pageSize = defaultPageSize, total, pageSizes: sizes = pageSizes, disabled = false }) {
+  function render({ id, page = 1, pageSize = defaultPageSize, total, pageSizes: sizes = pageSizes, disabled = false, summaryExtra = '' }) {
     total = Number.isSafeInteger(total) && total > 0 ? total : 0;
     pageSize = Number.isSafeInteger(pageSize) && pageSize > 0 ? pageSize : defaultPageSize;
     const lastPage = Math.max(1, Math.ceil(total / pageSize));
@@ -23,6 +23,7 @@
     const start = (page - 1) * pageSize + 1;
     const end = Math.min(page * pageSize, total);
     const disabledAttribute = disabled ? 'disabled' : '';
+    const extra = summaryExtra ? ` · ${escape(summaryExtra)}` : '';
     const sizeControl = sizes.length
       ? `<select data-pagination-size aria-label="每页条数" ${disabledAttribute}>
           ${sizes.includes(pageSize) ? '' : `<option value="${pageSize}" selected disabled>${pageSize}条/页</option>`}
@@ -48,7 +49,7 @@
       <button type="button" data-pagination-page="${page + 1}" data-pagination-nav="next" aria-label="下一页" ${disabled || page >= lastPage ? 'disabled' : ''}><span class="pagination-nav-label">下一页</span><span class="pagination-nav-icon" aria-hidden="true">›</span></button>` : '';
     return `<nav class="pagination id-pagination" aria-label="分页" aria-disabled="${disabled}" data-pagination="${escape(id)}" data-total="${total}" data-page="${page}" data-page-size="${pageSize}">
       <div class="pagination-inner">
-        <span class="pagination-count" role="status">共 ${numberFormat.format(total)} 条${total ? `<span class="pagination-range"> · 第 ${numberFormat.format(start)}–${numberFormat.format(end)} 条</span>` : ''}</span>
+        <span class="pagination-count" role="status">共 ${numberFormat.format(total)} 条${extra}${total ? `<span class="pagination-range"> · 第 ${numberFormat.format(start)}–${numberFormat.format(end)} 条</span>` : ''}</span>
         <div class="pagination-controls" ${disabled ? 'inert' : ''}>${sizeControl}${nav}</div>
       </div>
     </nav>`;

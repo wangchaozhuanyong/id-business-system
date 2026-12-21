@@ -909,3 +909,37 @@ test('the trace parser keeps the endpoint, edge and protocol it measured', () =>
   assert.equal(parseExitTrace(body).endpoint, 'cloudflare');
   assert.throws(() => parseExitTrace('<html>challenge</html>', 'chatgpt'));
 });
+
+test('cold-start network timeout wave retries once with reused sessions and logs sanitized failure details', async () => {
+  const seenUrls = new Map();
+  let waveFailuresRemaining = 4; // 2 proxies * (chatgpt + cloudflare fallback) in wave 1
+  const fallbackTimeouts = [];
+  const f = fixture({
+    rows: [proxy(1, 1, 'PH'), proxy(2, 1, 'PH')],
+    measure(url, timeout, options) {
+      const id = Number(new URL(url).port) - 1000;
+      const list = seenUrls.get(id) ?? [];
+      list.push(url);
+      seenUrls.set(id, list);
+      if (options?.endpoint === 'cloudflare') fallbackTimeouts.push(timeout);
+      if (waveFailuresRemaining > 0) {
+        waveFailuresRemaining--;
+        throw new Error('socks5://private-user:private-password@cold-timeout');
+      }
+      return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: id === 2 ? 120 : 280,
+        endpoint: 'chatgpt', http: 'http/2' };
+    }
+  });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 2);
+  assert.equal(f.substitutions(), 2, 'cold-start retry reuses the same resolved proxy sessions');
+  assert.ok(seenUrls.get(1).every(url => url === seenUrls.get(1)[0]));
+  assert.ok(seenUrls.get(2).every(url => url === seenUrls.get(2)[0]));
+  assert.ok(fallbackTimeouts.every(timeout => timeout === 3500), 'CF fallback uses 3500ms budget');
+  assert.ok(f.warnings.some(message => /自动复测 1 次/.test(message)));
+
+  const failed = fixture({ rows: [proxy(1, 1, 'PH')], countries: ['error'] });
+  await assert.rejects(failed.routing.resolve('plus'), /未找到已核验/);
+  assert.ok(failed.warnings.some(message => /套餐选路失败 plan=plus code=recharge_route_unavailable/.test(message)));
+  assert.doesNotMatch(JSON.stringify(failed.warnings), /private-|synthetic-secret/);
+});

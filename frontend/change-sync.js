@@ -270,9 +270,20 @@
     if (!controller) { clearTimeout(retry); void connect(); }
   };
   function showStatus() {
-    const footer = document.querySelector('.workspace-footer');
-    if (!footer || (stopped && !sourceUpdated)) return;
-    let status = document.getElementById('data-sync-status');
+    const existing = document.getElementById('data-sync-status');
+    const refreshFailures = failureCount();
+    const needsAlert = sourceUpdated || refreshFailures > retryDelays.length;
+    if (!needsAlert || (stopped && !sourceUpdated)) {
+      existing?.remove();
+      return;
+    }
+    const host = (sourceUpdated && (document.querySelector('#confirm-dialog[open]') ||
+      document.querySelector('#drawer[open] .drawer-footer') ||
+      document.querySelector('#drawer[open] .drawer-body'))) ||
+      document.querySelector('.topbar-actions') ||
+      document.getElementById('main');
+    if (!host) return;
+    let status = existing;
     if (!status) {
       status = document.createElement('button');
       status.id = 'data-sync-status';
@@ -280,19 +291,14 @@
       status.className = 'text-action';
       status.setAttribute('aria-live', sourceUpdated ? 'assertive' : 'polite');
       status.addEventListener('click', () => sourceUpdated ? window.location.reload() : foreground());
-      footer.prepend(status);
     }
-    if (sourceUpdated) {
-      const host = document.querySelector('#confirm-dialog[open]') || document.querySelector('#drawer[open] .drawer-footer') ||
-        document.querySelector('#drawer[open] .drawer-body') || footer;
-      if (!host.contains(status)) host.append(status);
+    if (!host.contains(status)) {
+      if (host.classList?.contains('topbar-actions')) host.prepend(status);
+      else host.append(status);
     }
-    const refreshFailures = failureCount();
-    const label = sourceUpdated ? '数据已恢复 · 重新加载' :
-      refreshFailures > retryDelays.length ? '更新失败 · 点击重试' : !connected ? '实时连接恢复中' :
-      activeGroups.size || refreshFailures ? '正在同步新数据' : pending.size ? '有更新待应用' : '实时更新已连接';
+    const label = sourceUpdated ? '数据已恢复 · 重新加载' : '更新失败 · 点击重试';
     if (status.textContent !== label) status.textContent = label;
-    status.disabled = connected && !refreshFailures;
+    status.disabled = false;
   }
   window.IDChangeSync = Object.freeze({ resume, retry: retryFailed, stop, sourceChanged,
     preserveEditor: () => (sourceUpdated || activeGroups.size > 0) && Boolean(editing()),

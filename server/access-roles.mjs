@@ -65,7 +65,7 @@ export function nativeBrowserVerification(path, method) {
     case 'PUT':
       return route === '/api/admin/cards/plan-policy';
     case 'DELETE':
-      return /^\/api\/admin\/(?:cards|ip-bans)\/[^/]+$/.test(route);
+      return /^\/api\/admin\/ip-bans\/[^/]+$/.test(route);
     default:
       return false;
   }

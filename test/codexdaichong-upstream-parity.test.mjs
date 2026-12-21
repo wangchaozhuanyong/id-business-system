@@ -35,6 +35,8 @@ before(async () => {
     'checkout-api-session.js'])
     await copyFile(join(prepared, name), join(beforeApproval, name));
   // prepared 已含全部补丁；从链尾往前逆向，才能得到各批次的输入。
+  const rechargeFastDiagnosticPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/recharge-fast-diagnostic/upstream-recharge-fast-diagnostic.patch', import.meta.url));
+  await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', rechargeFastDiagnosticPatch], { cwd: beforeApproval });
   const automationBudgetPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/automation-budget/upstream-automation-budget.patch', import.meta.url));
   await exec('git', ['--git-dir=' + join(upstream, '.git'), '--work-tree=' + beforeApproval, 'apply', '--reverse', automationBudgetPatch], { cwd: beforeApproval });
   const checkoutFirstPassPatch = fileURLToPath(new URL('../modules/recharge/codexdaichong/checkout-first-pass/upstream-checkout-first-pass.patch', import.meta.url));
@@ -124,6 +126,8 @@ test('all 203 upstream files match the original and the approved patch chain', a
   assert.match(result.sessionRefreshPatchSha256, /^[0-9a-f]{64}$/);
   assert.deepEqual(result.standaloneChromeFiles, ['browser-standalone.js']);
   assert.match(result.standaloneChromePatchSha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(result.rechargeFastDiagnosticFiles, ['checkout-api-session.js', 'index.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js']);
+  assert.match(result.rechargeFastDiagnosticPatchSha256, /^[0-9a-f]{64}$/);
   const preparedStandalone = await readFile(join(prepared, 'browser-standalone.js'), 'utf8');
   assert.match(preparedStandalone, /process\.env\.CHROMIUM_FULL_PATH/, 'browser-standalone.js 应支持 CHROMIUM_FULL_PATH 完整 Chrome');
   const mysql = await readFile(join(prepared, 'mysql-store.js'), 'utf8');

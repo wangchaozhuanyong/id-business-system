@@ -109,16 +109,85 @@
     const latest = document.getElementById('workspaceLogLatest');
     const refresh = document.getElementById('workspaceLogRefresh');
     const status = document.getElementById('workspaceLogStatus');
+    const phaseBar = document.getElementById('workspacePhaseBar');
+    const phaseItems = phaseBar ? [...phaseBar.querySelectorAll('[data-phase]')] : [];
+    const elapsedNode = document.getElementById('workspaceElapsed');
     const clock = new Intl.DateTimeFormat('zh-CN', {
       timeZone: 'Asia/Shanghai', hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit'
     });
-    let state = 'idle', busy = false, offline = false, lastEntry = '', updated = '', stepsAvailable;
-    let followFrame;
+    const phaseOrder = ['route', 'login', 'pricing', 'checkout', 'payment'];
+    const stagePhase = {
+      created_browser: 'route', created_provider: 'route', attempt_started: 'route', route_selected: 'route',
+      started: 'route', browser_started: 'route', network_check: 'route', network_ready: 'route',
+      account_prepare: 'login', session_login: 'login', session_login_ok: 'login',
+      pricing_open: 'pricing', pricing_reload: 'pricing', pricing_ready: 'pricing',
+      personal_switch: 'pricing', personal_ready: 'pricing', region_select: 'pricing', region_ready: 'pricing',
+      plan_click: 'pricing', plan_clicked: 'pricing', checkout_wait: 'pricing',
+      checkout_api_ready: 'checkout', checkout_page_ready: 'checkout', checkout_open: 'checkout',
+      card_reserved: 'checkout', payment_form: 'checkout', payment_method: 'checkout',
+      payment_method_selected: 'checkout', payment_details: 'checkout', card_number_entered: 'checkout',
+      card_expiry_entered: 'checkout', card_security_entered: 'checkout', card_fields_entered: 'checkout',
+      billing_form_wait: 'checkout', billing_details: 'checkout', tax_recalc: 'checkout',
+      tax_ready: 'checkout', billing_entered: 'checkout', terms_check: 'checkout',
+      terms_selected: 'checkout', amount_checked: 'checkout',
+      payment_submit_attempt: 'payment', payment_submitted: 'payment', payment_check: 'payment',
+      payment_decline_detected: 'payment', card_declined_marked: 'payment', card_retry: 'payment',
+      verification_detected: 'payment', verification_passed: 'payment', subscription_check: 'payment'
+    };
+    let state = 'idle', terminalOutcome = '', busy = false, offline = false, lastEntry = '', updated = '', stepsAvailable;
+    let followFrame, elapsedTimer;
+    let startedAt = 0, lastStepAt = 0, activePhase = '';
     const recordedSteps = new Set();
     const sourceLabels = { page: '本页', receipt: '状态回执', execution: '执行事件' };
     let latestStep;
     const desk = document.getElementById('redeemSection');
     const accountHeading = document.getElementById('workspaceAccountHeadingText');
+    const formatDuration = (ms) => {
+      const sec = Math.max(0, Math.round(ms / 1000));
+      if (sec < 60) return sec + 's';
+      const m = Math.floor(sec / 60), s = sec % 60;
+      return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    };
+    const formatDelta = (ms) => {
+      if (!Number.isFinite(ms) || ms < 500) return '';
+      return ms >= 10000 ? '+' + Math.round(ms / 1000) + 's' : '+' + (ms / 1000).toFixed(1) + 's';
+    };
+    const renderPhases = () => {
+      if (!phaseBar) return;
+      const show = ['submitting', 'running', 'finished'].includes(state);
+      phaseBar.hidden = !show;
+      if (!show) return;
+      const activeIdx = phaseOrder.indexOf(activePhase || 'route');
+      for (let i = 0; i < phaseItems.length; i++) {
+        const el = phaseItems[i];
+        let phaseState = 'pending';
+        if (state === 'finished' && terminalOutcome === 'success') phaseState = 'done';
+        else if (i < activeIdx) phaseState = 'done';
+        else if (i === activeIdx) phaseState = state === 'finished' ? (terminalOutcome === 'manual' ? 'review' : 'error') : 'active';
+        el.dataset.state = phaseState;
+      }
+      if (elapsedNode && startedAt) {
+        const now = Date.now();
+        const totalMs = Math.max(0, (state === 'finished' && lastStepAt ? lastStepAt : now) - startedAt);
+        const stepMs = state === 'running' && lastStepAt ? Math.max(0, now - lastStepAt) : 0;
+        elapsedNode.textContent = state === 'running' && stepMs >= 1000
+          ? '总耗时 ' + formatDuration(totalMs) + ' · 本步 ' + formatDuration(stepMs)
+          : '总耗时 ' + formatDuration(totalMs);
+        elapsedNode.dataset.slow = String(state === 'running' && stepMs >= 15000);
+      }
+    };
+    const stopElapsedTimer = () => {
+      if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = undefined; }
+    };
+    const ensureElapsedTimer = () => {
+      if (state === 'submitting' || state === 'running') {
+        if (!startedAt) startedAt = Date.now();
+        if (!elapsedTimer) elapsedTimer = setInterval(renderPhases, 1000);
+      } else {
+        stopElapsedTimer();
+      }
+      renderPhases();
+    };
     const renderStatus = () => {
       const submitted = ['submitting', 'running', 'uncertain', 'finished'].includes(state);
       desk.toggleAttribute('data-submitted', submitted);
@@ -137,6 +206,7 @@
         idle: '等待验证兑换码', verifying: '正在验证兑换码', verified: '兑换码已验证，等待提交',
         submitting: '正在确认提交结果', uncertain: '提交结果待核对'
       }[state];
+      ensureElapsedTimer();
     };
     const scrollLatest = () => {
       if (viewport.clientHeight) viewport.scrollTop = viewport.scrollHeight;
@@ -163,9 +233,32 @@
     }, { passive: true });
     const resize = new ResizeObserver(followLatest);
     resize.observe(viewport);
-    window.addEventListener('pagehide', event => { if (!event.persisted) resize.disconnect(); });
+    window.addEventListener('pagehide', event => { stopElapsedTimer(); if (!event.persisted) resize.disconnect(); });
+    document.addEventListener('workspace-hidden', stopElapsedTimer);
     refresh.addEventListener('click', () => window.idRechargeRefreshTask?.());
     const validTime = at => Number.isSafeInteger(at) && at > 0 && at <= 8.64e15;
+    const refreshStepDeltas = () => {
+      let prevAt = 0;
+      for (const li of entries.children) {
+        if (li.dataset.eventSource !== 'execution') continue;
+        const at = Number(li.dataset.at) || 0;
+        let badge = li.querySelector('.workspace-log-delta');
+        const diff = prevAt && at > prevAt ? at - prevAt : 0;
+        const label = formatDelta(diff);
+        if (label) {
+          if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'workspace-log-delta';
+            li.append(' ', badge);
+          }
+          badge.textContent = label;
+          badge.dataset.slow = String(diff >= 10000);
+        } else if (badge) {
+          badge.remove();
+        }
+        if (at) prevAt = at;
+      }
+    };
     const append = (text, tone, at, source) => {
       empty.hidden = true;
       const entry = document.createElement('li');
@@ -185,6 +278,11 @@
       const top = following?.getBoundingClientRect().top;
       const preservePosition = !follow.checked && viewport.scrollTop > 0 && top < viewport.getBoundingClientRect().top;
       entries.insertBefore(entry, following || null);
+      if (source === 'execution') {
+        if (!startedAt || instant < startedAt) startedAt = instant;
+        if (instant > lastStepAt) lastStepAt = instant;
+        refreshStepDeltas();
+      }
       if (preservePosition) viewport.scrollTop += following.getBoundingClientRect().top - top;
     };
     const record = (text, tone = 'running', at, source = 'page') => {
@@ -202,6 +300,10 @@
           workspaceLog.reset();
           workspaceLog.receipt('本次提交使用已验证的兑换码。');
         }
+        startedAt = Date.now();
+        lastStepAt = startedAt;
+        activePhase = 'route';
+        terminalOutcome = '';
         workspaceLog.state('submitting');
         record('账号资料格式检查通过。');
         record('正在提交，等待服务确认。');
@@ -218,11 +320,16 @@
           recordedSteps.add(key);
           const label = labels[step.stage];
           const detail = attempt ? '第 ' + attempt + ' 次尝试 · ' : query ? '第 ' + query + ' 次查询 · ' : '';
-          const tone = ['worker_retry', 'card_retry', 'payment_decline_detected', 'provider_query_failed'].includes(step.stage)
-            ? 'review' : 'running';
+          const tone = ['worker_retry', 'card_retry', 'payment_decline_detected', 'card_declined_marked',
+            'pricing_reload', 'provider_query_failed'].includes(step.stage)
+            ? 'review' : step.stage === 'cdk_rolled_back' ? 'success' : 'running';
           append(detail + label, tone, step.at, 'execution');
           added = true;
-          if (!latestStep || step.at >= latestStep.at) latestStep = { label, at: step.at };
+          if (!latestStep || step.at >= latestStep.at) {
+            latestStep = { label, at: step.at };
+            const mapped = stagePhase[step.stage];
+            if (mapped) activePhase = mapped;
+          }
         }
         if (added) {
           followLatest();
@@ -231,15 +338,17 @@
         return latestStep?.label;
       },
       reset() {
+        stopElapsedTimer();
         entries.replaceChildren();
         empty.hidden = false;
         recordedSteps.clear();
         latestStep = undefined;
+        startedAt = 0; lastStepAt = 0; activePhase = ''; terminalOutcome = '';
         state = 'idle'; busy = false; offline = false; lastEntry = ''; updated = ''; stepsAvailable = undefined;
         setFollow(true);
         renderStatus();
       },
-      state(value) { state = value; renderStatus(); },
+      state(value, outcome = '') { state = value; if (outcome) terminalOutcome = outcome; renderStatus(); },
       refreshing(value) { busy = value; renderStatus(); },
       connected(available) {
         if (offline) record('连接已恢复，继续更新任务状态。', 'running', undefined, 'receipt');

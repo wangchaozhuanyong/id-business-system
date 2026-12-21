@@ -63,7 +63,7 @@ test('账号与邮箱提交提取工作台：旧路由、双模块、草稿、�
       const text = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect().toJSON(); };
       const [left, right] = container.children;
       const main = container.closest('main');
-      const end = innerHeight - main.nextElementSibling.offsetHeight - parseFloat(getComputedStyle(main).paddingBottom);
+      const end = innerHeight - (main.nextElementSibling?.offsetHeight || 0) - parseFloat(getComputedStyle(main).paddingBottom);
       return { container: rect(container), left: rect(left), right: rect(right),
         gap: end - rect(container).bottom - scrollY,
         historyGaps: [left, right].map(panel => rect(panel).bottom - rect(panel.querySelector('.inventory-workspace-history')).bottom),

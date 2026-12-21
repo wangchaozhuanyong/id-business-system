@@ -1,0 +1,601 @@
+diff --git a/checkout-api-session.js b/checkout-api-session.js
+index c137bb87..767832a9 100644
+--- a/checkout-api-session.js
++++ b/checkout-api-session.js
+@@ -49,6 +49,26 @@ function validateFreshToken(token, session) {
+ }
+ 
+ async function readCheckoutSession(request, { accessToken, sessionData } = {}) {
++    if (String(process.env.ACCESS_TOKEN_ONLY || '').trim() === '1') {
++        const started = Date.now();
++        const fallbackToken = String(accessToken || '').trim();
++        const snapshotUser = sessionData && typeof sessionData === 'object' ? sessionData.user : null;
++        const failLocal = (code, message) => {
++            const diagnostic = responseDiagnostic({ phase: 'session-check', status: 200, headers: {},
++                code, type: 'authentication', message, latencyMs: Date.now() - started, secrets: [fallbackToken] });
++            throw checkoutError('API 会话校验失败: ' + message, diagnostic, [fallbackToken]);
++        };
++        if (!fallbackToken || !snapshotUser || typeof snapshotUser !== 'object' || Array.isArray(snapshotUser)) {
++            failLocal('SESSION_INVALID', '导入的凭据缺少有效用户信息');
++        }
++        const tokenError = validateFreshToken(fallbackToken, sessionData || {});
++        if (tokenError) {
++            failLocal(tokenError, tokenError === 'SESSION_TOKEN_EXPIRED'
++                ? '导入的 AccessToken 已过期' : '导入的 AccessToken 无效');
++        }
++        console.log('[Session] 仅 accessToken 模式：使用本地已校验凭据建单（不请求 /api/auth/session）');
++        return { accessToken: fallbackToken, user: snapshotUser, source: 'access-token-only' };
++    }
+     const started = Date.now();
+     const secrets = [accessToken];
+     let response;
+diff --git a/index.js b/index.js
+index 9fcacab5..868a714f 100644
+--- a/index.js
++++ b/index.js
+@@ -730,9 +730,11 @@ async function run() {
+         process.exitCode = 1;
+     } finally {
+         console.log("👋 [系统] 流程结束，正在关闭浏览器...");
+-        // 先回写会话再关闭 context，轮换后的 Cookie 才会留给下一次任务。
+-        const persisted = await persistRefreshedSession(store, process.env.JOB_KEY, context, sessionData);
+-        if (persisted) console.log(`[Session] 已回写最新会话（${persisted.cookies.length} 个 Cookie），下次任务直接复用`);
++        // 先回写会话再关闭 context，轮换后的 Cookie 才会留给下一次任务（仅 accessToken 模式不接触 Cookie，无需回写）。
++        if (String(process.env.ACCESS_TOKEN_ONLY || '').trim() !== '1') {
++            const persisted = await persistRefreshedSession(store, process.env.JOB_KEY, context, sessionData);
++            if (persisted) console.log(`[Session] 已回写最新会话（${persisted.cookies.length} 个 Cookie），下次任务直接复用`);
++        }
+         // 先关闭 context 以 flush 录像并取回路径，再关浏览器
+         await finalizeVideo(context, page, { deleteOnSuccess: paymentSucceeded }).catch(() => { });
+         await closeTaskBrowser(browserSession, browser);
+diff --git a/pricing-checkout.js b/pricing-checkout.js
+index 1f5e5a51..fcec7e4c 100644
+--- a/pricing-checkout.js
++++ b/pricing-checkout.js
+@@ -249,7 +249,7 @@ async function switchToPersonalPlans(page) {
+ 
+ async function getPricingSurface(page) {
+     const dialog = page.locator('[role="dialog"]').first();
+-    if (await dialog.isVisible({ timeout: 2000 }).catch(() => false)) {
++    if (await dialog.isVisible({ timeout: 600 }).catch(() => false)) {
+         return dialog;
+     }
+     return page.locator('main').first();
+@@ -338,7 +338,7 @@ async function openRegionPicker(page) {
+ 
+     for (const trigger of triggerCandidates) {
+         try {
+-            if (!(await trigger.isVisible({ timeout: 1200 }).catch(() => false))) {
++            if (!(await trigger.isVisible({ timeout: 500 }).catch(() => false))) {
+                 continue;
+             }
+             const inListbox = await trigger.evaluate((node) => Boolean(node.closest('[role="listbox"]'))).catch(() => false);
+@@ -646,50 +646,50 @@ async function pageShowsCurrency(page, regionCode) {
+ 
+ async function hasPricingContent(page) {
+     try {
+-        const __bodyText = String(await page.locator('body').innerText({ timeout: 1500 }).catch(() => '') || '');
+-        if (/Loading plans/i.test(__bodyText)) return false;
+-        const personal = page.getByText(/^(?:Personal|个人)$/i).first();
+-        if (await personal.isVisible({ timeout: 1500 }).catch(() => false)) return true;
+-        const seeAll = page.getByText(/^(?:See all plans|View all plans|查看更多套餐)$/i).first();
+-        if (await seeAll.isVisible({ timeout: 1500 }).catch(() => false)) return true;
+-        const upgrade = page.getByText(/Upgrade your plan/i).first();
+-        if (await upgrade.isVisible({ timeout: 1500 }).catch(() => false)) return true;
+-        return false;
++        return await page.evaluate(() => {
++            const root = document.querySelector('[role="dialog"]') || document.querySelector('main') || document.body;
++            const text = String(root?.innerText || '');
++            if (!text || /Loading plans/i.test(text)) return false;
++            return /(?:Upgrade your plan|Upgrade to (?:Plus|Pro|Go)|See all plans|View all plans|查看更多套餐|升级你的套餐|\bPersonal\b|\bBusiness\b|₱\s*[\d,]+|\bPHP\s*[\d,]+|\bEGP\s*[\d,]+)/i.test(text);
++        });
+     } catch (_) { return false; }
+ }
++async function waitUntilPricingContent(page, maxMs = 8000) {
++    const deadline = Date.now() + maxMs;
++    while (Date.now() < deadline) {
++        if (await hasPricingContent(page)) return true;
++        await page.waitForTimeout(300);
++    }
++    return hasPricingContent(page);
++}
+ async function waitForPricingPage(page, timeout = 60000) {
+     if (!page.url().includes('#pricing')) await page.goto(PRICING_URL, { waitUntil: 'domcontentloaded', timeout });
+-    await page.locator('main, [role="dialog"]').first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
+-    await page.waitForTimeout(300);
++    await page.locator('main, [role="dialog"]').first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
+ 
+     const __hv = await clearHumanVerification(page, { phase: 'pricing-page', maxWaitMs: 120000 });
+     if (__hv && __hv.cleared === false) throw new Error('定价页人机验证未通过（Cloudflare）');
+ 
+     await assertChatGptLoggedIn(page, '定价页');
+ 
+-    if (!(await hasPricingContent(page))) {
++    // Wait briefly for React to hydrate the #pricing modal before triggering any hash/full reload.
++    let ready = await waitUntilPricingContent(page, 6000);
++    if (!ready) {
+         await page.evaluate(() => { location.hash = ''; location.hash = '#pricing'; }).catch(() => {});
+-        await page.waitForTimeout(600);
++        ready = await waitUntilPricingContent(page, 3000);
+     }
+-    if (!(await hasPricingContent(page))) {
++    if (!ready) {
+         console.log('[Info] 定价页内容未出现（疑似首页），强制重新加载 #pricing...');
+         const forced = PRICING_URL.replace('#pricing', '?pricing=1#pricing');
+         await page.goto(forced, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+-        await page.waitForTimeout(800);
+         await clearHumanVerification(page, { phase: 'pricing-page-reload', maxWaitMs: 60000 });
++        ready = await waitUntilPricingContent(page, 10000);
+     }
+-    for (let __i = 0; __i < 40; __i += 1) {
+-        const __body = String(await page.locator('body').innerText({ timeout: 1500 }).catch(() => '') || '');
+-        if (!/Loading plans/i.test(__body)) break;
+-        await page.waitForTimeout(300);
+-    }
+-
+-    if (!(await hasPricingContent(page))) {
++    if (!ready) {
+         try {
+             const __upg = page.getByText(/^Upgrade$/i).first();
+-            if (await __upg.isVisible({ timeout: 1500 }).catch(() => false)) {
++            if (await __upg.isVisible({ timeout: 1000 }).catch(() => false)) {
+                 await __upg.click({ timeout: 3000 }).catch(() => {});
+-                await page.waitForTimeout(800);
++                await waitUntilPricingContent(page, 5000);
+             }
+         } catch (_) {}
+     }
+@@ -709,6 +709,9 @@ async function selectPricingRegion(page, regionCode) {
+     const regionConfig = getRegionConfig(code);
+     console.log(`🌏 [步骤] 正在选择账单地区: ${regionConfig?.label || code}...`);
+ 
++    if (!(await hasPricingContent(page))) {
++        await waitUntilPricingContent(page, 4000);
++    }
+     if (await pageShowsTargetRegionPricing(page, code)) {
+         console.log(`✅ [步骤] 定价页已显示目标地区价格 (${code})，跳过地区切换`);
+         return;
+@@ -1036,12 +1039,14 @@ async function clickPlanUpgrade(page, planType, { currency } = {}) {
+ async function waitForCheckoutPage(page, timeout = 90000) {
+     console.log('💳 [步骤] 等待跳转到 Checkout 配置套餐页...');
+     const deadline = Date.now() + timeout;
++    let retriedCheckoutError = false;
++    let errorFirstSeenAt = 0;
+ 
+     while (Date.now() < deadline) {
+         const url = page.url();
+         if (url.includes('/checkout/') || url.includes('chatgpt.com/checkout')) {
+             await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
+-            await page.waitForTimeout(2000);
++            await page.waitForTimeout(1200);
+             await assertChatGptLoggedIn(page, 'Checkout');
+             console.log(`✅ [步骤] Checkout 页面已打开: ${url.slice(0, 80)}...`);
+             return url;
+@@ -1049,6 +1054,27 @@ async function waitForCheckoutPage(page, timeout = 90000) {
+         if (url.includes('accounts.google.com')) {
+             throw new Error('Session 未生效：升级后跳转到 Google 登录页');
+         }
++        const checkoutErr = await page.evaluate(() => {
++            const text = String(document.body?.innerText || '');
++            const match = text.match(/Checkout could not be completed[^\n]*|Our systems have detected unusual activity[^\n]*/i);
++            return match ? match[0].trim().slice(0, 160) : '';
++        }).catch(() => '');
++        if (checkoutErr) {
++            if (!retriedCheckoutError) {
++                retriedCheckoutError = true;
++                errorFirstSeenAt = Date.now();
++                const retryBtn = page.getByRole('button', { name: /^Retry$/i }).first();
++                if (await retryBtn.isVisible({ timeout: 800 }).catch(() => false)) {
++                    console.log(`[Warn] 结账页报错（${checkoutErr}），点击 Retry 重试一次...`);
++                    await retryBtn.click({ timeout: 3000 }).catch(() => {});
++                    await page.waitForTimeout(2500);
++                    continue;
++                }
++            }
++            if (!errorFirstSeenAt || Date.now() - errorFirstSeenAt >= 4000) {
++                throw new Error(`OpenAI 拒绝创建结账会话（${checkoutErr}），未发起扣费`);
++            }
++        }
+         await page.waitForTimeout(1000);
+     }
+ 
+diff --git a/session-auth.js b/session-auth.js
+index e6db4364..dca72c15 100644
+--- a/session-auth.js
++++ b/session-auth.js
+@@ -502,6 +502,54 @@ function attachLoginRedirectGuard(page) {
+     });
+ }
+ 
++function isAccessTokenOnlyMode() {
++    return String(process.env.ACCESS_TOKEN_ONLY || '').trim() === '1';
++}
++
++function buildTokenOnlySnapshot(sessionData, token) {
++    const base = {
++        user: sessionData?.user || null,
++        accessToken: token,
++        authProvider: sessionData?.authProvider || 'openai'
++    };
++    if (sessionData?.account && typeof sessionData.account === 'object') {
++        base.account = sessionData.account;
++    }
++    if (typeof sessionData?.expires === 'string' && sessionData.expires) {
++        base.expires = sessionData.expires;
++    }
++    return base;
++}
++
++function assertLocalAccessTokenFresh(token, sessionData) {
++    const raw = String(token || '').trim();
++    if (!raw || /\s/.test(raw)) {
++        throw new Error('accessToken 无效，请重新从 chatgpt.com/api/auth/session 复制完整 JSON');
++    }
++    if (raw.includes('.')) {
++        const parts = raw.split('.');
++        if (parts.length !== 3 || parts.some((p) => !p)) {
++            throw new Error('accessToken 格式无效，请重新复制完整 Session JSON');
++        }
++        try {
++            const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
++            const exp = Number(claims.exp);
++            if (!Number.isFinite(exp) || exp * 1000 <= Date.now()) {
++                throw new Error('accessToken 已过期，请在已登录浏览器刷新 chatgpt.com/api/auth/session 后重新复制');
++            }
++        } catch (err) {
++            if (/已过期/.test(err.message)) throw err;
++            throw new Error('accessToken 解析失败，请重新复制完整 Session JSON');
++        }
++    }
++    if (sessionData?.expires) {
++        const ts = Date.parse(sessionData.expires);
++        if (Number.isFinite(ts) && ts <= Date.now()) {
++            throw new Error('Session 已过期，请重新复制完整 Session JSON');
++        }
++    }
++}
++
+ /**
+  * 在浏览器上下文安装 Session：拦截 auth API + 注入 fetch 补丁
+  * 注意：__Secure-next-auth.session-token 是加密 cookie，不能用 accessToken 冒充
+@@ -513,6 +561,117 @@ async function installChatGptSession(context, sessionRaw) {
+     }
+ 
+     const { accessToken: token, sessionData, sessionJson } = resolved;
++    const accessTokenOnly = isAccessTokenOnlyMode();
++
++    if (accessTokenOnly) {
++        assertLocalAccessTokenFresh(token, sessionData);
++        const tokenOnlySnapshot = buildTokenOnlySnapshot(sessionData, token);
++        const snapshotJson = JSON.stringify(tokenOnlySnapshot);
++        const safeSnapshotJson = snapshotJson.replace(/</g, '\\u003c');
++        const email = tokenOnlySnapshot?.user?.email || extractProfileFromToken(token).email || '';
++        console.log(`[Session] 仅 accessToken 模式：已跳过 sessionToken Cookie 注入，不会触发原设备登出${email ? ` (${email})` : ''}`);
++
++        await context.addInitScript((payload) => {
++            const sessionStr = JSON.stringify(payload);
++            try {
++                window.__CHATGPT_BOOTSTRAP_SESSION__ = payload;
++                localStorage.setItem('oai/apps/chat/bootstrap-session', sessionStr);
++            } catch (_) { /* ignore */ }
++
++            const originalFetch = window.fetch.bind(window);
++            window.fetch = async function patchedFetch(input, init) {
++                const url = typeof input === 'string' ? input : (input && input.url) || '';
++                if (url.includes('/api/auth/session')) {
++                    return new Response(sessionStr, {
++                        status: 200,
++                        headers: { 'Content-Type': 'application/json' }
++                    });
++                }
++                if (url.includes('/api/auth/csrf')) {
++                    return new Response(JSON.stringify({ csrfToken: 'bootstrap-csrf-token' }), {
++                        status: 200,
++                        headers: { 'Content-Type': 'application/json' }
++                    });
++                }
++                return originalFetch(input, init);
++            };
++        }, tokenOnlySnapshot);
++
++        await context.route('**/*', async (route) => {
++            try {
++                const url = route.request().url();
++                const resourceType = route.request().resourceType();
++                if (shouldBlockLoginNavigation(url, resourceType)) {
++                    await route.abort();
++                    return;
++                }
++                if (/\/api\/auth\/session(\?|$)/.test(url)) {
++                    await route.fulfill({
++                        status: 200,
++                        contentType: 'application/json',
++                        body: snapshotJson
++                    });
++                    return;
++                }
++                if (/\/api\/auth\/csrf(\?|$)/.test(url)) {
++                    await route.fulfill({
++                        status: 200,
++                        contentType: 'application/json',
++                        body: JSON.stringify({ csrfToken: 'bootstrap-csrf-token' })
++                    });
++                    return;
++                }
++                let host = '';
++                try { host = new URL(url).hostname; } catch (_) { /* keep host empty */ }
++                const isChatGptHost = host === 'chatgpt.com' || host.endsWith('.chatgpt.com');
++                if (isChatGptHost && resourceType === 'document' && !/\/auth\/login/.test(url)) {
++                    let resp = null;
++                    for (let attempt = 0; attempt < 2; attempt += 1) {
++                        try {
++                            resp = await route.fetch({ timeout: 30000 });
++                            break;
++                        } catch (_) {
++                            if (attempt === 1) resp = null;
++                        }
++                    }
++                    if (resp) {
++                        const ct = String(resp.headers()['content-type'] || '');
++                        if (ct.includes('text/html')) {
++                            let html = await resp.text();
++                            if (html.includes('"authStatus":"logged_out","session":null')) {
++                                html = html.replace(
++                                    '"authStatus":"logged_out","session":null',
++                                    `"authStatus":"logged_in","session":${safeSnapshotJson}`
++                                );
++                            }
++                            await route.fulfill({ response: resp, body: html });
++                            return;
++                        }
++                        await route.fulfill({ response: resp });
++                        return;
++                    }
++                }
++                const carriesSession = isChatGptHost
++                    || host === 'openai.com' || (host.endsWith('.openai.com') && host !== 'pay.openai.com');
++                const headers = route.request().headers();
++                if (carriesSession && !headers.authorization) {
++                    await route.continue({
++                        headers: {
++                            ...headers,
++                            Authorization: `Bearer ${token}`
++                        }
++                    });
++                    return;
++                }
++                await route.continue();
++            } catch (_) {
++                await route.continue().catch(() => {});
++            }
++        });
++
++        return { sessionData: tokenOnlySnapshot, cookieVerified: true, accessTokenOnly: true };
++    }
++
+     const cookieSpecs = collectCookieSpecs(sessionData, sessionJson);
+ 
+     const sessionTokenValue = String(
+@@ -679,11 +838,14 @@ async function bootstrapChatGptSession(page, sessionRaw, options = {}) {
+     console.log('🔐 [步骤] 正在使用 Session 登录 ChatGPT...');
+     attachLoginRedirectGuard(page);
+ 
+-    await page.goto(`${CHATGPT_ORIGIN}/`, {
++    const bootstrapUrl = isAccessTokenOnlyMode()
++        ? `${CHATGPT_ORIGIN}/?mweb_fallback=1`
++        : `${CHATGPT_ORIGIN}/`;
++    await page.goto(bootstrapUrl, {
+         waitUntil: 'domcontentloaded',
+         timeout: 30000
+     });
+-    await page.waitForTimeout(800);
++    await page.waitForTimeout(300);
+ 
+     const { clearHumanVerification } = require('./human-verification');
+     const captchaResult = await clearHumanVerification(page, {
+@@ -697,14 +859,21 @@ async function bootstrapChatGptSession(page, sessionRaw, options = {}) {
+ 
+     if (await hasVisibleLoginChrome(page)) {
+         await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+-        await page.waitForTimeout(800);
++        await page.waitForTimeout(400);
+     }
+ 
+     await assertChatGptLoggedIn(page, '首页');
+ 
+     const cookieVerified = options.cookieVerified === true;
+-    const uiReady = page.url().includes('#pricing') ? true : await waitForLoggedInChatUi(page, 4000);
+-    const apiReady = cookieVerified ? await hasLoggedInSessionApi(page) : false;
++    let uiReady = page.url().includes('#pricing');
++    let apiReady = false;
++    if (cookieVerified && !uiReady) {
++        apiReady = await hasLoggedInSessionApi(page);
++    }
++    if (!uiReady && !apiReady) {
++        uiReady = await waitForLoggedInChatUi(page, 2500);
++        if (!uiReady && cookieVerified) apiReady = await hasLoggedInSessionApi(page);
++    }
+ 
+     if (await hasVisibleLoginChrome(page)) {
+         throw new Error(buildSessionNotLoggedInError('ChatGPT 首页'));
+diff --git a/stripe-payment.js b/stripe-payment.js
+index a925dab7..851952e2 100644
+--- a/stripe-payment.js
++++ b/stripe-payment.js
+@@ -808,9 +808,16 @@ async function completeStripeCardPayment(page, cardInfo, address, options = {})
+                     holderName, verifiedPlan: planCheck.planType, screenshot: payResult.screenshot };
+             }
+             if (planCheck && planCheck.planType === 'free') {
+-                const reason = '提交后触发人机验证（hCaptcha），付款未成立，账号未扣费（已核实账号仍为免费版）';
++                const visibleAlert = await readCheckoutAlertText(page);
++                const hasCaptcha = await hasAnyCheckoutCaptchaSignal(page).catch(() => false)
++                    || await isHumanVerificationVisible(page).catch(() => false);
++                const reason = visibleAlert
++                    ? `支付页提示失败，未扣费（已核实账号仍为免费版）：${visibleAlert}`
++                    : hasCaptcha
++                        ? '提交后触发人机验证（hCaptcha），付款未成立，账号未扣费（已核实账号仍为免费版）'
++                        : '支付结果等待超时，未扣费（已核实账号仍为免费版）';
+                 console.log('[Stripe] ⚠️ ' + reason);
+-                return { success: false, error: reason, captchaRequired: true, resultUnknown: false,
++                return { success: false, error: reason, captchaRequired: Boolean(hasCaptcha && !visibleAlert), resultUnknown: false,
+                     cardLast4: String(cardInfo && cardInfo.number ? cardInfo.number : '').slice(-4),
+                     holderName, screenshot: payResult.screenshot };
+             }
+@@ -845,6 +852,10 @@ const PAYMENT_SUCCESS_TEXT = paymentMessagePattern([
+ // Only an explicit, visible refusal can authorize another card attempt.
+ const PAYMENT_DECLINE_TEXT = paymentMessagePattern([
+     /(?:your )?card (?:was|has been) declined/,
++    /(?:your )?card (?:was|has been) rejected/,
++    /this card type (?:isn['’]t|is not) accepted/,
++    /(?:your )?card (?:type )?(?:isn['’]t|is not) (?:accepted|supported)/,
++    /(?:please )?(?:try|use) (?:a different|another) card/,
+     /payment was (?:declined|not approved)/,
+     /transaction (?:was )?declined/,
+     /(?:your card has )?insufficient funds/,
+@@ -852,8 +863,9 @@ const PAYMENT_DECLINE_TEXT = paymentMessagePattern([
+     /incorrect cvc|cvc is incorrect/,
+     /(?:your )?card['’]s security code is incorrect/,
+     /expired card|your card has expired/,
++    /(?:your )?card['’]s expiration (?:year|month|date) is (?:invalid|in the past)/,
+     /(?:your )?card number is (?:incorrect|invalid)/,
+-    /银行卡被拒绝|支付未获批准|银行卡安全码错误/
++    /unsupported card|银行卡被拒绝|支付未获批准|银行卡安全码错误|不支持(?:该|此)卡(?:类型)?/
+ ]);
+ 
+ const PAYMENT_UNCERTAIN_TEXT = paymentMessagePattern([
+@@ -865,46 +877,84 @@ const PAYMENT_UNCERTAIN_TEXT = paymentMessagePattern([
+     /支付失败|支付未成功/
+ ]);
+ 
+-async function hasVisiblePaymentText(page, pattern) {
++async function readVisiblePaymentText(page, pattern) {
+     // Select candidate elements by text, then check the rendered lines. The
+     // selector alone can match hidden descendants or join separate lines.
+     return page.getByText(pattern).evaluateAll((elements, { source, flags }) => {
+         const pattern = new RegExp(source, flags);
+-        const candidates = elements.filter((element) => element.checkVisibility({
+-            opacityProperty: true,
+-            visibilityProperty: true,
+-            contentVisibilityAuto: true
+-        }) && element.innerText?.split('\n').some((line) => {
+-            const text = line.trim().replace(/\s+/g, ' ');
+-            return text.length <= 240 && pattern.test(text);
+-        }));
+-        if (candidates.length === 0) return false;
++        const candidates = [];
++        for (const element of elements) {
++            if (!element.checkVisibility({
++                opacityProperty: true,
++                visibilityProperty: true,
++                contentVisibilityAuto: true
++            })) continue;
++            const lines = (element.innerText || '').split('\n')
++                .map((line) => line.trim().replace(/\s+/g, ' '))
++                .filter((line) => line && line.length <= 240);
++            const matchedLine = lines.find((line) => pattern.test(line));
++            if (matchedLine) {
++                candidates.push({ element, text: lines.join(' ').slice(0, 200) || matchedLine });
++            }
++        }
++        if (candidates.length === 0) return '';
+ 
+         // Include vertically scrollable content, but exclude text clipped by
+         // CSS, hidden in a scroll container, or positioned outside the page.
+         const above = Math.max(0, window.scrollY);
+         const below = Math.max(0, document.scrollingElement.scrollHeight - window.innerHeight - above);
+         return new Promise((resolve) => {
++            const byElement = new Map(candidates.map((item) => [item.element, item.text]));
+             const observer = new IntersectionObserver((entries) => {
+-                finish(entries.some(({ intersectionRect }) => intersectionRect.width > 1 && intersectionRect.height > 1));
++                const hit = entries.find(({ intersectionRect }) => intersectionRect.width > 1 && intersectionRect.height > 1);
++                finish(hit ? (byElement.get(hit.target) || '') : '');
+             }, { rootMargin: `${above}px 0px ${below}px 0px` });
+-            const finish = (visible) => {
++            const finish = (text) => {
+                 observer.disconnect();
+                 window.clearTimeout(timer);
+-                resolve(visible);
++                resolve(text);
+             };
+-            const timer = window.setTimeout(() => finish(false), 500);
+-            for (const element of candidates) observer.observe(element);
++            const timer = window.setTimeout(() => finish(''), 500);
++            for (const { element } of candidates) observer.observe(element);
+         });
+-    }, { source: pattern.source, flags: pattern.flags }).catch(() => false);
++    }, { source: pattern.source, flags: pattern.flags }).catch(() => '');
+ }
+ 
+-async function buildDeclinedPaymentResult(page) {
++async function hasVisiblePaymentText(page, pattern) {
++    return Boolean(await readVisiblePaymentText(page, pattern));
++}
++
++async function readCheckoutAlertText(page) {
++    return page.evaluate(() => {
++        const selectors = [
++            '[role="alert"]',
++            '[aria-live="assertive"]',
++            '.text-token-text-error',
++            '[class*="error" i][class*="bg-"]'
++        ];
++        for (const sel of selectors) {
++            for (const el of document.querySelectorAll(sel)) {
++                if (!el.checkVisibility?.({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
++                const text = String(el.innerText || '').trim().replace(/\s+/g, ' ');
++                if (text && text.length >= 6 && text.length <= 240) return text;
++            }
++        }
++        return '';
++    }).catch(() => '');
++}
++
++async function buildDeclinedPaymentResult(page, matchedText = '') {
+     console.log('[Stripe] ❌ 检测到明确的银行卡拒付提示');
++    const detail = String(matchedText || '').trim().replace(/\s+/g, ' ').slice(0, 180)
++        || await readCheckoutAlertText(page);
++    if (detail) {
++        console.log(`[Stripe] 拒付原因: ${detail}`);
++    }
+     const screenshotPath = await saveDebugScreenshot(page, 'payment_declined');
+     return {
+         success: false,
+-        error: '银行卡被拒绝，支付页面已明确提示',
++        error: detail ? `银行卡被拒绝：${detail}` : '银行卡被拒绝，支付页面已明确提示',
++        declineReason: detail || '',
+         screenshot: screenshotPath,
+         declined: true,
+         canRetryCard: true
+@@ -949,8 +999,9 @@ async function handlePostSubmitPhase(page) {
+     console.log(`[Stripe] Step 9.5: 并行等待 hCaptcha 弹层或拒付结果（最长 ${Math.round(overlayWaitMs / 1000)}s）...`);
+ 
+     while (Date.now() < deadline) {
+-        if (await hasVisiblePaymentText(page, PAYMENT_DECLINE_TEXT)) {
+-            return { action: 'declined' };
++        const declinedText = await readVisiblePaymentText(page, PAYMENT_DECLINE_TEXT);
++        if (declinedText) {
++            return { action: 'declined', matchedText: declinedText };
+         }
+ 
+         if (await hasAnyCheckoutCaptchaSignal(page)) {
+@@ -1027,7 +1078,7 @@ async function finalizeCheckoutPayment(page, holderName, approvalCard) {
+     try {
+         const postResult = await handlePostSubmitPhase(page);
+         if (postResult.action === 'declined') {
+-            return await buildDeclinedPaymentResult(page);
++            return await buildDeclinedPaymentResult(page, postResult.matchedText);
+         }
+         if (postResult.action === 'captcha_failed') {
+             return {
+@@ -1112,8 +1163,9 @@ async function waitForPaymentResult(page, holderName) {
+             return buildPaymentSuccessResult(page, holderName);
+         }
+ 
+-        if (await hasVisiblePaymentText(page, PAYMENT_DECLINE_TEXT)) {
+-            return buildDeclinedPaymentResult(page);
++        const declinedText = await readVisiblePaymentText(page, PAYMENT_DECLINE_TEXT);
++        if (declinedText) {
++            return buildDeclinedPaymentResult(page, declinedText);
+         }
+ 
+         if (await hasVisiblePaymentText(page, PAYMENT_SUCCESS_TEXT)) {

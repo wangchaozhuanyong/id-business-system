@@ -53,6 +53,8 @@ const automationBudgetPatch = new URL('./automation-budget/upstream-automation-b
 const automationBudgetFiles = ['chatgpt.js', 'index.js', 'payment-retry.js', 'plan-registry.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
 const standaloneChromePatch = new URL('./standalone-chrome/upstream-standalone-chrome.patch', import.meta.url);
 const standaloneChromeFiles = ['browser-standalone.js'];
+const rechargeFastDiagnosticPatch = new URL('./recharge-fast-diagnostic/upstream-recharge-fast-diagnostic.patch', import.meta.url);
+const rechargeFastDiagnosticFiles = ['checkout-api-session.js', 'index.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'];
 // git apply 在不同版本/换行设置下对同一补丁会产出等价但字节不同的结果。
 // git apply 在不同版本/参数下会产生字节形式不同的等价结果，这些形态都视为已批准。
 const SCF_EQUIVALENT_HASHES = [
@@ -154,6 +156,20 @@ async function approvedStandaloneChrome() {
       JSON.stringify(names) !== JSON.stringify(standaloneChromeFiles) ||
       createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
     throw new Error('独立完整浏览器补丁与审查清单不符');
+  return manifest;
+}
+async function approvedRechargeFastDiagnostic(automationBudget, timeoutBudget) {
+  const manifest = JSON.parse(await readFile(new URL('./recharge-fast-diagnostic/manifest.json', import.meta.url), 'utf8'));
+  const patch = await readFile(rechargeFastDiagnosticPatch);
+  const names = [...patch.toString().matchAll(/^diff --git a\/(\S+) b\/\1$/gm)].map(match => match[1]).sort();
+  if (manifest.revision !== CODEXDAICHONG_REVISION ||
+      JSON.stringify(Object.keys(manifest.files).sort()) !== JSON.stringify(rechargeFastDiagnosticFiles) ||
+      JSON.stringify(names) !== JSON.stringify(rechargeFastDiagnosticFiles) ||
+      manifest.files['checkout-api-session.js'].original !== timeoutBudget.files['checkout-api-session.js'].approved ||
+      ['index.js', 'pricing-checkout.js', 'session-auth.js', 'stripe-payment.js'].some(name =>
+        manifest.files[name].original !== automationBudget.files[name].approved) ||
+      createHash('sha256').update(patch).digest('hex') !== manifest.patchSha256)
+    throw new Error('充值提速诊断与无登出补丁与审查清单不符');
   return manifest;
 }
 async function approvedSessionCookieCompleteness(sessionTiming) {
@@ -791,6 +807,11 @@ export async function applyApprovedRechargeRouting(directory) {
   const standaloneChromePath = fileURLToPath(standaloneChromePatch);
   await exec('git', [...args, '--check', standaloneChromePath], { cwd: directory });
   await exec('git', [...args, standaloneChromePath], { cwd: directory });
+  const rechargeFastDiagnostic = await approvedRechargeFastDiagnostic(automationBudget, timeoutBudget);
+  await verifyPatchPreimage(directory, rechargeFastDiagnostic);
+  const rechargeFastDiagnosticPath = fileURLToPath(rechargeFastDiagnosticPatch);
+  await exec('git', [...args, '--check', rechargeFastDiagnosticPath], { cwd: directory });
+  await exec('git', [...args, rechargeFastDiagnosticPath], { cwd: directory });
 }
 
 async function approvedPayment(retry, plusTrial, cardPlans) {
@@ -871,6 +892,7 @@ export async function verifyCodexdaichongSource(directory) {
   const checkoutFirstPass = await approvedCheckoutFirstPass(checkoutLoadFast);
   const automationBudget = await approvedAutomationBudget(checkoutFirstPass);
   const standaloneChrome = await approvedStandaloneChrome();
+  const rechargeFastDiagnostic = await approvedRechargeFastDiagnostic(automationBudget, timeoutBudget);
   const sccFile = sessionCookieCompleteness.files;
   const { stdout } = await exec('git', ['-C', sourceRoot, 'ls-tree', '-rz', CODEXDAICHONG_REVISION], {
     maxBuffer: 8 * 1024 * 1024
@@ -1010,7 +1032,10 @@ export async function verifyCodexdaichongSource(directory) {
     const budgetFinal = budgetFile?.approved || firstPassFinal;
     const standaloneFile = standaloneChrome.files[name];
     if (standaloneFile && standaloneFile.original !== budgetFinal) throw new Error('独立完整浏览器补丁基准不符：' + name);
-    const expectedBlob = standaloneFile?.approved || budgetFinal;
+    const standaloneFinal = standaloneFile?.approved || budgetFinal;
+    const fastDiagFile = rechargeFastDiagnostic.files[name];
+    if (fastDiagFile && fastDiagFile.original !== standaloneFinal) throw new Error('充值提速诊断与无登出补丁基准不符：' + name);
+    const expectedBlob = fastDiagFile?.approved || standaloneFinal;
     if (type !== 'blob' || !['100644', '100755', '120000'].includes(mode))
       throw new Error('锁定仓库包含不支持的文件类型');
     const path = resolve(destination, name);
@@ -1052,6 +1077,7 @@ export async function verifyCodexdaichongSource(directory) {
     checkoutFirstPassFiles: [...checkoutFirstPassFiles], checkoutFirstPassPatchSha256: checkoutFirstPass.patchSha256,
     automationBudgetFiles: [...automationBudgetFiles], automationBudgetPatchSha256: automationBudget.patchSha256,
     standaloneChromeFiles: [...standaloneChromeFiles], standaloneChromePatchSha256: standaloneChrome.patchSha256,
+    rechargeFastDiagnosticFiles: [...rechargeFastDiagnosticFiles], rechargeFastDiagnosticPatchSha256: rechargeFastDiagnostic.patchSha256,
     deviceProfileFiles: [...deviceProfileFiles], deviceProfilePatchSha256: deviceProfile.patchSha256,
     checkoutProbeFiles: [...checkoutProbeFiles], checkoutProbePatchSha256: checkoutProbe.patchSha256,
     proTierFiles: [...proTierFiles], proTierPatchSha256: proTier.patchSha256,
