@@ -270,18 +270,18 @@
     if (!controller) { clearTimeout(retry); void connect(); }
   };
   function showStatus() {
-    const existing = document.getElementById('data-sync-status');
+    const existing = document.getElementById?.('data-sync-status');
     const refreshFailures = failureCount();
     const needsAlert = sourceUpdated || refreshFailures > retryDelays.length;
     if (!needsAlert || (stopped && !sourceUpdated)) {
       existing?.remove();
       return;
     }
-    const host = (sourceUpdated && (document.querySelector('#confirm-dialog[open]') ||
-      document.querySelector('#drawer[open] .drawer-footer') ||
-      document.querySelector('#drawer[open] .drawer-body'))) ||
-      document.querySelector('.topbar-actions') ||
-      document.getElementById('main');
+    const host = (sourceUpdated && (document.querySelector?.('#confirm-dialog[open]') ||
+      document.querySelector?.('#drawer[open] .drawer-footer') ||
+      document.querySelector?.('#drawer[open] .drawer-body'))) ||
+      document.querySelector?.('.topbar-actions') ||
+      document.getElementById?.('main');
     if (!host) return;
     let status = existing;
     if (!status) {
