@@ -142,6 +142,23 @@ test('手动充值 A 布局在桌面和手机使用相同的续费资料与地�
         assert.match(text, /未登记\s*·\s*12/);
       };
       await checkSummary();
+      const alignMetrics = await pane.evaluate(node => {
+        const search = node.querySelector('#bit-renewals-search').getBoundingClientRect();
+        const summaryBox = node.querySelector('[data-renewal-summary]').getBoundingClientRect();
+        const tableBox = node.querySelector('.bit-renewal-records').getBoundingClientRect();
+        const countBox = node.querySelector('.pagination-count').getBoundingClientRect();
+        const controlsBox = node.querySelector('.pagination-controls').getBoundingClientRect();
+        return {
+          summaryLeft: Math.abs(summaryBox.left - search.left),
+          summaryRight: Math.abs(summaryBox.right - tableBox.right),
+          pagerLeft: Math.abs(countBox.left - tableBox.left),
+          pagerRight: Math.abs(controlsBox.right - tableBox.right)
+        };
+      });
+      assert(alignMetrics.summaryLeft <= 1 && alignMetrics.summaryRight <= 1,
+        '摘要条与搜索框、表格左右对齐: ' + JSON.stringify(alignMetrics));
+      assert(alignMetrics.pagerLeft <= 1 && alignMetrics.pagerRight <= 1,
+        '分页栏与表格左右对齐: ' + JSON.stringify(alignMetrics));
       const help = host.locator('[data-renewal-help] .title-help');
       const helpButton = help.locator('summary');
       assert.equal(await help.evaluate(node => node.open), false);

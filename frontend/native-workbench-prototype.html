@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>站内手动充值</title>
-  <link rel="stylesheet" href="/assets/native-workbench/prototype.css?v=20261127-manual-recharge">
+  <link rel="stylesheet" href="/assets/native-workbench/prototype.css?v=20261222-manual-desktop">
 </head>
 <body class="proto-body">
   <main class="proto-layout">
@@ -15,8 +15,14 @@
         placeholder="粘贴完整的 ChatGPT 单账号授权 JSON" autocomplete="off" spellcheck="false"
         data-no-draft aria-describedby="protoJsonStatus" required></textarea>
       <div class="proto-parse-row">
-        <span>账号邮箱</span>
-        <strong id="protoParsedEmail" aria-live="polite">—</strong>
+        <div class="proto-parse-item">
+          <span>账号邮箱</span>
+          <strong id="protoParsedEmail" aria-live="polite">—</strong>
+        </div>
+        <div class="proto-parse-item proto-parse-item--plan">
+          <span>当前会员</span>
+          <strong id="protoParsedPlan" class="proto-plan-value" aria-live="polite">—</strong>
+        </div>
       </div>
       <p id="protoJsonStatus" class="proto-field-status" role="status" hidden></p>
       <label for="protoRegionSelect">执行 IP</label>
@@ -32,6 +38,17 @@
         <button type="button" id="protoReloadIps" class="proto-btn" hidden>重新读取 IP</button>
       </div>
       <p id="protoMessage" class="proto-message" role="status" hidden></p>
+      <div id="protoDesktopCard" class="proto-desktop-card" hidden>
+        <div class="proto-status-bar">
+          <span id="protoDesktopProxyBadge" class="proto-pill proto-pill-ok"></span>
+          <span id="protoDesktopModeBadge" class="proto-pill proto-pill-ok"></span>
+        </div>
+        <p id="protoDesktopSummary" class="proto-desktop-summary"></p>
+        <div class="proto-btn-row">
+          <button type="button" id="protoDesktopCloseBtn" class="proto-btn proto-btn-danger">关闭桌面浏览器</button>
+          <button type="button" id="protoDesktopNextBtn" class="proto-btn">继续开下一笔</button>
+        </div>
+      </div>
     </form>
 
     <section class="proto-stage" aria-label="ChatGPT 手动充值操作窗" hidden>
@@ -79,6 +96,6 @@
     </section>
   </main>
 
-  <script type="module" src="/assets/native-workbench/prototype.mjs?v=20261127-manual-recharge"></script>
+  <script type="module" src="/assets/native-workbench/prototype.mjs?v=20261222-manual-desktop"></script>
 </body>
 </html>

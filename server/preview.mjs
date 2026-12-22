@@ -1,4 +1,11 @@
 import { createManualRechargeHandler, manualRechargePrefix } from './manual-recharge-workspace.mjs';
+import {
+  closeAllLocalDesktopManualSessions,
+  closeLocalDesktopManualSession,
+  getActiveLocalDesktopSession,
+  launchLocalDesktopManualSession,
+  listLocalManualIpChoices
+} from './manual-local-browser.mjs';
 import { createManagedManualRoutes } from './manual-ip-library.mjs';
 import { createManualRoutingClient } from '../modules/recharge/codexdaichong/manual-routing-client.mjs';
 import { createManualRemoteAccess, manualWorkspacePrefix } from './manual-remote-access.mjs';
@@ -962,9 +969,16 @@ export async function startPreview(
       };
       const availableProxies = () => Object.entries(loadEnvRegionProxies())
         .filter(([code, link]) => ['ph', 'eg'].includes(code) && manualWorkbenchHttpProxy(link));
+      const localDesktopManual = !publicUrl && !manualWorkspaceSocket && (
+        process.env.ID_LOCAL_DESKTOP_MANUAL === '1' ||
+        (process.platform === 'win32' && Boolean(store && rechargeConfig?.upstreamUrl) && process.env.ID_LOCAL_DESKTOP_MANUAL !== '0')
+      );
       return void (async () => {
         try {
           if (action === 'ip-options' && request.method === 'GET') {
+            if (localDesktopManual) {
+              return sendJson(200, await listLocalManualIpChoices({ actor, store }));
+            }
             const personal = actor && store ? store.loadBitBrowserProxies(actor) : { version: 0, items: [] };
             const choices = personal.items.filter(item => item.mode === 'static' && item.protocol === 'http');
             return sendJson(200, {
@@ -977,6 +991,13 @@ export async function startPreview(
                 })
               ]
             });
+          }
+          if (action === 'session-status' && request.method === 'GET') {
+            const profileKey = new URL(request.url, 'http://localhost').searchParams.get('profileKey') || '';
+            const session = localDesktopManual && profileKey.startsWith('desktop_')
+              ? getActiveLocalDesktopSession(profileKey, ownerId)
+              : null;
+            return sendJson(200, { active: Boolean(session), session });
           }
           if (request.method !== 'POST') return response.writeHead(405, { Allow: 'POST' }).end();
           const chunks = [];
@@ -993,6 +1014,17 @@ export async function startPreview(
           if (action === 'launch') {
             if (typeof body?.sessionJson !== 'string' || Buffer.byteLength(body.sessionJson) > 65_000) {
               throw new NativeBrowserError(400, '请粘贴 65 KB 以内的单账号授权 JSON');
+            }
+            if (localDesktopManual) {
+              return sendJson(200, await launchLocalDesktopManualSession({
+                sessionJson: body.sessionJson,
+                proxyId: body?.proxyId,
+                proxyVersion: body?.proxyVersion,
+                customProxyUrl: body?.customProxyUrl || '',
+                ownerId,
+                actor,
+                store
+              }));
             }
             const choice = body?.proxyId;
             let link, countryCode;
@@ -1017,7 +1049,9 @@ export async function startPreview(
           }
           if (action === 'close') {
             const profileKey = String(body?.profileKey || '');
-            const closed = profileKey.startsWith('proto_') && closeNativeBrowser(profileKey, ownerId);
+            const closed = profileKey.startsWith('desktop_')
+              ? await closeLocalDesktopManualSession(profileKey, ownerId)
+              : profileKey.startsWith('proto_') && closeNativeBrowser(profileKey, ownerId);
             return sendJson(200, { ok: true, closed });
           }
           if (action === 'verify-login') {
@@ -1186,7 +1220,10 @@ export async function startPreview(
     timer.unref();
     server.once('close', () => clearInterval(timer));
   }
-  server.once('close', () => manualRemote.close());
+  server.once('close', () => {
+    manualRemote.close();
+    void closeAllLocalDesktopManualSessions();
+  });
   if (approvalNotices) server.once('close', approvalNotices.close);
   if (rechargeActivity) server.once('close', () => rechargeActivity.close());
   if (rechargeEvents) server.once('close', () => {
