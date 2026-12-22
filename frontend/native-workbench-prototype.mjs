@@ -4,6 +4,7 @@ const VIEWPORT_HEIGHT = 800;
 const el = {
   jsonInput: document.getElementById('protoJsonInput'),
   parsedEmail: document.getElementById('protoParsedEmail'),
+  parsedPlan: document.getElementById('protoParsedPlan'),
   jsonStatus: document.getElementById('protoJsonStatus'),
   launchForm: document.getElementById('protoLaunchForm'),
   reloadIps: document.getElementById('protoReloadIps'),
@@ -26,7 +27,13 @@ const el = {
   sendTextInput: document.getElementById('protoSendTextInput'),
   sendTextBtn: document.getElementById('protoSendTextBtn'),
   canvas: document.getElementById('protoCanvas'),
-  overlay: document.getElementById('protoEmptyOverlay')
+  overlay: document.getElementById('protoEmptyOverlay'),
+  desktopCard: document.getElementById('protoDesktopCard'),
+  desktopProxyBadge: document.getElementById('protoDesktopProxyBadge'),
+  desktopModeBadge: document.getElementById('protoDesktopModeBadge'),
+  desktopSummary: document.getElementById('protoDesktopSummary'),
+  desktopCloseBtn: document.getElementById('protoDesktopCloseBtn'),
+  desktopNextBtn: document.getElementById('protoDesktopNextBtn')
 };
 
 const ctx = el.canvas.getContext('2d');
@@ -45,7 +52,12 @@ let viewportWidth = VIEWPORT_WIDTH;
 let viewportHeight = VIEWPORT_HEIGHT;
 
 let activeProfileKey = '';
+let activeDesktopMode = false;
+let desktopModeAvailable = false;
+let desktopPollTimer = null;
 let expectedEmail = '';
+let expectedPlan = { label: '—', tone: 'muted' };
+let parsedPlanState = { label: '—', tone: 'muted' };
 let ws = null;
 let lastMouseMoveAt = 0;
 let renderingFrame = false;
@@ -78,12 +90,86 @@ function updateLaunchButton() {
   el.proxyInput.hidden = el.proxyInputLabel.hidden = !custom;
   el.proxyInput.required = custom;
   el.launchBtn.disabled = paused || formBusy || !formValid || !el.regionSelect.value ||
-    (custom && !el.proxyInput.value.trim()) || Boolean(activeProfileKey);
+    (custom && !el.proxyInput.value.trim()) || (Boolean(activeProfileKey) && !activeDesktopMode);
+}
+
+const PLAN_LABELS = Object.freeze({
+  plus: 'Plus',
+  pro100: 'Pro 100',
+  pro200: 'Pro 200',
+  pro500: 'Pro 500',
+  go: 'Go',
+  team: 'Team',
+  enterprise: 'Enterprise',
+  edu: 'Edu'
+});
+
+function decodeJwtAuthClaims(token) {
+  if (typeof token !== 'string') return null;
+  const part = token.split('.')[1];
+  if (!part) return null;
+  try {
+    const base64 = part.replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0));
+    const payload = JSON.parse(new TextDecoder().decode(bytes));
+    return payload?.['https://api.openai.com/auth'] || null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizePlanKey(value) {
+  return typeof value === 'string'
+    ? value.toLowerCase().replace(/[\s_-]+/g, '').replace(/^chatgpt/, '').replace(/plan$/, '')
+    : '';
+}
+
+function formatPlanLabel(value) {
+  const key = normalizePlanKey(value);
+  if (!key) return '';
+  if (Object.hasOwn(PLAN_LABELS, key)) return PLAN_LABELS[key];
+  const aliases = {
+    free: '免费用户',
+    pro5x: PLAN_LABELS.pro100,
+    prolite: PLAN_LABELS.pro100,
+    pro20x: PLAN_LABELS.pro200,
+    pro50x: PLAN_LABELS.pro500,
+    pro: 'Pro（档位未注明）',
+    promax: 'Pro Max（档位未注明）'
+  };
+  return Object.hasOwn(aliases, key) ? aliases[key] : '';
+}
+
+function parseAccountPlan(data) {
+  if (!data || typeof data !== 'object') return { label: '—', tone: 'muted' };
+  const claims = decodeJwtAuthClaims(data.accessToken ?? data.access_token);
+  const account = data.account;
+  const raw = account?.planType || account?.plan_type || data.planType || data.plan_type || claims?.chatgpt_plan_type;
+  const entitlement = account?.entitlement || data.entitlement;
+  const tier = entitlement?.has_active_subscription === false ? '' : formatPlanLabel(entitlement?.subscription_plan);
+  const reported = formatPlanLabel(raw);
+  const detailed = tier || formatPlanLabel(claims?.chatgpt_plan_type);
+  const proDetail = [PLAN_LABELS.pro100, PLAN_LABELS.pro200, PLAN_LABELS.pro500].includes(detailed);
+  const label = (reported === 'Pro（档位未注明）' && proDetail ? detailed : reported) ||
+    (!raw && detailed) || (raw ? '未识别' : '未提供');
+  if (label === '免费用户') return { label: '免费用户', tone: 'free' };
+  if (label === '未提供' || label === '未识别') return { label, tone: 'muted' };
+  return { label: `${label}（已开通）`, tone: 'paid' };
+}
+
+function renderParsedPlan(plan) {
+  if (!el.parsedPlan) return;
+  const next = plan || { label: '—', tone: 'muted' };
+  el.parsedPlan.textContent = next.label || '—';
+  el.parsedPlan.className = 'proto-plan-value' + (next.tone === 'free' ? ' is-free' : next.tone === 'paid' ? ' is-paid' : '');
 }
 
 function updateParsePreview() {
   const raw = el.jsonInput.value.trim();
   let email = '', issue = '';
+  let plan = { label: '—', tone: 'muted' };
   if (raw) {
     try {
       const data = JSON.parse(raw);
@@ -92,17 +178,57 @@ function updateParsePreview() {
       const suffix = domain?.lastIndexOf('.');
       if (address.length <= 254 && mailbox && domain && !extra.length && !/\s/.test(address) &&
           suffix > 0 && suffix < domain.length - 1) email = address.toLowerCase();
-      const session = data?.sessionToken ?? data?.session_token;
+      plan = parseAccountPlan(data);
+      const session = data?.accessToken ?? data?.access_token ?? data?.sessionToken ?? data?.session_token;
       if (new TextEncoder().encode(raw).byteLength > 65_000) issue = '请粘贴 65 KB 以内的单账号授权 JSON。';
       else if (!email) issue = '授权 JSON 缺少有效邮箱。';
       else if (!isolated && (typeof session !== 'string' || !session.trim())) issue = '授权 JSON 缺少会话凭据。';
     } catch { issue = 'JSON 格式无效，请粘贴完整内容。'; }
   }
   formValid = Boolean(email) && !issue;
+  parsedPlanState = raw && !issue ? plan : { label: '—', tone: 'muted' };
   el.parsedEmail.textContent = email || expectedEmail || '—';
+  renderParsedPlan(raw ? (issue ? { label: '—', tone: 'muted' } : plan) : expectedPlan);
   el.jsonStatus.textContent = issue;
   el.jsonStatus.hidden = !issue;
   updateLaunchButton();
+}
+
+function stopDesktopPolling() {
+  if (desktopPollTimer) {
+    clearInterval(desktopPollTimer);
+    desktopPollTimer = null;
+  }
+}
+
+function clearDesktopSessionCard(notice) {
+  stopDesktopPolling();
+  activeProfileKey = '';
+  activeDesktopMode = false;
+  expectedEmail = '';
+  expectedPlan = { label: '—', tone: 'muted' };
+  if (el.desktopCard) el.desktopCard.hidden = true;
+  if (el.desktopCloseBtn) el.desktopCloseBtn.disabled = false;
+  updateParsePreview();
+  if (notice) setMessage(notice);
+  reportSize();
+}
+
+function startDesktopPolling(profileKey) {
+  stopDesktopPolling();
+  desktopPollTimer = setInterval(async () => {
+    if (!activeDesktopMode || activeProfileKey !== profileKey || !moduleVisible) return;
+    try {
+      const res = await fetch(endpoint + 'session-status?profileKey=' + encodeURIComponent(profileKey), {
+        cache: 'no-store', signal: AbortSignal.timeout(5000)
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (activeProfileKey === profileKey && data.active === false) {
+        clearDesktopSessionCard('桌面 Chrome 窗口已关闭，可继续打开下一笔。');
+      }
+    } catch {}
+  }, 3000);
 }
 
 async function loadIpChoices() {
@@ -116,10 +242,20 @@ async function loadIpChoices() {
     const data = await res.json();
     if (!res.ok || !Array.isArray(data.choices)) throw new Error();
     proxyVersion = data.version;
+    desktopModeAvailable = data.desktopMode === true;
+    const customLabel = desktopModeAvailable ? '自定义代理地址（支持 SOCKS5 / HTTP）' : '输入 HTTP 代理地址';
+    if (desktopModeAvailable) {
+      el.proxyInputLabel.textContent = '代理地址（SOCKS5 / HTTP）';
+      el.proxyInput.placeholder = '例如 socks5://账号:密码@主机:端口 或 主机:端口:账号:密码';
+    }
     el.regionSelect.replaceChildren(new Option('请选择执行 IP', ''), ...data.choices.map(line =>
       new Option([line.name, line.countryCode, line.endpoint].filter(Boolean).join(' · '), line.id)
-    ), new Option('输入 HTTP 代理地址', 'custom'));
-    if ([...el.regionSelect.options].some(option => option.value === selected)) el.regionSelect.value = selected;
+    ), new Option(customLabel, 'custom'));
+    if ([...el.regionSelect.options].some(option => option.value === selected)) {
+      el.regionSelect.value = selected;
+    } else if (desktopModeAvailable && [...el.regionSelect.options].some(option => option.value === 'auto:PH')) {
+      el.regionSelect.value = 'auto:PH';
+    }
     el.regionSelect.disabled = false;
   } catch {
     el.regionSelect.replaceChildren(new Option('IP 线路暂时无法读取', ''));
@@ -427,8 +563,36 @@ el.launchForm.addEventListener('submit', async event => {
       return;
     }
     if (!data.profileKey) throw new Error('操作窗没有返回连接信息，请重试');
+    if (data.desktopWindow === true) {
+      activeProfileKey = data.profileKey;
+      activeDesktopMode = true;
+      expectedEmail = data.account?.email || '';
+      expectedPlan = { ...parsedPlanState };
+      clearSensitiveInput();
+      const exit = data.proxy?.exitInfo;
+      const proxyText = [data.proxy?.label, exit?.country && exit?.ip ? `${exit.country} (${exit.ip})` : ''].filter(Boolean).join(' · ') || '已连接';
+      if (el.desktopProxyBadge) setPill(el.desktopProxyBadge, `线路: ${proxyText}`, 'ok');
+      if (el.desktopModeBadge) {
+        setPill(
+          el.desktopModeBadge,
+          data.authMode === 'access_token_only' ? '无登出 accessToken 模式' : 'Cookie 会话模式',
+          'ok'
+        );
+      }
+      if (el.desktopSummary) {
+        el.desktopSummary.textContent = `账号 ${expectedEmail} 已在本机完整 Chrome 桌面窗口打开（定价页）。请直接在新窗口内选套餐并完成付款，右侧「地址管理」可直接复制美国免税地址。`;
+      }
+      if (el.desktopCard) el.desktopCard.hidden = false;
+      el.stage.hidden = true;
+      setMessage(data.loginVerification?.message || '已弹出本机 Chrome 桌面窗口，请直接在新窗口操作。', 'ok');
+      startDesktopPolling(activeProfileKey);
+      reportSize();
+      return;
+    }
     activeProfileKey = data.profileKey;
+    activeDesktopMode = false;
     expectedEmail = data.account?.email || '';
+    expectedPlan = { ...parsedPlanState };
     clearSensitiveInput();
     applyProxyInfo(data.proxy);
     applyLoginVerification(data.loginVerification);
@@ -479,6 +643,7 @@ el.closeBtn.addEventListener('click', async () => {
     if (!response.ok) throw new Error();
     activeProfileKey = '';
     expectedEmail = '';
+    expectedPlan = { label: '—', tone: 'muted' };
     disconnectWs();
     setControlsEnabled(false);
     ctx.clearRect(0, 0, el.canvas.width, el.canvas.height);
@@ -492,15 +657,39 @@ el.closeBtn.addEventListener('click', async () => {
   }
 });
 
+el.desktopCloseBtn?.addEventListener('click', async () => {
+  if (!activeProfileKey) return;
+  el.desktopCloseBtn.disabled = true;
+  try {
+    const response = await fetch(endpoint + 'close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profileKey: activeProfileKey })
+    });
+    if (!response.ok) throw new Error();
+    clearDesktopSessionCard('桌面 Chrome 窗口已关闭。');
+  } catch {
+    el.desktopCloseBtn.disabled = false;
+    setMessage('暂时无法确认桌面窗口是否关闭，请重试或直接关闭 Chrome 窗口。', 'error');
+  }
+});
+
+el.desktopNextBtn?.addEventListener('click', () => {
+  clearSensitiveInput();
+  el.jsonInput.focus();
+  setMessage('可直接粘贴下一笔授权 JSON 打开新窗口。');
+});
+
 window.addEventListener('pagehide', () => {
   moduleVisible = false;
+  stopDesktopPolling();
   clearSensitiveInput();
   disconnectWs();
 });
 window.addEventListener('pageshow', ({ persisted }) => {
   if (!persisted || embedded) return;
   moduleVisible = true;
-  if (activeProfileKey) connectWs(activeProfileKey);
+  if (activeProfileKey && !activeDesktopMode) connectWs(activeProfileKey);
 });
 if (embedded) {
   window.addEventListener('message', event => {
@@ -515,7 +704,7 @@ if (embedded) {
         clearSensitiveInput();
         disconnectWs();
       } else {
-        if (activeProfileKey) connectWs(activeProfileKey);
+        if (activeProfileKey && !activeDesktopMode) connectWs(activeProfileKey);
         reportSize();
       }
     }

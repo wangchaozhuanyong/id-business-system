@@ -299,7 +299,9 @@
         <span>全部 <b>${esc(result.summary.total)}</b></span><span>待续费 <b>${esc(counts.pending_renewal)}</b></span>
         <span>已开通 <b>${esc(counts.active)}</b></span><span>已过期 <b>${esc(counts.expired)}</b></span>
         ${counts.unknown ? `<span>未登记 <b>${esc(counts.unknown)}</b></span>` : ''}</div>
-        <div class="bit-renewal-plans">登记套餐　${result.summary.plans.map(p => `${esc(planName(p.name))} · ${esc(p.count)}`).join('　') || '—'}</div>`;
+        <div class="bit-renewal-plans"><span class="bit-renewal-plans-label">登记套餐</span>${result.summary.plans.length
+          ? result.summary.plans.map(p => `<span class="bit-renewal-plan-chip">${esc(planName(p.name))} · ${esc(p.count)}</span>`).join('')
+          : '<span class="bit-renewal-plan-chip">—</span>'}</div>`;
       panel.querySelector('tbody').innerHTML = state.rows.length ? state.rows.map(row => `<tr>
         <td><strong>${esc(row.email)}</strong><small>上次打开 · ${esc(openDate(row.lastOpenedAt))}</small></td>
         <td data-label="套餐">${esc(planName(row.currentPlan))}</td>

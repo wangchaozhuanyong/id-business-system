@@ -336,6 +336,7 @@ async function startAll() {
   if (managers.has('recharge-adapter')) {
     appArgs.push('--codexdaichong-url', `http://127.0.0.1:${PORTS.rechargeAdapter}`, '--recharge-order-sync');
   }
+  const appChromePath = findFullChromePath();
   managers.set('app', spawnManaged('app', process.execPath, appArgs, {
     cwd: PROJECT_ROOT,
     env: {
@@ -345,6 +346,10 @@ async function startAll() {
       ID_RECHARGE_BRIDGE_SECRET: bridgeSecret,
       ID_LOCAL_ENABLE_MFA: '1',
       ID_LOCAL_PERSIST_SESSIONS: '1',
+      ID_LOCAL_DESKTOP_MANUAL: '1',
+      ID_LOCAL_MANUAL_TMP_DIR: PATHS.tmpDir,
+      ...(hasLocalPlaywrightBrowsers() ? { PLAYWRIGHT_BROWSERS_PATH: PATHS.playwrightBrowsersDir } : {}),
+      ...(appChromePath ? { CHROMIUM_FULL_PATH: appChromePath } : {}),
       ID_MONITOR_BACKUP_RECEIPTS_DIR: PATHS.receiptsDir,
       ID_MONITOR_WORKER_RECEIPTS_DIR: PATHS.driveOutboxDir
     }

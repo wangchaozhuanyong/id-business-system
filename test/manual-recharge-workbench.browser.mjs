@@ -73,8 +73,29 @@ test('手动充值默认使用站内操作窗，按指定 IP 提交并保留续�
     await input.fill('{bad-json');
     await manual.getByText(/JSON 格式无效/).waitFor();
     assert(await submit.isDisabled());
+    assert.equal(await manual.locator('#protoParsedPlan').textContent(), '—');
+    const freeJwtPayload = Buffer.from(JSON.stringify({
+      'https://api.openai.com/auth': { chatgpt_plan_type: 'free' }
+    })).toString('base64url');
+    await input.fill(JSON.stringify({ user: { email }, accessToken: `hdr.${freeJwtPayload}.sig` }));
+    assert.equal(await manual.locator('#protoParsedPlan').textContent(), '免费用户');
+    await input.fill(JSON.stringify({ user: { email }, account: { planType: 'plus' }, sessionToken: 'synthetic-session' }));
+    assert.equal(await manual.locator('#protoParsedPlan').textContent(), 'Plus（已开通）');
     await input.fill(json);
     assert.equal(await manual.locator('#protoParsedEmail').textContent(), email);
+    assert.equal(await manual.locator('#protoParsedPlan').textContent(), '未提供');
+    const clearBtn = manual.getByRole('button', { name: '清空 JSON' });
+    const [inputBox, selectBox, submitBox, clearBox] = await Promise.all([
+      input.boundingBox(),
+      manual.getByLabel('执行 IP').boundingBox(),
+      submit.boundingBox(),
+      clearBtn.boundingBox()
+    ]);
+    assert(inputBox && selectBox && submitBox && clearBox, '输入框、线路下拉和双按钮均可见');
+    assert(Math.abs(submitBox.x - inputBox.x) <= 1, '左侧按钮左边缘与上方输入框对齐');
+    assert(Math.abs((clearBox.x + clearBox.width) - (inputBox.x + inputBox.width)) <= 1, '右侧按钮右边缘与上方输入框对齐');
+    assert(Math.abs((clearBox.x + clearBox.width) - (selectBox.x + selectBox.width)) <= 1, '右侧按钮右边缘与上方执行 IP 对齐');
+    assert(Math.abs(submitBox.y - clearBox.y) <= 1 && Math.abs(submitBox.width - clearBox.width) <= 1, '双按钮同行等宽铺满');
     assert(await submit.isDisabled(), '必须明确选择 IP 才能提交');
     await manual.getByLabel('执行 IP').selectOption(proxyId);
     await submit.click();

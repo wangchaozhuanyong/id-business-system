@@ -1,4 +1,10 @@
-.bit-address-body,
+.bit-address-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding-block: var(--toolbar-padding-block) var(--panel-padding-block);
+}
+
 #bit-address-tabpanel {
   display: grid;
   gap: 12px;
@@ -61,9 +67,14 @@
   min-width: 0;
 }
 
-#bit-address-list .pagination {
-  margin-top: 8px;
+#bit-address-list .pagination,
+#bit-address-list .id-pagination {
+  margin-top: 0;
   padding-inline: 0;
+  border-top: 0;
+}
+#bit-address-list .id-pagination .pagination-inner {
+  padding: var(--toolbar-padding-block) 0 0;
 }
 
 #bit-address-list td[data-column='line1'] {
@@ -81,10 +92,16 @@
 .bit-entry-heading,
 #bit-addresses-panel .bit-address-heading { --tab-row-height: 68px; }
 .bit-entry-panel, .bit-entry-panel > div, .bit-renewals { min-width: 0; }
-.bit-entry-heading > .tabs, .bit-address-heading .bit-management-tabs {
+.bit-entry-panel .bit-entry-heading > .tabs:has(> .tab),
+.bit-address-heading .bit-management-tabs {
+  display: flex;
   align-self: stretch;
+  gap: 24px;
   padding: 0;
   border: 0;
+}
+.bit-entry-panel .bit-entry-heading > .tabs:has(> .tab) > .tab {
+  padding-inline: 1px;
 }
 #bit-addresses-panel .bit-address-heading { justify-content: flex-start; padding-block: 0; }
 .bit-address-heading-tools { display: flex; flex: 1; align-items: center; gap: 8px; }
@@ -102,30 +119,98 @@
 .bit-registration-form .property-row strong { min-width: 0; overflow-wrap: anywhere; }
 .bit-registration-form [role=status]:empty { display: none; }
 .bit-registration-footer { display: flex; flex-wrap: wrap; gap: 8px; }
-.bit-renewals { container-type: inline-size; }
-.bit-renewals-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-block: var(--toolbar-padding-block); }
+.bit-renewals {
+  container-type: inline-size;
+  padding-block: 0 var(--panel-padding-block);
+}
+.bit-renewals-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-block: var(--toolbar-padding-block);
+}
 .bit-renewals-filters input { flex: 1 1 12rem; width: auto; min-width: 0; }
 .bit-renewals-filters select { flex: 0 0 auto; width: auto; min-width: 7em; }
-.bit-renewal-summary { display: grid; gap: 6px; padding-bottom: var(--toolbar-padding-block); }
-.bit-renewal-counts { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--secondary); }
+.bit-renewal-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+.bit-renewal-summary:empty { display: none; }
+.bit-renewal-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 13px;
+  color: var(--secondary);
+}
 .bit-renewal-counts b { color: var(--text); font-variant-numeric: tabular-nums; }
-.bit-renewal-plans { overflow-wrap: anywhere; color: var(--secondary); font-size: 12px; }
-.bit-renewal-records { width: 100%; border-collapse: collapse; table-layout: fixed; }
-.bit-renewal-records th, .bit-renewal-records td { padding: 12px 8px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.bit-renewal-plans {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.bit-renewal-plan-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.bit-renewal-records {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  border-top: 1px solid var(--line);
+}
+.bit-renewal-records th, .bit-renewal-records td {
+  padding: 12px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.bit-renewal-records th:first-child, .bit-renewal-records td:first-child { padding-inline-start: 12px; }
+.bit-renewal-records th:last-child, .bit-renewal-records td:last-child { padding-inline-end: 12px; text-align: right; }
 .bit-renewal-records th { color: var(--secondary); background: var(--surface-soft); font-weight: 500; }
 .bit-renewal-records th:first-child { width: 42%; }
-.bit-renewal-records th:last-child { width: 98px; }
-.bit-renewal-records th:last-child, .bit-renewal-records td:last-child { text-align: right; }
+.bit-renewal-records th:last-child { width: 108px; }
 .bit-renewal-records td { min-width: 0; height: auto; white-space: normal; }
 .bit-renewal-records td strong { display: block; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .bit-renewal-records small { display: block; margin-top: 4px; font-size: 12px; color: var(--secondary); }
 .bit-renewal-records .bit-renewal-empty { padding-block: 36px; text-align: center; }
-.bit-renewals .pagination { padding-inline: 0; }
+.bit-renewals .pagination,
+.bit-renewals .id-pagination {
+  padding-inline: 0;
+  border-top: 0;
+}
+.bit-renewals .id-pagination .pagination-inner {
+  padding: var(--toolbar-padding-block) 0 0;
+}
 @container (max-width: 470px) {
+  .bit-renewal-records { border-top: 0; }
   .bit-renewal-records thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .bit-renewal-records, .bit-renewal-records tbody { display: block; }
   .bit-renewal-records tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding: 14px 0; }
+  .bit-renewal-records tr:last-child { border-bottom: 1px solid var(--line); }
   .bit-renewal-records td { border: 0; padding: 0; min-height: 0; }
+  .bit-renewal-records td:first-child, .bit-renewal-records td:last-child { padding-inline: 0; }
   .bit-renewal-records td:first-child { grid-column: 1 / -1; }
   .bit-renewal-records td[data-label="套餐"]::before { content: '套餐 · '; color: var(--secondary); }
   .bit-renewal-records td[data-label="状态"] { justify-self: end; }
