@@ -36,12 +36,12 @@ test('兑换结果仅关联同任务且已完成入单核对的唯一真实订�
   assert.equal(read(), null);
 });
 
-test('browser reconciliation uses the terminal timestamp but does not promote an estimated billing amount', () => {
+test('browser reconciliation uses billing amount/time and terminal timestamp for native own-card recharges', () => {
   const context = {
     now, ownerData,
     bills: [{
       cdk_code: session.cdk, email: 'account@example.test', status: 'success', plan_type: 'pro200',
-      amount: '100', currency: 'PHP', payment_time: completedAt, stripe_session_id: 'synthetic-payment',
+      amount: '982.14', currency: 'PHP', payment_time: completedAt, stripe_session_id: 'synthetic-payment',
       card_last4: '2345', card_number: '4000000000002345'
     }],
     cards: [{ id: 1, last4: '2345', card_number: '4000000000002345' }],
@@ -54,14 +54,31 @@ test('browser reconciliation uses the terminal timestamp but does not promote an
   assert.equal(evidence.expiry, '2026-11-30T23:45');
   assert.equal(evidence.cardId, 'recharge:1');
   assert.equal(evidence.employeeId, 'employee-a');
-  assert.equal(evidence.paidAmount, '');
+  assert.equal(evidence.paidAmount, '982.14');
+  assert.equal(evidence.paidCurrency, 'PHP');
   assert.equal(rechargeOrderEvidence({ ...session, status: 'failed' }, context), null);
-  assert.equal(rechargeOrderEvidence(session, { ...context, runtimeEntries: [] }).start, '');
+  // When ephemeral runtimeEntries is empty after restart, fall back to bill.payment_time and task.updatedAt.
+  const withoutRuntime = rechargeOrderEvidence(session, { ...context, runtimeEntries: [] });
+  assert.equal(withoutRuntime.start, '2026-10-31T23:45');
+  assert.equal(withoutRuntime.expiry, '2026-11-30T23:45');
+  const fromUpdatedAt = rechargeOrderEvidence({ ...session, updatedAt: completedAt }, { now, ownerData });
+  assert.equal(fromUpdatedAt.start, '2026-10-31T23:45');
+  // Out-of-window updatedAt (>24h after createdAt) is ignored safely.
+  assert.equal(rechargeOrderEvidence({ ...session, updatedAt: '2026-11-05T15:45:00.000Z' }, { now: Date.parse('2026-11-06T00:00:00.000Z'), ownerData }).start, '');
+  // Ambiguous duplicate bills or zero/invalid amounts do not confirm payment.
   assert.equal(rechargeOrderEvidence(session, { ...context, bills: [...context.bills, ...context.bills] }).email, '');
+  assert.equal(rechargeOrderEvidence(session, { ...context, bills: [{ ...context.bills[0], amount: '0' }] }).paidAmount, '');
+  // EGP bills are accepted into native reconciliation.
+  const egp = rechargeOrderEvidence(session, { ...context, bills: [{ ...context.bills[0], amount: '999.00', currency: 'EGP' }] });
+  assert.equal(egp.paidAmount, '999.00');
+  assert.equal(egp.paidCurrency, 'EGP');
   const order = buildRechargeOrder(evidence, { orderPrices: { GPT: { 'Pro 200': { CNY: '300' } } } }, now);
   assert.equal(order.saleAmount, '300');
   assert.equal(order.receiptConfirmed, false);
-  assert.equal(order.paidConfirmed, false);
+  assert.equal(order.paidConfirmed, true);
+  assert.equal(order.paidAmount, '982.14');
+  assert.equal(order.paidCurrency, 'PHP');
+  assert.equal(order.financialEvidence.length, 1);
   assert.equal(order.proCardNumber, '4000000000002345');
   assert.equal(order.rechargeCode, 'example-code');
   assert.doesNotMatch(JSON.stringify(redactClaudeProOrderMaterials(order, { role: 'employee' })), /4000000000002345/);
@@ -623,4 +640,34 @@ test('retry 扫描新成功任务不被历史待核对阻塞，且 404 保持已
   // 充值码领用人优先于工作台提交人兜底
   assert.equal(orders[session.jobKey].createdById, 'employee-a');
   assert.equal(orders[session.jobKey].rechargeOwnerId, 'employee-a');
+});
+
+test('定时后台扫描对 404 已移除旧任务终态收敛，不再反复重读和空转推进 order-sync 版本', async t => {
+  const store = createLocalBusinessStore(':memory:');
+  t.after(() => store.close());
+  const since = Date.parse('2026-10-31T15:00:00.000Z');
+  store.saveFeatureDocument('order-sync', 0, { since, rows: [
+    { jobKey: 'removed-legacy', checkedAt: now - 30 * 60_000, needs: ['原代充任务已移除，请人工核对'] }
+  ] });
+  const versionBefore = store.featureDocument('order-sync').version;
+  const fetched = [];
+  const client = {
+    listCodes: async () => [],
+    async get(path) {
+      fetched.push(path);
+      if (path.startsWith('/api/admin/sessions')) return { items: [], total: 0 };
+      if (path === '/api/admin/task-logs/removed-legacy') throw Object.assign(new Error('not found'), { upstreamStatus: 404 });
+      throw new Error('unexpected path: ' + path);
+    }
+  };
+  const sync = createRechargeOrderSync({ store, client, background: true, clock: () => now, publicOrigin: 'http://fixture.local' });
+  const result = await sync.run({ apply: true });
+  assert.deepEqual(result.rows, []);
+  assert.equal(fetched.filter(p => p.includes('/task-logs/removed-legacy')).length, 0);
+  // rememberRechargeSessions writes only when scan list changes; version should not loop on removed rows.
+  const versionAfterFirst = store.featureDocument('order-sync').version;
+  await sync.run({ apply: true });
+  assert.equal(store.featureDocument('order-sync').version, versionAfterFirst);
+  assert.ok(versionAfterFirst >= versionBefore);
+  assert.equal(sync.healthView().reviewPending, 1);
 });

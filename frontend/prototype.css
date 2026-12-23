@@ -342,7 +342,7 @@ textarea:focus-visible {
   font-weight: 600;
 }
 main {
-  padding: 24px;
+  padding: 20px 24px 16px;
   flex: 1;
   min-width: 0;
 }
@@ -3579,7 +3579,7 @@ dialog::backdrop {
 }
 @media (max-width: 1150px) {
   main {
-    padding: var(--panel-padding-block) var(--panel-padding-inline);
+    padding: var(--panel-padding-block) var(--panel-padding-inline) 16px;
   }
   .topbar {
     padding: 0 20px;
@@ -3753,7 +3753,7 @@ dialog::backdrop {
     width: min(340px, calc(100vw - 24px));
   }
   main {
-    padding: 16px;
+    padding: 16px 16px 12px;
   }
   h1 {
     font-size: 20px;

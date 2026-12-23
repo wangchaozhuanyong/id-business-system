@@ -143,6 +143,36 @@
   const planName = value => value ? String(value).toUpperCase() : '未登记';
   const openDate = value => value && Number.isFinite(Date.parse(value)) ? dates.format(new Date(value)) : '未曾打开';
 
+  const canTransferToGptOrder = () => !A.state.actor?.role || ['admin', 'super'].includes(A.state.actor.role);
+
+  function mapManualPlanToGpt(plan) {
+    const compact = String(plan || '').toLowerCase().replace(/[\s_-]+/g, '');
+    if (compact === 'plus' || compact === 'chatgptplus' || compact === 'chatgptplusplan') return 'Plus';
+    if (['pro100', 'chatgptpro100', 'prolite', 'pro5x'].includes(compact)) return 'Pro 100';
+    if (['pro200', 'chatgptpro200', 'pro', 'pro20x'].includes(compact)) return 'Pro 200';
+    if (['pro500', 'chatgptpro500', 'promax', 'pro50x'].includes(compact)) return 'Pro 500';
+    return '';
+  }
+
+  function transferRenewalToGptOrder(row) {
+    if (!row) return;
+    const mappedPlan = mapManualPlanToGpt(row.currentPlan);
+    const notes = ['手动充值转入'];
+    if (row.currentPlan) notes.push('登记套餐：' + planName(row.currentPlan));
+    if (row.proxySummary) notes.push('代理：' + row.proxySummary);
+    if (row.renewalNotes) notes.push(row.renewalNotes);
+    A.state.drafts.set('commerce-order:new:gpt', {
+      'commerce-product': 'GPT',
+      'commerce-businessType': '续费',
+      'commerce-email': row.email || '',
+      ...(mappedPlan ? { 'commerce-plan': mappedPlan } : {}),
+      'commerce-notes': notes.join(' · ').slice(0, 500)
+    });
+    A.closeDrawer?.();
+    A.notify('已带入手动充值资料，请核对金额与客户后提交录单');
+    location.hash = '/workspace/order/gpt';
+  }
+
   function selectPane(host, name) {
     if (!host || !['address', 'renewals'].includes(name)) return;
     const tools = host.querySelector('.bit-management-tabs');
@@ -183,9 +213,14 @@
     panel.addEventListener('click', event => {
       const control = event.target.closest('button');
       if (!control) return;
-      if (control.dataset.action === 'bit-renewals-refresh') void readRenewals(panel);
+      if (control.dataset.action === 'bit-renewals-refresh') {
+        void readRenewals(panel);
+        return;
+      }
       const row = state.rows.find(item => item.id === control.dataset.record);
-      if (row) editRenewal(panel, row);
+      if (!row) return;
+      if (control.dataset.action === 'bit-renewal-to-gpt') transferRenewalToGptOrder(row);
+      else if (control.dataset.action === 'bit-renewal-detail') editRenewal(panel, row);
     });
     const entry = host.closest('.bit-login-layout').querySelector('#bit-renewal-entry');
     if (!entry) return;
@@ -240,9 +275,16 @@
           .filter(([key]) => key !== 'unknown' || row.status === key)
           .map(([key, label]) => `<option value="${key}" ${row.status === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
         <label>续费备注<textarea class="input" name="renewalNotes" rows="3" maxlength="2000">${esc(row.renewalNotes)}</textarea></label>
-        <button class="button primary" type="submit">保存登记</button><div role="status" data-record-feedback></div>
+        <div class="bit-renewal-drawer-actions">
+          <button class="button primary" type="submit">保存登记</button>
+          ${canTransferToGptOrder() ? '<button class="button" type="button" data-action="bit-renewal-drawer-to-gpt">转 GPT 录单</button>' : ''}
+        </div><div role="status" data-record-feedback></div>
       </form>`, '', 'bit-renewal-record');
     const form = $('#bit-edit-renewal');
+    form.querySelector('[data-action="bit-renewal-drawer-to-gpt"]')?.addEventListener('click', () => {
+      const liveData = Object.fromEntries(new FormData(form));
+      transferRenewalToGptOrder({ ...row, currentPlan: liveData.currentPlan ?? row.currentPlan, renewalNotes: liveData.renewalNotes ?? row.renewalNotes });
+    });
     form.addEventListener('submit', event => {
       event.preventDefault();
       void saveRecord(form, panel, row);
@@ -306,7 +348,7 @@
         <td><strong>${esc(row.email)}</strong><small>上次打开 · ${esc(openDate(row.lastOpenedAt))}</small></td>
         <td data-label="套餐">${esc(planName(row.currentPlan))}</td>
         <td data-label="状态">${A.tag(renewalStatuses[row.status] || '未登记', row.status === 'active' ? 'success' : row.status === 'pending_renewal' ? 'warning' : '')}</td>
-        <td>${button('查看记录', 'bit-renewal-detail', '', '', `data-record="${esc(row.id)}"`)}</td>
+        <td><div class="bit-renewal-row-actions">${canTransferToGptOrder() ? button('转 GPT 录单', 'bit-renewal-to-gpt', 'compact', '', `data-record="${esc(row.id)}"`) : ''}${button('查看记录', 'bit-renewal-detail', 'compact', '', `data-record="${esc(row.id)}"`)}</div></td>
       </tr>`).join('') : `<tr><td colspan="4" class="bit-renewal-empty">${query.search || query.status ? '没有符合条件的账号' : '暂无续费账号'}</td></tr>`;
       panel.querySelector('[data-renewal-pagination]').innerHTML = window.IDPagination.render({
         id: 'manual-renewals', page: result.page, pageSize: result.pageSize, total: result.total

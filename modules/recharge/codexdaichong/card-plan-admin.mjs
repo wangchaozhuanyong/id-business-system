@@ -10,10 +10,28 @@ export const cardPlanToolbar = `
     <h2 class="panel-title" id="card_pool_list_title">银行卡列表</h2>
     <button type="button" class="btn btn-secondary" id="card_plan_mode" aria-pressed="false" disabled>仅使用已设置套餐的卡</button>
     <button type="button" class="btn btn-secondary" id="card_plan_batch" disabled>批量设置套餐</button>
-    <button type="button" class="btn btn-secondary" id="card_plan_enable_all" style="color:var(--success,#10b981);">一键开启</button>
-    <button type="button" class="btn btn-secondary" id="card_plan_disable_all" style="color:var(--text-dim,#6b7280);">一键关闭</button>
     <span id="card_plan_summary" role="status">正在读取套餐设置…</span>
   </section>`;
+
+export const cardPoolStatsBar = `
+  <div class="card-pool-stats-bar" id="card_pool_stats_bar">
+    <div class="card-pool-stats-row">
+      <div class="card-pool-status-tabs" id="card_pool_status_tabs" role="tablist" aria-label="银行卡状态分类">
+        <button type="button" class="card-pool-status-tab is-active" role="tab" aria-selected="true" data-card-tab="all">全部 <span class="tab-count" data-card-tab-count="all">0</span></button>
+        <button type="button" class="card-pool-status-tab" role="tab" aria-selected="false" data-card-tab="available">可使用 <span class="tab-count" data-card-tab-count="available">0</span></button>
+        <button type="button" class="card-pool-status-tab" role="tab" aria-selected="false" data-card-tab="exhausted">已用满 <span class="tab-count" data-card-tab-count="exhausted">0</span></button>
+        <button type="button" class="card-pool-status-tab" role="tab" aria-selected="false" data-card-tab="retired">已报废 <span class="tab-count" data-card-tab-count="retired">0</span></button>
+        <button type="button" class="card-pool-status-tab" role="tab" aria-selected="false" data-card-tab="disabled">已关闭 <span class="tab-count" data-card-tab-count="disabled">0</span></button>
+      </div>
+      <div class="card-pool-batch-ops" role="toolbar" aria-label="银行卡批量操作">
+        <label class="card-plan-select-all" title="全选当前筛选列表"><input type="checkbox" id="card_pool_select_all" aria-label="全选当前列表银行卡"><span>全选</span></label>
+        <button type="button" class="btn btn-secondary" id="card_plan_enable_all" style="color:var(--success,#10b981);">一键开启</button>
+        <button type="button" class="btn btn-secondary" id="card_plan_disable_all" style="color:var(--text-dim,#6b7280);">一键关闭</button>
+        <button type="button" class="btn btn-danger" id="card_plan_batch_delete" disabled>一键删除</button>
+      </div>
+    </div>
+    <div class="card-pool-plan-quotas" id="card_pool_plan_quotas" aria-label="各套餐可用余量"></div>
+  </div>`;
 
 export const cardPlanEditor = `
   <dialog class="card-plan-editor" id="card_plan_editor" aria-labelledby="card_plan_title" aria-describedby="card_plan_result">
@@ -46,7 +64,7 @@ export const cardPlanEditor = `
     </form>
   </dialog>`;
 
-export function createCardPlanAdmin({ labels, request, loadCards, onImportChange, notify, confirm }) {
+export function createCardPlanAdmin({ labels, request, loadCards, onImportChange, onFilterChange, notify, confirm }) {
   const element = id => document.getElementById(id);
   const importFields = element('card_pool_import_plans');
   const tbody = element('card_pool_list_body');
@@ -54,12 +72,19 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
   const batch = element('card_plan_batch');
   const enableAllBtn = element('card_plan_enable_all');
   const disableAllBtn = element('card_plan_disable_all');
+  const batchDeleteBtn = element('card_plan_batch_delete');
+  const selectAllInput = element('card_pool_select_all');
+  const statusTabs = element('card_pool_status_tabs');
+  const planQuotasEl = element('card_pool_plan_quotas');
   const summary = element('card_plan_summary');
   const dialog = element('card_plan_editor');
   const options = element('card_plan_options');
   const result = element('card_plan_result');
   const save = dialog.querySelector('[type="submit"]');
   const selected = new Set();
+  const validTabs = new Set(['all', 'available', 'exhausted', 'retired', 'disabled']);
+  const tabLabels = { all: '全部', available: '可使用', exhausted: '已用满', retired: '已报废', disabled: '已关闭' };
+  let activeTab = 'all';
   let snapshot = null, rows = new Map(), editing = null, writing = false;
 
   function attachCardPlanHelp() {
@@ -125,6 +150,112 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
     const limit = getCardLimit(card);
     return limit !== null && Number(card.usage_count || 0) >= limit;
   }
+  function isCardCooldown(card) {
+    const status = String(card?.status || '').trim().toLowerCase();
+    return status === '冷却中' || Boolean(card?.cooldown_until && new Date(card.cooldown_until) > new Date());
+  }
+  function classifyCard(card) {
+    const status = String(card?.status || '').trim().toLowerCase();
+    if (status === '已报废' || status === 'retired') return 'retired';
+    if (isExhausted(card)) return 'exhausted';
+    if (card?.is_enabled === 0 || card?.is_enabled === false || card?.is_active === 0 || card?.is_active === false)
+      return 'disabled';
+    return 'available';
+  }
+  function filterCards(list) {
+    const source = Array.isArray(list) ? list : [...rows.values()];
+    if (activeTab === 'all') return source;
+    return source.filter(card => classifyCard(card) === activeTab);
+  }
+  function computePoolSummary() {
+    const allCards = [...rows.values()];
+    const counts = { all: allCards.length, available: 0, exhausted: 0, retired: 0, disabled: 0, cooldown: 0 };
+    const quotas = Object.fromEntries(planKeys.map(key => [key, { cards: 0, remainingUses: 0, hasLimit: false }]));
+    for (const card of allCards) {
+      const cat = classifyCard(card);
+      counts[cat]++;
+      if (cat !== 'available') continue;
+      if (isCardCooldown(card)) { counts.cooldown++; continue; }
+      const plans = allowedPlans(card);
+      const uses = Number(card.usage_count || 0);
+      for (const plan of plans) {
+        if (!Object.hasOwn(quotas, plan)) continue;
+        const limit = snapshot?.reuseLimits?.[plan];
+        if (Number.isSafeInteger(limit)) {
+          if (uses >= limit) continue;
+          quotas[plan].cards++;
+          quotas[plan].remainingUses += (limit - uses);
+          quotas[plan].hasLimit = true;
+        } else {
+          quotas[plan].cards++;
+        }
+      }
+    }
+    return { counts, quotas };
+  }
+  function resolveBatchDeleteTarget() {
+    if (selected.size > 0) {
+      return { ids: [...selected], mode: 'selected', label: '删除所选 ' + selected.size + ' 张' };
+    }
+    const allCards = [...rows.values()];
+    if (activeTab !== 'all') {
+      const ids = allCards.filter(c => classifyCard(c) === activeTab).map(c => Number(c.id));
+      return { ids, mode: activeTab, label: '一键清空' + tabLabels[activeTab] + (ids.length ? ' (' + ids.length + ')' : '') };
+    }
+    const retiredIds = allCards.filter(c => classifyCard(c) === 'retired').map(c => Number(c.id));
+    const exhaustedIds = allCards.filter(c => classifyCard(c) === 'exhausted').map(c => Number(c.id));
+    const staleIds = [...retiredIds, ...exhaustedIds];
+    if (staleIds.length > 0) {
+      return {
+        ids: staleIds,
+        mode: 'stale',
+        retiredCount: retiredIds.length,
+        exhaustedCount: exhaustedIds.length,
+        label: '一键删报废/用满 (' + staleIds.length + ')'
+      };
+    }
+    const allIds = allCards.map(c => Number(c.id));
+    return { ids: allIds, mode: 'all', label: allIds.length ? '一键删除全部 (' + allIds.length + ')' : '一键删除' };
+  }
+  function syncSelectAll(visibleCards) {
+    if (!selectAllInput) return;
+    const list = Array.isArray(visibleCards) ? visibleCards : filterCards();
+    const ids = list.map(c => Number(c.id)).filter(id => Number.isSafeInteger(id) && id > 0);
+    if (!ids.length) {
+      selectAllInput.checked = false;
+      selectAllInput.indeterminate = false;
+      selectAllInput.disabled = true;
+      return;
+    }
+    selectAllInput.disabled = writing;
+    const checkedCount = ids.filter(id => selected.has(id)).length;
+    selectAllInput.checked = checkedCount === ids.length;
+    selectAllInput.indeterminate = checkedCount > 0 && checkedCount < ids.length;
+  }
+  function paintStatsBar() {
+    const { counts, quotas } = computePoolSummary();
+    if (statusTabs) {
+      for (const tabBtn of statusTabs.querySelectorAll('[data-card-tab]')) {
+        const key = tabBtn.dataset.cardTab;
+        const isActive = key === activeTab;
+        tabBtn.classList.toggle('is-active', isActive);
+        tabBtn.setAttribute('aria-selected', String(isActive));
+        const badge = tabBtn.querySelector('[data-card-tab-count]');
+        if (badge) badge.textContent = String(counts[key] ?? 0);
+      }
+    }
+    if (planQuotasEl) {
+      planQuotasEl.innerHTML = planKeys.map(key => {
+        const q = quotas[key];
+        const hasLimit = Number.isSafeInteger(snapshot?.reuseLimits?.[key]);
+        const valueText = hasLimit ? (q.remainingUses + ' 次/' + q.cards + ' 张') : (q.cards + ' 张');
+        const empty = q.cards === 0;
+        return '<span class="card-plan-quota-pill' + (empty ? ' is-empty' : '') + '">' +
+          '<span class="quota-plan-name">' + labels[key] + '</span>' +
+          '<strong class="quota-plan-val">' + valueText + '</strong></span>';
+      }).join('');
+    }
+  }
   function rememberImport() {
     writeDraft({ ...readDraft(), card_pool_allowed_plans: readChoices(importFields).join(',') });
     onImportChange();
@@ -143,6 +274,11 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
       disableAllBtn.disabled = !snapshot || writing;
       disableAllBtn.textContent = selected.size ? '关闭所选 ' + selected.size + ' 张' : '一键关闭';
     }
+    if (batchDeleteBtn) {
+      const target = resolveBatchDeleteTarget();
+      batchDeleteBtn.disabled = !snapshot || writing || target.ids.length === 0;
+      batchDeleteBtn.textContent = target.label;
+    }
     mode.disabled = !snapshot || writing;
     mode.setAttribute('aria-pressed', String(snapshot?.strict === true));
     importFields.disabled = !snapshot;
@@ -151,6 +287,8 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
       summary.textContent = '未设置 ' + missing + ' 张 · ' +
         (snapshot.strict ? '未设置的卡不参与自动取卡' : '未设置的卡暂按原规则使用');
     }
+    paintStatsBar();
+    syncSelectAll();
     for (const input of tbody.querySelectorAll('[data-card-plan-select]'))
       input.checked = selected.has(Number(input.value));
   }
@@ -288,6 +426,91 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
     }
   }
 
+  async function triggerBatchDelete() {
+    if (!snapshot || writing) return;
+    const target = resolveBatchDeleteTarget();
+    if (!target.ids.length) {
+      notify('当前没有可删除的银行卡', 'warning');
+      return;
+    }
+    if (target.ids.length > 500) {
+      notify('单次最多删除 500 张银行卡，请分批勾选删除。', 'error');
+      return;
+    }
+    let message;
+    if (target.mode === 'selected') {
+      message = '确定删除所选的 ' + target.ids.length + ' 张银行卡吗？删除后不可恢复，历史订单的银行卡归档信息会自动留存。';
+    } else if (target.mode === 'stale') {
+      const parts = [];
+      if (target.retiredCount) parts.push(target.retiredCount + ' 张已报废');
+      if (target.exhaustedCount) parts.push(target.exhaustedCount + ' 张已用满');
+      message = '确定一键删除 ' + parts.join('、') + '（共 ' + target.ids.length + ' 张）银行卡吗？删除后不可恢复。';
+    } else if (target.mode === 'all') {
+      message = '确定一键删除当前全部 ' + target.ids.length + ' 张银行卡吗？删除后不可恢复。';
+    } else {
+      message = '确定一键清空「' + tabLabels[target.mode] + '」分类下的全部 ' + target.ids.length + ' 张银行卡吗？删除后不可恢复。';
+    }
+    const ok = await confirm(message, '批量删除银行卡');
+    if (!ok) return;
+    writing = true;
+    paint();
+    try {
+      const res = await request('/api/admin/cards/batch-delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: target.ids })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.success !== true) {
+        notify(data?.message || data?.error || '批量删除失败', 'error');
+        return;
+      }
+      const failedIds = new Set((data.failed || []).map(item => Number(item.id)));
+      for (const id of target.ids) {
+        if (!failedIds.has(id)) selected.delete(id);
+      }
+      const deletedCount = Number(data.deleted || 0);
+      const failedCount = (data.failed || []).length;
+      if (failedCount > 0) {
+        notify('已删除 ' + deletedCount + ' 张，' + failedCount + ' 张未删除（请核对历史订单归档）', 'warning');
+      } else {
+        notify('已成功删除 ' + deletedCount + ' 张银行卡', 'success');
+      }
+      await loadCards();
+    } catch (e) {
+      notify('批量删除请求失败: ' + e.message, 'error');
+    } finally {
+      writing = false;
+      paint();
+      window.idRechargeApplyCardChanges?.();
+    }
+  }
+
+  statusTabs?.addEventListener('click', event => {
+    const btn = event.target.closest('[data-card-tab]');
+    if (!btn) return;
+    const next = btn.dataset.cardTab;
+    if (!validTabs.has(next) || next === activeTab) return;
+    activeTab = next;
+    paint();
+    onFilterChange?.(activeTab);
+  });
+  selectAllInput?.addEventListener('change', () => {
+    const visible = filterCards();
+    const ids = visible.map(c => Number(c.id)).filter(id => Number.isSafeInteger(id) && id > 0);
+    if (selectAllInput.checked) {
+      let overflow = false;
+      for (const id of ids) {
+        if (!selected.has(id) && selected.size >= 500) { overflow = true; break; }
+        selected.add(id);
+      }
+      if (overflow) notify('每次最多选择 500 张银行卡。', 'warning');
+    } else {
+      for (const id of ids) selected.delete(id);
+    }
+    paint();
+  });
+  batchDeleteBtn?.addEventListener('click', () => triggerBatchDelete());
   enableAllBtn?.addEventListener('click', () => triggerBatchToggle(true));
   disableAllBtn?.addEventListener('click', () => triggerBatchToggle(false));
   batch.addEventListener('click', () => open([...selected]));
@@ -394,7 +617,15 @@ export function createCardPlanAdmin({ labels, request, loadCards, onImportChange
     return true;
   };
   return {
-    accept, cell, usageCell, isExhausted, paint,
+    accept, cell, usageCell, isExhausted, isCardCooldown, classifyCard, filterCards, syncSelectAll, paint,
+    activeTab: () => activeTab,
+    tabLabel: () => tabLabels[activeTab] || '全部',
+    setTab(next) {
+      if (!validTabs.has(next)) return;
+      activeTab = next;
+      paint();
+      onFilterChange?.(activeTab);
+    },
     async readReuseSettings() {
       if (!await loadCards() || !snapshot || !Object.hasOwn(snapshot, 'reuseLimits'))
         throw new Error('配置读取失败，请关闭后重试');

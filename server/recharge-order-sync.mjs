@@ -13,6 +13,9 @@ const maxBillPages = 3;
 const maxChecks = 6;
 const retryAfter = 15 * 60_000;
 const readbackFailure = '本次回读未确认，可重试';
+const taskRemoved = '原代充任务已移除，请人工核对';
+const isRemovedTask = row => !row?.orderNo && Array.isArray(row?.needs) &&
+  row.needs.length === 1 && row.needs[0] === taskRemoved;
 const failedReadback = row => !row.excluded && row.needs?.includes(readbackFailure);
 const retryable = row => !row.excluded && row.needs?.some(issue =>
   [readbackFailure, rechargeAdmissionPending, rechargeAdmissionConflict, rechargeEvidenceConflict].includes(issue));
@@ -95,8 +98,18 @@ export function rechargeOrderEvidence(task, {
   const savedNumber = card?.card_number || (orbit && orbitCards.find(row => Number(row.cardId) === orbit.cardId)?.cardNumber) || rawPan;
   const terminal = runtimeEntries.find((entry) => entry.jobKey === task.jobKey && entry.source === 'task' &&
     /^任务结束 status=success progress=100(?: |$)/.test(entry.text) && Number.isSafeInteger(entry.ts));
-  const completed = Number.isFinite(provider?.completedAt) ? provider.completedAt : terminal?.ts;
-  const start = Number.isFinite(completed) && completed >= created && completed <= now ? beijing(completed) : '';
+  const billCompleted = utcInstant(bill?.payment_time);
+  const taskUpdated = utcInstant(task.updatedAt);
+  const validTaskUpdated = Number.isFinite(taskUpdated) && Number.isFinite(created) &&
+    taskUpdated >= created && taskUpdated <= now && taskUpdated - created <= 24 * 3600000 ? taskUpdated : NaN;
+  const completed = [provider?.completedAt, terminal?.ts, billCompleted, validTaskUpdated]
+    .find((ts) => Number.isFinite(ts) && ts >= created && ts <= now);
+  const start = Number.isFinite(completed) ? beijing(completed) : '';
+  const billAmount = bill && bill.amount != null ? String(bill.amount).trim() : '';
+  const billCurrency = bill && typeof bill.currency === 'string' ? bill.currency.trim().toUpperCase() : '';
+  const billPaid = Boolean(bill && validMoney(billAmount) && /[1-9]/.test(billAmount) && currencies.includes(billCurrency));
+  const paidAmount = provider?.paidAmount || (billPaid ? billAmount : '');
+  const paidCurrency = provider?.paidAmount ? provider.paidCurrency : (billPaid ? billCurrency : '');
   const owner = lookupRechargeCodeOwner(ownerData, code);
   const submitterId = !owner && typeof submittedOwner === 'string' ? submittedOwner.trim() : '';
   const firstUse = cardId && orbit && Number.isSafeInteger(orbit.useNumber) && orbit.useNumber >= 1
@@ -107,7 +120,7 @@ export function rechargeOrderEvidence(task, {
     !emailValid(email) && '邮箱证据待核对',
     !plan && '套餐证据待核对',
     !start && '开通时间待核对',
-    !provider?.paidAmount && '实扣金额待核对',
+    !paidAmount && '实扣金额待核对',
     !tail && '卡尾待核对',
     !cardId && '银行卡归属待核对',
     !code && '充值码待核对',
@@ -117,7 +130,7 @@ export function rechargeOrderEvidence(task, {
     jobKey: task.jobKey, email: email?.trim() || '', plan, start,
     completedAt: start ? new Date(completed).toISOString() : '',
     expiry: start ? expiryFor(start) : '',
-    paidAmount: provider?.paidAmount || '', paidCurrency: provider?.paidCurrency || '',
+    paidAmount, paidCurrency,
     paymentId: tail, cardId, employeeId: owner?.employeeId || submitterId || '',
     code, rechargeCode: code,
     ...(/^\d{12,19}$/.test(savedNumber || '') && tail && savedNumber.endsWith(tail) && { proCardNumber: savedNumber }),
@@ -216,10 +229,13 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
     if (apply && !selected) saved = store.rememberRechargeSessions([...jobs], nextOffset, clock());
     const prior = new Map(saved.rows.map((row) => [row.jobKey, row]));
     if (!selected) {
-      for (const row of saved.rows) if (hasReadbackNeeds(row) && !row.excluded) jobs.add(row.jobKey);
+      for (const row of saved.rows) {
+        if (hasReadbackNeeds(row) && !row.excluded && (retry || !isRemovedTask(row))) jobs.add(row.jobKey);
+      }
     }
     const candidates = [...jobs].filter((id) => {
       const row = prior.get(id);
+      if (!selected && !retry && isRemovedTask(row)) return false;
       return !row?.excluded && !(row?.orderNo && !hasReadbackNeeds(row)) &&
         (selected || !row?.checkedAt || (retry && retryable(row)) || clock() - row.checkedAt >= retryAfter);
     })
@@ -309,7 +325,7 @@ export function createRechargeOrderSync({ store, client, publicOrigin, quoteServ
           firstUse: evidence.firstUse, codeRenewal: evidence.codeRenewal });
       } catch (error) {
         result = saveStatus({ needs: [!taskRead && error.upstreamStatus === 404
-          ? '原代充任务已移除，请人工核对' : readbackFailure] });
+          ? taskRemoved : readbackFailure] });
       }
       rows.push(publicSummary(result));
     }

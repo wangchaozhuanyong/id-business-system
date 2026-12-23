@@ -368,6 +368,132 @@ export function createCodexdaichongGateway({
     return req.headers.origin === origin.origin && req.headers['sec-fetch-site'] !== 'cross-site';
   }
 
+  async function upstreamJson(method, path, actor, body) {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const headers = {
+      accept: 'application/json',
+      'x-id-recharge-assertion': signRechargeAssertion(secret, method, path, actor),
+      ...(payload !== undefined ? { 'content-type': 'application/json' } : {})
+    };
+    const reply = await fetch(new URL(path, upstream), {
+      method,
+      redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+      headers,
+      ...(payload !== undefined ? { body: payload } : {})
+    });
+    const data = reply.body ? await readPresentationJson(reply.body, 4 * 1024 * 1024).catch(() => null) : null;
+    return { status: reply.status, ok: reply.ok, data };
+  }
+
+  function triggerAddressReplenishAsync(actor) {
+    if (!actor?.admin) return;
+    const path = '/api/admin/addresses/auto-replenish/check';
+    void fetch(new URL(path, upstream), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'x-id-recharge-assertion': signRechargeAssertion(secret, 'POST', path, actor)
+      },
+      body: '{}'
+    }).then(r => r.body?.cancel()).catch(() => {});
+  }
+
+  async function handleCardBatchDelete(req, res, actor) {
+    if (!actor.sensitive) return respond(res, 403, '没有敏感资料权限');
+    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+      return respond(res, 415, '请使用 JSON 提交资料');
+    let body;
+    try { body = await readPresentationJson(req, 256 * 1024); }
+    catch { return respond(res, 400, '批量删除参数无效'); }
+    const rawIds = Array.isArray(body?.ids) ? body.ids : [];
+    const ids = [...new Set(rawIds.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return respond(res, 400, '请选择至少一张要删除的银行卡');
+    if (ids.length > 500) return respond(res, 400, '单次最多批量删除 500 张银行卡');
+    let deleted = 0;
+    let missing = 0;
+    const failed = [];
+    for (const id of ids) {
+      if (beforeCardDelete) {
+        try { await beforeCardDelete('recharge:' + id, actor); }
+        catch {
+          failed.push({ id, error: '历史订单银行卡资料尚未留存，未删除' });
+          continue;
+        }
+      }
+      try {
+        const reply = await upstreamJson('DELETE', '/api/admin/cards/' + id, actor);
+        if (reply.ok) deleted++;
+        else if (reply.status === 404) missing++;
+        else failed.push({ id, error: reply.data?.error || reply.data?.message || '删除失败' });
+      } catch {
+        failed.push({ id, error: '删除请求超时或连接异常' });
+      }
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ success: true, total: ids.length, deleted, missing, failed }));
+  }
+
+  async function handleAddressBatchDelete(req, res, actor) {
+    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+      return respond(res, 415, '请使用 JSON 提交资料');
+    let body;
+    try { body = await readPresentationJson(req, 256 * 1024); }
+    catch { return respond(res, 400, '批量删除参数无效'); }
+    const region = String(body?.region || 'US').toUpperCase();
+    if (!/^[A-Z]{2}$/.test(region)) return respond(res, 400, '地区参数无效');
+    const scope = typeof body?.scope === 'string' ? body.scope : '';
+    if (scope === 'unbound') {
+      const reply = await upstreamJson('DELETE', '/api/admin/addresses/unbound?region=' + encodeURIComponent(region), actor);
+      if (!reply.ok || !reply.data?.success)
+        return respond(res, reply.status || 502, reply.data?.error || reply.data?.message || '清空未使用地址失败');
+      const deleted = Number(reply.data.count || 0);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ success: true, scope, total: deleted, deleted, missing: 0, failed: [] }));
+    }
+    let ids = [];
+    if (scope === 'bound' || scope === 'all') {
+      const listed = await upstreamJson('GET', '/api/admin/addresses?region=' + encodeURIComponent(region), actor);
+      if (!listed.ok || !Array.isArray(listed.data?.addresses))
+        return respond(res, 502, '无法读取地址池列表，未执行删除');
+      ids = listed.data.addresses
+        .filter(row => scope === 'all' || Number(row.is_bound) === 1)
+        .map(row => Number(row.id))
+        .filter(id => Number.isSafeInteger(id) && id > 0);
+      if (!ids.length) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ success: true, scope, total: 0, deleted: 0, missing: 0, failed: [] }));
+      }
+    } else {
+      const rawIds = Array.isArray(body?.ids) ? body.ids : [];
+      ids = [...new Set(rawIds.map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
+      if (!ids.length) return respond(res, 400, '请选择至少一条要删除的地址');
+      if (ids.length > 500) return respond(res, 400, '单次最多批量删除 500 条地址');
+    }
+    let deleted = 0;
+    let missing = 0;
+    const failed = [];
+    const concurrency = 6;
+    for (let i = 0; i < ids.length; i += concurrency) {
+      const slice = ids.slice(i, i + concurrency);
+      await Promise.all(slice.map(async (id) => {
+        try {
+          const reply = await upstreamJson('DELETE', '/api/admin/addresses/' + id, actor);
+          if (reply.ok) deleted++;
+          else if (reply.status === 404) missing++;
+          else failed.push({ id, error: reply.data?.error || reply.data?.message || '删除失败' });
+        } catch {
+          failed.push({ id, error: '删除请求异常' });
+        }
+      }));
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ success: true, scope: scope || 'selected', total: ids.length, deleted, missing, failed }));
+  }
+
   async function handle(req, res) {
     const path = parsePath(req.url);
     if (!path || !allowedMethods.has(req.method)) return respond(res, 404, '页面不存在');
@@ -398,6 +524,10 @@ export function createCodexdaichongGateway({
     }
     if (/^\/api\/admin\/cards\/stop-use\/?$/i.test(path.pathname))
       return respond(res, 404, '页面不存在');
+    if (req.method === 'POST' && /^\/api\/admin\/cards\/batch-delete\/?$/i.test(path.pathname))
+      return handleCardBatchDelete(req, res, actor);
+    if (req.method === 'POST' && /^\/api\/admin\/addresses\/batch-delete\/?$/i.test(path.pathname))
+      return handleAddressBatchDelete(req, res, actor);
     const deletedCard = req.method === 'DELETE' && /^\/api\/admin\/cards\/([^/]+)\/?$/i.exec(path.pathname);
     if (deletedCard && beforeCardDelete) {
       let id;
@@ -531,8 +661,12 @@ export function createCodexdaichongGateway({
         if (readsRechargePresentation(req.method, path.pathname, reply.statusCode, reply.headers['content-type'])) {
           const readTask = req.method === 'GET' && actor.admin && req.headers['sec-fetch-site'] !== 'cross-site' &&
             path.raw === path.pathname + '?view=steps' ? task => readWorkspaceTask(task, actor) : undefined;
-          const onActivation = req.method === 'POST' && path.pathname === '/api/run-process' && actor.id && onWorkspaceActivation
-            ? jobKey => onWorkspaceActivation({ jobKey, actor }) : undefined;
+          const onActivation = req.method === 'POST' && path.pathname === '/api/run-process'
+            ? jobKey => {
+                if (actor.id && onWorkspaceActivation) onWorkspaceActivation({ jobKey, actor });
+                triggerAddressReplenishAsync(actor);
+              }
+            : undefined;
           void writeRechargePresentation(reply, res, path.pathname, onRechargeOutcome, readTask, onActivation).catch(() => {
             if (res.destroyed) return;
             if (res.headersSent) res.destroy();

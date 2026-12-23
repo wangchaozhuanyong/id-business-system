@@ -205,6 +205,9 @@ function updateTrayMenu(force = false) {
     { label: serviceLabel('recharge-native', '自动代充引擎'), enabled: false },
     { label: serviceLabel('sqlite-drive-backup', 'SQLite 谷歌备份'), enabled: false },
     { label: serviceLabel('mysql-drive-backup', 'MySQL 谷歌备份'), enabled: false },
+    { label: serviceLabel('sheets-sync', '谷歌表格实时同步'), enabled: false },
+    { label: serviceLabel('vendure-gateway', '隐藏邮箱 Vendure 网关'), enabled: false },
+    { label: serviceLabel('media-worker', '作品视频解析服务'), enabled: false },
     { type: 'separator' },
     {
       label: '立即执行一次谷歌备份',

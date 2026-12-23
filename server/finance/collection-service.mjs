@@ -62,12 +62,13 @@ export function createFinanceCollection({ store, provider = 'disabled', fetchQuo
     }
   }
   const orders = () => store.load('commerce').data?.orders || [];
-  function dueAt({ state, quotes }, now) {
+  function dueAt({ settings, state, quotes }, now) {
     const at = state.active?.expiresAt || state.retryAt || state.nextRunAt;
     let due = at ? Date.parse(at) : now;
     if (state.cooldownUntil) due = Math.max(due, Date.parse(state.cooldownUntil));
     const latest = [...quotes].sort(compareQuoteRecency)[0];
-    if (!state.active && !state.failures && latest && state.lastRequestAt && Date.parse(latest.expiresAt) > now)
+    const coversAll = latest && settings?.currencies?.every(code => Boolean(latest.rates?.[code]));
+    if (!state.active && !state.failures && coversAll && state.lastRequestAt && Date.parse(latest.expiresAt) > now)
       due = Math.max(due, Math.min(Date.parse(state.lastRequestAt) + hour, Date.parse(latest.expiresAt)));
     return due;
   }
@@ -119,8 +120,9 @@ export function createFinanceCollection({ store, provider = 'disabled', fetchQuo
       if (data.state.cooldownUntil && Date.parse(data.state.cooldownUntil) > now)
         throw collectionError(429, '来源限流冷却尚未结束，请稍后重试');
       const latest = [...data.quotes].sort(compareQuoteRecency)[0];
+      const coversAll = latest && settings.currencies.every(code => Boolean(latest.rates?.[code]));
       if (data.state.lastRequestAt && now - Date.parse(data.state.lastRequestAt) < hour &&
-          latest && now < Date.parse(latest.expiresAt) && !data.state.failures)
+          coversAll && now < Date.parse(latest.expiresAt) && !data.state.failures)
         throw collectionError(429, '最近一小时已采集，当前报价仍有效；请稍后再采集');
       data.state.active = { id, expiresAt: iso(now + 30_000) };
       data.state.lastRequestAt = iso(now);

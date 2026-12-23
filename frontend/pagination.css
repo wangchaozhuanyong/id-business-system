@@ -56,8 +56,16 @@
 .id-pagination .pagination-inner {
   flex-wrap: wrap;
   justify-content: space-between;
-  padding: 12px var(--panel-padding-inline, 14px);
-  gap: 8px 14px;
+  padding: 10px var(--panel-padding-inline, 14px);
+  gap: 6px 14px;
+}
+
+:is(.panel-body, .panel-pad, .form-panel, .drawer-body, .panel > .form-section) .id-pagination .pagination-inner {
+  padding: 10px 0 0;
+}
+
+:is(.panel-body, .panel-pad, .form-panel, .panel > .form-section):has(.id-pagination) {
+  padding-bottom: 16px;
 }
 
 .id-pagination .pagination-controls {

@@ -20,6 +20,12 @@ async function rechargeRoutingRequest(path = '', options = {}) {
 function renderRechargeRouting() {
     const view = rechargeRoutingView;
     if (!view) return;
+    const modeSelect = document.getElementById('route_execution_mode');
+    const savedMode = view.routeMode === 'direct' || view.mode === 'direct' ? 'direct' : 'pool';
+    if (modeSelect && modeSelect.dataset.version !== String(view.version)) {
+        modeSelect.value = savedMode;
+        modeSelect.dataset.version = String(view.version);
+    }
     for (const plan of Object.keys(routingPlanLabels)) {
         const select = document.getElementById('route_plan_' + plan);
         if (!select) continue;
@@ -31,12 +37,13 @@ function renderRechargeRouting() {
         select.dataset.version = String(view.version);
     }
     const status = document.getElementById('route_config_status');
-    if (status) status.textContent = '配置版本 ' + view.version + '；账单地址沿用美国（US）。';
+    const modeLabel = savedMode === 'direct' ? '本机直连（走电脑代理/TUN，跳过代理池测速）' : '代理池自动选路';
+    if (status) status.textContent = '当前模式：' + modeLabel + '；配置版本 ' + view.version + '；账单地址沿用美国（US）。';
     const local = view.checks.find(check => check.proxyId === 0);
     const output = document.getElementById('route_local_status');
     if (output) output.textContent = local
-        ? (local.status === 'verified' ? '服务器直连：' + local.countryCode : '服务器直连检测失败') + ' · ' + new Date(local.checkedAt).toLocaleString()
-        : '服务器直连尚未检测';
+        ? (local.status === 'verified' ? '本机出口实测：' + local.countryCode + (local.ip ? ' (' + local.ip + ')' : '') : '本机出口检测失败') + ' · ' + new Date(local.checkedAt).toLocaleString()
+        : '本机出口尚未检测';
     const history = document.getElementById('route_config_history');
     if (history) history.textContent = view.audit.length
         ? '最近修改：' + new Date(view.audit.at(-1).at).toLocaleString() + '；累计 ' + view.auditCount + ' 条配置记录。' : '';
@@ -55,12 +62,17 @@ async function saveRechargeRouting(button) {
     if (!rechargeRoutingView || rechargeRoutingSaving) return;
     const plans = Object.fromEntries(Object.keys(routingPlanLabels).map(plan =>
         [plan, document.getElementById('route_plan_' + plan).value]));
+    const modeSelect = document.getElementById('route_execution_mode');
+    const mode = modeSelect?.value === 'direct' ? 'direct' : 'pool';
     const version = rechargeRoutingView.version;
     rechargeRoutingSaving = true; button.disabled = true;
     try {
         rechargeRoutingView = await rechargeRoutingRequest('', { method: 'PUT',
-            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, plans }) });
-        renderRechargeRouting(); showMessage('套餐支付地区已保存，新任务按此选路', 'success');
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version, plans, mode }) });
+        renderRechargeRouting();
+        showMessage(mode === 'direct'
+            ? '已保存为「本机直连」模式（请确保电脑代理已开启 TUN 模式并切至目标国家）'
+            : '套餐支付线路已保存，新任务按此选路', 'success');
     } catch (error) { showMessage(error.message, 'error'); }
     finally { rechargeRoutingSaving = false; button.disabled = false; }
 }
@@ -110,7 +122,8 @@ function renderCheckoutServerDiagnostic() {
             tone = 'error';
         } else {
             const reasons = [];
-            if (count > 0) reasons.push('代理池非空，当前规则不允许直连');
+            const directMode = view.routeMode === 'direct' || view.mode === 'direct';
+            if (count > 0 && !directMode) reasons.push('代理池非空，当前规则不允许直连');
             if (exit.countryCode !== country) reasons.push('出口国家不符，套餐要求' + required);
             message = reasons.length ? reasons.join('。') + '。' : '本次检测符合直连条件。启动浏览器调试时会再次核对。';
             tone = reasons.length ? 'warning' : 'success';
@@ -204,9 +217,23 @@ function renderRoutePlanReadiness() {
     const labels = new Map((view.proxyLabels || []).map(entry => [entry.proxyId, entry.countryCode]));
     const types = new Map(Array.isArray(view.proxyTypes) ? view.proxyTypes.map(entry => [entry.proxyId, entry.proxyType]) : []);
     const checks = new Map((view.checks || []).map(entry => [entry.proxyId, entry]));
+    const directMode = view.routeMode === 'direct' || view.mode === 'direct';
+    const localCheck = checks.get(0);
     container.innerHTML = Object.entries(routingPlanLabels).map(([plan, label]) => {
         const country = view.plans?.[plan];
         const region = country && view.regions?.[country] ? view.regions[country].label + '（' + country + '）' : (country || '未配置');
+        if (directMode) {
+            const matched = localCheck?.status === 'verified' && localCheck.countryCode === country;
+            const tone = matched ? 'ok' : 'warning';
+            const detail = localCheck?.status === 'verified'
+                ? (matched
+                    ? '本机直连已匹配（实测 ' + localCheck.countryCode + '，跳过代理池）'
+                    : '本机直连出口为 ' + localCheck.countryCode + '（需切电脑代理至 ' + country + '）')
+                : '本机直连模式（跳过代理池，点击「检测本机出口」核对）';
+            return '<div class="route-plan-readiness-item" data-tone="' + tone + '">' +
+                '<strong>' + escapeHtml(label + ' · ' + region) + '</strong>' +
+                '<span>' + escapeHtml(detail) + '</span></div>';
+        }
         const activeCandidates = country
             ? proxyPoolList.filter(item => item.is_active && (labels.get(Number(item.id)) === country || labels.get(Number(item.id)) === null))
             : [];

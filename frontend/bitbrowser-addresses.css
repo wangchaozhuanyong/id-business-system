@@ -189,8 +189,26 @@
 .bit-renewal-records th:first-child, .bit-renewal-records td:first-child { padding-inline-start: 12px; }
 .bit-renewal-records th:last-child, .bit-renewal-records td:last-child { padding-inline-end: 12px; text-align: right; }
 .bit-renewal-records th { color: var(--secondary); background: var(--surface-soft); font-weight: 500; }
-.bit-renewal-records th:first-child { width: 42%; }
-.bit-renewal-records th:last-child { width: 108px; }
+.bit-renewal-records th:first-child { width: 34%; }
+.bit-renewal-records th:last-child { width: 186px; }
+.bit-renewal-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+.bit-renewal-row-actions .button {
+  white-space: nowrap;
+  padding-inline: 10px;
+}
+.bit-renewal-drawer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .bit-renewal-records td { min-width: 0; height: auto; white-space: normal; }
 .bit-renewal-records td strong { display: block; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .bit-renewal-records small { display: block; margin-top: 4px; font-size: 12px; color: var(--secondary); }
@@ -214,7 +232,8 @@
   .bit-renewal-records td:first-child { grid-column: 1 / -1; }
   .bit-renewal-records td[data-label="套餐"]::before { content: '套餐 · '; color: var(--secondary); }
   .bit-renewal-records td[data-label="状态"] { justify-self: end; }
-  .bit-renewal-records td:last-child { grid-column: 1 / -1; justify-self: start; }
+  .bit-renewal-records td:last-child { grid-column: 1 / -1; justify-self: start; text-align: left; }
+  .bit-renewal-row-actions { justify-content: flex-start; }
   .bit-renewal-records td .button { min-height: 44px; }
   .bit-renewal-records td.bit-renewal-empty { justify-self: center; }
 }

@@ -11,6 +11,7 @@ import {
   loadMysqlCreds,
   loadOrCreateBridgeSecret,
   loadRechargeOptions,
+  loadSheetsConfig,
   PATHS,
   PORTS,
   PROJECT_ROOT
@@ -290,6 +291,8 @@ async function startAll() {
       ID_RECHARGE_RUNTIME_MODE: 'production',
       // 仅使用 accessToken + SSR 水合注入，不发送客户 sessionToken Cookie，避免触发原浏览器登出。
       ACCESS_TOKEN_ONLY: rechargeOptions.ACCESS_TOKEN_ONLY ?? '1',
+      // 本地默认关闭全程 WebM 实时录屏编码以降低 Chrome 渲染开销并缩短收尾耗时（仍保留全部成功/失败 PNG 截图）。
+      RECORD_VIDEO: rechargeOptions.RECORD_VIDEO ?? '0',
       // Windows 下常驻浏览器池（connectOverCDP + 持久化 slot-0）会触发 OpenAI Plus Sentinel HTTP 400；
       // 改为独立冷启动完整 Chrome（browser-standalone.js + CHROMIUM_FULL_PATH）。
       BROWSER_POOL: process.platform === 'win32'
@@ -327,6 +330,52 @@ async function startAll() {
     setStatus('recharge-adapter', { state: 'disabled', lastError: hasCodexRuntime ? 'MySQL未就绪' : '缺少代充运行时' });
   }
 
+  managers.set('vendure-gateway', spawnManaged(
+    'vendure-gateway',
+    process.execPath,
+    [join(PROJECT_ROOT, 'local-server', 'vendure-gateway-local.mjs')],
+    {
+      cwd: PROJECT_ROOT,
+      env: {
+        ...process.env,
+        PORT: String(PORTS.vendureGateway),
+        NODE_OPTIONS: '--dns-result-order=ipv4first'
+      }
+    }
+  ));
+  await waitForPort(PORTS.vendureGateway, 10_000);
+
+  const mediaWorkerDir = join(PROJECT_ROOT, 'modules', 'tools', 'media-worker');
+  if (existsSync(PATHS.mediaYtdlpPython) && existsSync(join(mediaWorkerDir, 'server.py'))) {
+    managers.set('media-worker', spawnManaged(
+      'media-worker',
+      PATHS.mediaYtdlpPython,
+      [
+        '-B',
+        join(mediaWorkerDir, 'server.py'),
+        '--host=127.0.0.1',
+        `--port=${PORTS.mediaWorker}`,
+        '--f2-bridge',
+        join(mediaWorkerDir, 'f2_bridge.py')
+      ],
+      {
+        cwd: mediaWorkerDir,
+        env: {
+          ...process.env,
+          TMP: PATHS.tmpDir,
+          TEMP: PATHS.tmpDir,
+          PYTHONDONTWRITEBYTECODE: '1',
+          PYTHONUNBUFFERED: '1',
+          MEDIA_RESOLVER_PORT: String(PORTS.mediaWorker),
+          ...(existsSync(PATHS.mediaF2Python) ? { F2_PYTHON: PATHS.mediaF2Python } : {})
+        }
+      }
+    ));
+    await waitForPort(PORTS.mediaWorker, 10_000);
+  } else {
+    setStatus('media-worker', { state: 'unconfigured', lastError: '等待初始化视频解析环境' });
+  }
+
   const appArgs = [
     join(PROJECT_ROOT, 'server', 'preview.mjs'),
     '--local-data',
@@ -335,6 +384,18 @@ async function startAll() {
   ];
   if (managers.has('recharge-adapter')) {
     appArgs.push('--codexdaichong-url', `http://127.0.0.1:${PORTS.rechargeAdapter}`, '--recharge-order-sync');
+  }
+  if (managers.has('media-worker')) {
+    appArgs.push('--media-resolver-url', `http://127.0.0.1:${PORTS.mediaWorker}`);
+  }
+  for (const [flag, file] of [
+    ['--website-analytics-config', PATHS.websiteAnalyticsConfigFile],
+    ['--website-cloudflare-config', PATHS.websiteCloudflareConfigFile],
+    ['--website-storefront-visitors-config', PATHS.websiteStorefrontVisitorsConfigFile],
+    ['--website-visits-secret-file', PATHS.websiteVisitsSecretFile],
+    ['--microsoft-mailbox-config', PATHS.microsoftMailboxConfigFile]
+  ]) {
+    if (existsSync(file)) appArgs.push(flag, file);
   }
   const appChromePath = findFullChromePath();
   managers.set('app', spawnManaged('app', process.execPath, appArgs, {
@@ -345,6 +406,7 @@ async function startAll() {
       TEMP: PATHS.tmpDir,
       ID_RECHARGE_BRIDGE_SECRET: bridgeSecret,
       ID_LOCAL_ENABLE_MFA: '1',
+      ID_LOCAL_ENABLE_MONITORING: '1',
       ID_LOCAL_PERSIST_SESSIONS: '1',
       ID_LOCAL_DESKTOP_MANUAL: '1',
       ID_LOCAL_MANUAL_TMP_DIR: PATHS.tmpDir,
@@ -384,6 +446,26 @@ async function startAll() {
     setStatus('sqlite-drive-backup', { state: 'unconfigured', lastError: '等待导入 Google Drive 备份配置' });
     setStatus('mysql-drive-backup', { state: 'unconfigured', lastError: '等待导入 Google Drive 备份配置' });
   }
+
+  const sheetsConfig = loadSheetsConfig();
+  if (sheetsConfig) {
+    managers.set('sheets-sync', spawnManaged(
+      'sheets-sync',
+      process.execPath,
+      [join(PROJECT_ROOT, 'server', 'backup', 'sheets-cli.mjs'), 'run', '--config', PATHS.sheetsConfigFile],
+      {
+        cwd: PROJECT_ROOT,
+        env: {
+          ...process.env,
+          TMP: PATHS.tmpDir,
+          TEMP: PATHS.tmpDir,
+          ID_MONITOR_WORKER_RECEIPTS_DIR: PATHS.driveOutboxDir
+        }
+      }
+    ));
+  } else {
+    setStatus('sheets-sync', { state: 'unconfigured', lastError: '等待配置 Google 表格同步' });
+  }
 }
 
 async function restartOrdered() {
@@ -394,9 +476,12 @@ async function restartOrdered() {
     const order = [
       ['recharge-native', PORTS.rechargeNative],
       ['recharge-adapter', PORTS.rechargeAdapter],
+      ['vendure-gateway', PORTS.vendureGateway],
+      ['media-worker', PORTS.mediaWorker],
       ['app', PORTS.app],
       ['sqlite-drive-backup', null],
-      ['mysql-drive-backup', null]
+      ['mysql-drive-backup', null],
+      ['sheets-sync', null]
     ];
     for (const [name, port] of order) {
       const mgr = managers.get(name);

@@ -60,7 +60,8 @@
     USD: '7.2',
     PHP: '0.125',
     CLP: '0.0075',
-    IDR: '0.00045'
+    IDR: '0.00045',
+    EGP: '0.125'
   };
   const costSettings = {
     currency: 'CNY',

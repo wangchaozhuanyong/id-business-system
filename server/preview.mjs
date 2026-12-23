@@ -449,6 +449,9 @@ export async function startPreview(
     return gateways.get(host);
   }
   if (rechargeConfig) gatewayFor(publicUrl?.host || `127.0.0.1:${port}`);
+  const localMonitoringEnabled = Boolean(databasePath && process.env.ID_LOCAL_ENABLE_MONITORING === '1');
+  const monitoringEnabled = Boolean(publicUrl || localMonitoringEnabled);
+  const monitorDisplayOrigin = secureOrigin || (localMonitoringEnabled ? `http://127.0.0.1:${port}` : undefined);
   if (localBusiness) {
     try {
       if (authPath) {
@@ -457,7 +460,7 @@ export async function startPreview(
         const { createLocalAuth, createLocalAdminSetup, localAdminEmail } = await import('./local-auth.mjs');
         loadAuth = () => createLocalAuth(authPath, {
           onEvent: (event) => store.recordAuthEvent(event),
-          onMonitoring: publicUrl ? (event) => queueMicrotask(() => monitoringSources?.recordAuth(event)) : undefined,
+          onMonitoring: monitoringEnabled ? (event) => queueMicrotask(() => monitoringSources?.recordAuth(event)) : undefined,
           publicUrl, security: loginSecurity
         });
         auth = loadAuth();
@@ -474,7 +477,7 @@ export async function startPreview(
       const release = siteReleaseInfo(publicUrl ? await readFile(new URL('./.website-version.json', import.meta.url), 'utf8')
         .then(JSON.parse).catch(() => null) : null);
       siteObservations = await createSiteObservations({
-        path: publicUrl ? join(dirname(databasePath), 'site-observations.json') : undefined, version: release.version
+        path: monitoringEnabled ? join(dirname(databasePath), 'site-observations.json') : undefined, version: release.version
       });
       handleSiteManagement = createSiteManagement({ store, observations: siteObservations, origin: secureOrigin, release,
         official: Boolean(publicUrl), readBackups: () => readBackupMonitorReceipt(monitoringBackupReceiptsDirectory),
@@ -489,9 +492,9 @@ export async function startPreview(
         onBackgroundScan: approvalNotices.collect,
         store, client: orderRechargeClient, publicOrigin: secureOrigin, getActor: request => auth?.getActor(request)
       });
-      systemMonitoring = createSystemMonitoring({ store, origin: secureOrigin,
+      systemMonitoring = createSystemMonitoring({ store, origin: monitorDisplayOrigin,
         native: rechargeConfig ? createLegacyRechargeNotifications(orderRechargeClient) : undefined,
-        send: publicUrl ? undefined : async () => ({ status: 'failed', reason: 'configuration' }) });
+        send: monitoringEnabled ? undefined : async () => ({ status: 'failed', reason: 'configuration' }) });
       if (storefrontAdmissionDirectory) partnerRecharge = createRechargePartnerHandlers({
         store, transport: orderRechargeClient, origin: secureOrigin,
         authorizeStorefrontRelease: confirmProtectedAction,
@@ -507,14 +510,14 @@ export async function startPreview(
         }
       }
       handleMonitoring = createMonitoringHandler({ monitor: systemMonitoring, publicOrigin: secureOrigin });
-      if (publicUrl) {
-        const externalProbe = typeof monitoringProbeSecret === 'string' && Buffer.byteLength(monitoringProbeSecret) >= 32;
+      if (monitoringEnabled) {
+        const externalProbe = Boolean(publicUrl) && typeof monitoringProbeSecret === 'string' && Buffer.byteLength(monitoringProbeSecret) >= 32;
         handleReadiness = createMonitoringReadiness({ check() {
           if (!auth?.ready()) return false;
           store.featureDocument(monitorConfigDomain);
           return true;
         } });
-        handleProbeReport = createProbeReportHandler({ monitor: systemMonitoring, secret: monitoringProbeSecret });
+        if (publicUrl) handleProbeReport = createProbeReportHandler({ monitor: systemMonitoring, secret: monitoringProbeSecret });
         monitoringSources = createMonitoringSources({ monitor: systemMonitoring, databasePath, externalProbe,
           workerReceiptDirectory: monitoringWorkerReceiptsDirectory,
           backupReceiptDirectory: monitoringBackupReceiptsDirectory,

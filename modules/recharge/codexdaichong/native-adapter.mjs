@@ -23,6 +23,10 @@ const responseHeaders = ['content-type', 'content-disposition', 'content-length'
 const pick = (headers, names) => Object.fromEntries(names.filter((name) => headers[name] !== undefined).map((name) => [name, headers[name]]));
 const cardStopPath = '/api/admin/cards/stop-use';
 const redeemStockPath = '/api/workspace/stock';
+const addressAutoReplenishPath = '/api/admin/addresses/auto-replenish';
+const addressAutoReplenishCheckPath = '/api/admin/addresses/auto-replenish/check';
+const addressAutoReplenishConfigKey = 'id_recharge_address_auto_replenish';
+const defaultAddressAutoReplenish = Object.freeze({ enabled: true, minUnused: 10, replenishCount: 20 });
 const stockPlans = ['plus', 'pro100', 'pro200', 'pro500'];
 
 // Read the policy and eligible pool in one consistent snapshot. Group before
@@ -135,6 +139,158 @@ export function createNativeCardStop(pool) {
   };
 }
 
+export function createNativeAddressReplenisher(pool, { nativeUrl, getNativeAdminToken }) {
+  const native = new URL(validateRuntimeOrigin(nativeUrl));
+  let inflight = null;
+  let lastReplenishedAt = null;
+  let lastAdded = 0;
+  let lastCheckAt = null;
+  let manualClearPauseUntil = 0;
+
+  function normalizeConfig(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...defaultAddressAutoReplenish };
+    const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : defaultAddressAutoReplenish.enabled;
+    const minUnused = Number.isSafeInteger(raw.minUnused) && raw.minUnused >= 1 && raw.minUnused <= 100
+      ? raw.minUnused : defaultAddressAutoReplenish.minUnused;
+    const replenishCount = Number.isSafeInteger(raw.replenishCount) && raw.replenishCount >= 1 && raw.replenishCount <= 100
+      ? raw.replenishCount : defaultAddressAutoReplenish.replenishCount;
+    return { enabled, minUnused, replenishCount };
+  }
+
+  async function readConfig() {
+    try {
+      const [rows] = await pool.execute(
+        { sql: 'SELECT config_value FROM app_config WHERE config_key = ? LIMIT 1', timeout: 3000 },
+        [addressAutoReplenishConfigKey]
+      );
+      if (rows.length === 1 && rows[0].config_value) {
+        return normalizeConfig(JSON.parse(rows[0].config_value));
+      }
+    } catch { /* Use defaults if not configured yet. */ }
+    return { ...defaultAddressAutoReplenish };
+  }
+
+  async function readCounts() {
+    const [rows] = await pool.execute({
+      timeout: 3000,
+      sql: `SELECT
+              SUM(CASE WHEN COALESCE(is_bound, 0) = 0 THEN 1 ELSE 0 END) AS unusedCount,
+              SUM(CASE WHEN COALESCE(is_bound, 0) = 1 THEN 1 ELSE 0 END) AS usedCount,
+              COUNT(*) AS totalCount
+            FROM tax_free_addresses
+            WHERE region = 'US' AND is_active = 1`
+    });
+    const row = rows[0] || {};
+    return {
+      unusedCount: Number(row.unusedCount || 0),
+      usedCount: Number(row.usedCount || 0),
+      totalCount: Number(row.totalCount || 0)
+    };
+  }
+
+  async function readStatus() {
+    const [config, counts] = await Promise.all([readConfig(), readCounts()]);
+    return {
+      ...config,
+      ...counts,
+      lastReplenishedAt,
+      lastAdded,
+      lastCheckAt,
+      pausedAfterClear: Date.now() < manualClearPauseUntil
+    };
+  }
+
+  async function updateConfig(patch) {
+    const current = await readConfig();
+    const next = normalizeConfig({
+      enabled: patch?.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
+      minUnused: patch?.minUnused !== undefined ? Number(patch.minUnused) : current.minUnused,
+      replenishCount: patch?.replenishCount !== undefined ? Number(patch.replenishCount) : current.replenishCount
+    });
+    await pool.execute(
+      {
+        sql: `INSERT INTO app_config (config_key, config_value) VALUES (?, ?)
+              ON DUPLICATE KEY UPDATE config_value = VALUES(config_value)`,
+        timeout: 3000
+      },
+      [addressAutoReplenishConfigKey, JSON.stringify(next)]
+    );
+    if (next.enabled) manualClearPauseUntil = 0;
+    return readStatus();
+  }
+
+  function callNativeGenerate(count, token) {
+    return new Promise((resolve, reject) => {
+      const payload = Buffer.from(JSON.stringify({ count }));
+      const req = httpRequest({
+        hostname: native.hostname,
+        port: native.port,
+        method: 'POST',
+        path: '/api/admin/addresses/generate-random-us',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': String(payload.length),
+          authorization: 'Bearer ' + token
+        }
+      }, (res) => {
+        const chunks = [];
+        let bytes = 0;
+        res.on('data', (chunk) => { bytes += chunk.length; if (bytes <= 65536) chunks.push(chunk); });
+        res.once('end', () => {
+          try {
+            const data = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            if (res.statusCode >= 200 && res.statusCode < 300 && data?.success) resolve(data);
+            else reject(new Error(data?.message || data?.error || '地址自动补充失败'));
+          } catch {
+            reject(new Error('地址自动补充返回无效'));
+          }
+        });
+      });
+      req.setTimeout(15_000, () => req.destroy(new Error('地址自动补充超时')));
+      req.once('error', reject);
+      req.end(payload);
+    });
+  }
+
+  async function checkAndReplenish({ force = false, respectClearPause = false } = {}) {
+    if (inflight) return inflight;
+    inflight = (async () => {
+      const config = await readConfig();
+      const counts = await readCounts();
+      const now = Date.now();
+      lastCheckAt = now;
+      if (!force && !config.enabled) {
+        return { replenished: false, added: 0, reason: 'disabled', ...config, ...counts, lastReplenishedAt, lastAdded, lastCheckAt };
+      }
+      if (!force && respectClearPause && now < manualClearPauseUntil) {
+        return { replenished: false, added: 0, reason: 'paused_after_clear', ...config, ...counts, lastReplenishedAt, lastAdded, lastCheckAt };
+      }
+      if (!force && counts.unusedCount >= config.minUnused) {
+        return { replenished: false, added: 0, reason: 'sufficient', ...config, ...counts, lastReplenishedAt, lastAdded, lastCheckAt };
+      }
+      if (!force && lastReplenishedAt && now - lastReplenishedAt < 30_000) {
+        return { replenished: false, added: 0, reason: 'cooldown', ...config, ...counts, lastReplenishedAt, lastAdded, lastCheckAt };
+      }
+      const token = await getNativeAdminToken({ admin: true, email: 'address-replenisher@local' });
+      const generated = await callNativeGenerate(config.replenishCount, token);
+      lastReplenishedAt = Date.now();
+      lastAdded = Number(generated?.count || 0);
+      const nextCounts = await readCounts();
+      return { replenished: lastAdded > 0, added: lastAdded, reason: 'replenished', ...config, ...nextCounts, lastReplenishedAt, lastAdded, lastCheckAt };
+    })().finally(() => { inflight = null; });
+    return inflight;
+  }
+
+  return {
+    readStatus,
+    updateConfig,
+    checkAndReplenish,
+    markManualClear() {
+      manualClearPauseUntil = Date.now() + 10 * 60_000;
+    }
+  };
+}
+
 /** Use the pinned module's own signing function; the native token never leaves the server. */
 export function createNativeAdminTokenIssuer({ issueSignedToken, readPasswordVersion, secret }) {
   if (typeof issueSignedToken !== 'function' || typeof readPasswordVersion !== 'function' ||
@@ -150,7 +306,7 @@ export function createNativeAdminTokenIssuer({ issueSignedToken, readPasswordVer
 }
 
 /** Separate transport only. Never patches, imports or wraps the native payment implementation. */
-export function createNativeRechargeAdapter({ nativeUrl, secret, getNativeAdminToken, stopCardUse, manualRoutes, paymentApprovals, redeemStock }) {
+export function createNativeRechargeAdapter({ nativeUrl, secret, getNativeAdminToken, stopCardUse, manualRoutes, paymentApprovals, redeemStock, addressReplenisher }) {
   const native = new URL(validateRuntimeOrigin(nativeUrl));
   if (typeof secret !== 'string' || Buffer.byteLength(secret) < 32 || typeof getNativeAdminToken !== 'function')
     throw new TypeError('原版外围接入需要服务签名和原生鉴权');
@@ -200,6 +356,61 @@ export function createNativeRechargeAdapter({ nativeUrl, secret, getNativeAdminT
       const result = await stopCardUse(command);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ success: true, ...result }));
+    }
+    if (path === addressAutoReplenishPath) {
+      if (!addressReplenisher) {
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify({ success: true, ...defaultAddressAutoReplenish, supported: false }));
+        }
+        return reply(res, 503, '地址自动补池服务尚未启用');
+      }
+      if (req.method === 'GET') {
+        const status = await addressReplenisher.readStatus();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ success: true, supported: true, ...status }));
+      }
+      if (req.method === 'PUT') {
+        if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''))
+          return reply(res, 415, '请提交 JSON 配置');
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 4096) return reply(res, 413, '配置内容过大');
+          chunks.push(chunk);
+        }
+        let body;
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+        catch { return reply(res, 400, '配置格式不正确'); }
+        const status = await addressReplenisher.updateConfig(body);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ success: true, supported: true, ...status }));
+      }
+      return reply(res, 405, '不支持此操作');
+    }
+    if (path === addressAutoReplenishCheckPath) {
+      if (req.method !== 'POST') return reply(res, 405, '不支持此操作');
+      if (!addressReplenisher) return reply(res, 503, '地址自动补池服务尚未启用');
+      let force = false;
+      if (/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) {
+        const chunks = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size <= 4096) chunks.push(chunk);
+        }
+        try {
+          const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : null;
+          force = body?.force === true;
+        } catch { /* ignore */ }
+      }
+      const result = await addressReplenisher.checkAndReplenish({ force });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ success: true, ...result }));
+    }
+    if (req.method === 'DELETE' && path === '/api/admin/addresses/unbound') {
+      addressReplenisher?.markManualClear?.();
     }
     if (path === '/api/admin/recharge-routing' && req.method === 'PUT' && !actor.sensitive)
       return reply(res, 403, '没有套餐地区配置权限');

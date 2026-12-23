@@ -235,4 +235,44 @@ test('人工新增、编辑及失败重试保留登记内容和全量统计', as
     assert.equal(await page.locator('#sidebar a[href="#/recharge/start"], #bit-renewal-entry, #bit-addresses-panel').count(), 0);
     assert.deepEqual(requests, []);
   });
+  await t.test('管理员可从账号续费管理一键转 GPT 录单并自动带入邮箱、套餐与备注，财务不显示入口', async t => {
+    for (const [role, expectButton] of [['admin', true], ['finance', false]]) {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 980 }, locale: 'zh-CN' });
+      t.after(() => context.close());
+      await interceptDesign(context, { actor: { id: 'qa-' + role, role, name: '测试员' },
+        localFixtures: {}, skipRechargeAssets: true });
+      await context.route('**/api/local/native-browser-workbench*', route => {
+        const params = new URL(route.request().url()).searchParams;
+        if (params.get('action') !== 'renewals') return route.fallback();
+        return route.fulfill({ json: {
+          version: 1, page: 1, pageSize: 20, total: 1,
+          items: [{ id: 'manual-prolite-1', email: 'prolite-user@example.test', currentPlan: 'prolite',
+            status: 'active', renewalNotes: '已手动充值完成', proxySummary: 'PH-01',
+            lastOpenedAt: '2026-12-22T10:00:00Z', updatedAt: '2026-12-22T10:05:00Z', revision: 'rev-1' }],
+          summary: { total: 1, statuses: { pending_renewal: 0, active: 1, expired: 0, unknown: 0 }, plans: [{ name: 'prolite', count: 1 }] }
+        } });
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(6000);
+      await page.goto(origin + '/#/recharge/start');
+      const targetRow = page.locator('#bit-renewals-content tbody tr').filter({ hasText: 'prolite-user@example.test' });
+      await targetRow.waitFor();
+      const transferBtn = targetRow.getByRole('button', { name: '转 GPT 录单' });
+      if (!expectButton) {
+        assert.equal(await transferBtn.count(), 0);
+        continue;
+      }
+      await transferBtn.click();
+      await page.waitForURL(/#\/workspace\/order\/gpt$/);
+      const emailField = page.locator('#commerce-email');
+      await emailField.waitFor();
+      assert.equal(await emailField.inputValue(), 'prolite-user@example.test');
+      assert.equal(await page.locator('#commerce-plan').inputValue(), 'Pro 100');
+      assert.equal(await page.locator('#commerce-businessType').inputValue(), '续费');
+      const notesText = await page.locator('#commerce-notes').inputValue();
+      assert.match(notesText, /手动充值转入/);
+      assert.match(notesText, /PROLITE/);
+      assert.match(notesText, /已手动充值完成/);
+    }
+  });
 });
