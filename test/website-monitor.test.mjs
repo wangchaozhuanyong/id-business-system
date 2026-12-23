@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
-import { createWebsiteMonitor } from '../server/tools/website-monitor.mjs';
+import { createWebsiteMonitor, resolveDns, resolveTarget } from '../server/tools/website-monitor.mjs';
 
 const host = '127.0.0.1:4348';
 const origin = `http://${host}`;
@@ -213,4 +213,36 @@ test('limits requests per actor and in parallel while allowing a different actor
   release([publicV4]);
   assert.equal((await first).status, 200);
   assert.ok((await Promise.all(otherActors)).every(({ status }) => status === 200));
+});
+
+test('falls back to OS DNS lookup when c-ares fails with ECONNREFUSED on Windows while keeping public IP filtering', async () => {
+  const err = (code) => Object.assign(new Error(code), { code });
+  const failingResolver = () => ({
+    resolve4: async () => { throw err('ECONNREFUSED'); },
+    resolve6: async () => { throw err('ECONNREFUSED'); },
+    cancel() {}
+  });
+  const records = await resolveDns('example.com', 2000, {
+    createResolver: failingResolver,
+    lookupImpl: async () => [publicV6, publicV4]
+  });
+  assert.deepEqual(records, [publicV6, publicV4]);
+  // Private addresses returned via OS fallback must still be rejected by resolveTarget (SSRF protection).
+  await assert.rejects(
+    resolveTarget(new URL('https://internal.example.com'), (host, ms) => resolveDns(host, ms, {
+      createResolver: failingResolver,
+      lookupImpl: async () => [{ address: '10.0.0.5', family: 4 }]
+    }), 2000),
+    /公开网站/
+  );
+  // Partial success (v4 OK, v6 EREFUSED) returns v4 directly without failing.
+  const partial = await resolveDns('example.com', 2000, {
+    createResolver: () => ({
+      resolve4: async () => [publicV4.address],
+      resolve6: async () => { throw err('EREFUSED'); },
+      cancel() {}
+    }),
+    lookupImpl: async () => { throw new Error('lookup should not be called'); }
+  });
+  assert.deepEqual(partial, [publicV4]);
 });

@@ -1,4 +1,4 @@
-import { Resolver } from 'node:dns/promises';
+import { Resolver, lookup } from 'node:dns/promises';
 import { request as requestHttp } from 'node:http';
 import { request as requestHttps } from 'node:https';
 import { BlockList, isIP } from 'node:net';
@@ -86,23 +86,62 @@ function normalizeTarget(value) {
   return target;
 }
 
-async function resolveDns(hostname, timeoutMs) {
-  const resolver = new Resolver();
-  const timer = setTimeout(() => resolver.cancel(), timeoutMs);
+async function lookupOs(hostname, timeoutMs, lookupImpl = lookup) {
+  let timer;
   try {
-    const answers = await Promise.allSettled([resolver.resolve4(hostname), resolver.resolve6(hostname)]);
-    return answers.flatMap((result, index) => {
-      if (result.status === 'fulfilled') {
-        const family = index === 0 ? 4 : 6;
-        return result.value.map((address) => ({ address, family }));
-      }
-      if (['ENODATA', 'ENOTFOUND'].includes(result.reason?.code)) return [];
-      if (result.reason?.code === 'ECANCELLED') throw networkError('EDNSTIMEOUT');
-      throw networkError('EDNS');
-    });
+    const records = await Promise.race([
+      lookupImpl(hostname, { all: true, verbatim: true }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(networkError('EDNSTIMEOUT')), Math.max(1, timeoutMs));
+      })
+    ]);
+    return Array.isArray(records)
+      ? records
+          .filter((entry) => entry && typeof entry.address === 'string' && isIP(entry.address) === entry.family)
+          .map(({ address, family }) => ({ address, family }))
+      : [];
+  } catch (error) {
+    if (error?.code === 'EDNSTIMEOUT') throw error;
+    if (['ENODATA', 'ENOTFOUND', 'EAI_NONAME'].includes(error?.code)) return [];
+    throw networkError('EDNS');
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function resolveDns(hostname, timeoutMs, { createResolver = () => new Resolver(), lookupImpl = lookup } = {}) {
+  const startedAt = performance.now();
+  const resolver = createResolver();
+  const timer = setTimeout(() => resolver.cancel?.(), timeoutMs);
+  let timedOut = false;
+  let transportFailed = false;
+  const records = [];
+  try {
+    const answers = await Promise.allSettled([resolver.resolve4(hostname), resolver.resolve6(hostname)]);
+    for (const [index, result] of answers.entries()) {
+      if (result.status === 'fulfilled') {
+        const family = index === 0 ? 4 : 6;
+        for (const address of result.value) records.push({ address, family });
+      } else if (['ENODATA', 'ENOTFOUND'].includes(result.reason?.code)) {
+        continue;
+      } else if (result.reason?.code === 'ECANCELLED') {
+        timedOut = true;
+      } else {
+        transportFailed = true;
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  if (records.length) return records;
+  const remaining = Math.floor(timeoutMs - (performance.now() - startedAt));
+  if (transportFailed && remaining > 0) {
+    const fallback = await lookupOs(hostname, remaining, lookupImpl);
+    if (fallback.length) return fallback;
+  }
+  if (timedOut) throw networkError('EDNSTIMEOUT');
+  if (transportFailed) throw networkError('EDNS');
+  return [];
 }
 
 async function resolveTarget(target, resolve, timeoutMs) {

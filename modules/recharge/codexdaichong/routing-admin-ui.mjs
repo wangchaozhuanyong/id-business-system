@@ -29,15 +29,21 @@ export const routingAdminPanel = `
 </div>
 <div class="panel recharge-routing-panel" id="recharge-routing-panel">
   <h2 class="panel-title">套餐支付线路</h2>
-  <p>支付地区决定币种和所需出口国家。先检查标注匹配的启用代理，再检查待标注旧代理。实测匹配后才创建任务。代理池完全为空时检查服务器直连出口。</p>
+  <p>支付地区决定币种和所需出口国家。代理池模式会测速匹配可用代理；切到本机直连时直接走电脑当前网络／TUN 代理并跳过代理池测速（仍保留单次出口国家核验，原有代理池条目无需删除）。</p>
+  <div class="form-group route-mode-field"><label for="route_execution_mode">线路模式</label>
+    <select class="asset-input" id="route_execution_mode" aria-label="线路模式">
+      <option value="pool">代理池自动选路（测速匹配国家）</option>
+      <option value="direct">本机直连（走电脑代理／TUN，跳过代理池测速）</option>
+    </select>
+  </div>
   ${Object.entries({ plus: 'Plus', pro100: 'Pro 100', pro200: 'Pro 200', pro500: 'Pro 500' }).map(([key, label]) => `
   <div class="form-group"><label for="route_plan_${key}">${label} 支付地区</label>
     <select class="asset-input" id="route_plan_${key}" aria-label="${label} 支付地区"><option value="">加载中…</option></select>
   </div>`).join('')}
   <div class="embedded-control-row">
-    <button type="button" class="btn btn-primary" onclick="saveRechargeRouting(this)">保存套餐地区</button>
+    <button type="button" class="btn btn-primary" onclick="saveRechargeRouting(this)">保存线路配置</button>
     <button type="button" class="btn btn-secondary" onclick="loadRechargeRouting().catch(error => showMessage(error.message, 'error'))">刷新线路配置</button>
-    <button type="button" class="btn btn-secondary" onclick="checkRechargeLocal(this)">检测服务器直连</button>
+    <button type="button" class="btn btn-secondary" onclick="checkRechargeLocal(this)">检测本机出口</button>
   </div>
   <p id="route_config_status" role="status">正在载入套餐线路配置…</p>
   <p id="route_local_status" role="status"></p>

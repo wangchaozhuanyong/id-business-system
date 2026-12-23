@@ -35,7 +35,9 @@ test('真实成功回执必须包含同一充值码、邮箱、套餐和实际�
   assert.equal(evidence(task).codeRenewal, true);
   assert.equal(evidence(task).completedAt, completedAt);
   assert.equal(evidence({ ...task, cdk: '' }).codeRenewal, false);
-  assert.equal(evidence(task, { runtimeEntries: [] }).codeRenewal, false);
+  assert.equal(evidence(task, { runtimeEntries: [] }).completedAt, '2026-11-12T05:55:00.000Z');
+  assert.equal(evidence(task, { runtimeEntries: [] }).codeRenewal, true);
+  assert.equal(evidence(task, { runtimeEntries: [], bills: [{ ...bill, payment_time: '' }] }).codeRenewal, false);
   assert.equal(evidence(task, { bills: [bill, bill] }).codeRenewal, false);
   assert.equal(evidence(task, { bills: [{ ...bill, email: '' }] }).codeRenewal, false);
   assert.equal(evidence({ ...task, status: 'failed' }), null);

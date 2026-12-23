@@ -33,14 +33,14 @@ export function managesCards(actor) {
 }
 
 const rechargeManagerReads = [
-  /^\/api\/admin\/(?:session|data|task-logs|activation-manual-holds|billing|addresses|proxies|pool-emails|products|region)$/,
+  /^\/api\/admin\/(?:session|data|task-logs|activation-manual-holds|billing|addresses(?:\/auto-replenish)?|proxies|pool-emails|products|region)$/,
   /^\/api\/admin\/(?:task-logs|checkout\/status|billing\/summary)\/[^/]+$/,
   /^\/api\/admin\/(?:checkout\/plans|orbitcard\/products|recharge-routing|subscription\/batch-renewal-status)$/
 ];
 
 const rechargeManagerWrites = {
   POST: [
-    /^\/api\/admin\/(?:checkout\/generate|subscription\/batch-renewal-status|proxy\/test|proxies|addresses(?:\/generate-random-us)?|recharge-routing\/proxies)$/,
+    /^\/api\/admin\/(?:checkout\/generate|subscription\/batch-renewal-status|proxy\/test|proxies|addresses(?:\/generate-random-us|\/batch-delete|\/auto-replenish\/check)?|recharge-routing\/proxies)$/,
     /^\/api\/admin\/proxies\/[^/]+\/test$/
   ],
   PUT: [/^\/api\/admin\/(?:proxies|addresses)\/[^/]+$/],

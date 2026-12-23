@@ -116,7 +116,8 @@ test('银行卡池从左侧子导航进入并保留完整功能和编辑状态',
   await importBox.getByRole('combobox', { name: '银行卡类型', exact: true }).waitFor();
   await importBox.getByRole('textbox', { name: '待导入银行卡资料', exact: true }).waitFor();
   assert.equal(await importBox.getByRole('checkbox').count(), 4);
-  await frame.getByRole('button', { name: '批量导入', exact: true }).click();
+  await importBox.getByRole('button', { name: '关闭批量导入', exact: true }).click();
+  await importBox.waitFor({ state: 'hidden' });
   await frame.locator('[data-card-plan-select][value="1"]').check();
   await frame.locator('[data-card-plan-select][value="2"]').check();
   await frame.getByRole('button', { name: '设置所选 2 张卡' }).click();
@@ -409,7 +410,8 @@ test('完整银行卡入口在深浅主题、宽窄屏和空结果下保持可�
         }
         await frame.getByRole('button', { name: '批量导入', exact: true }).click();
         await frame.locator('#card_pool_import_box').getByRole('checkbox', { name: 'Pro 500', exact: true }).check();
-        await frame.getByRole('button', { name: '批量导入', exact: true }).click();
+        await frame.locator('#card_pool_import_box').getByRole('button', { name: '关闭批量导入', exact: true }).click();
+        await frame.locator('#card_pool_import_box').waitFor({ state: 'hidden' });
         if (output && [1920, 1440, 390].includes(width)) {
           await table.evaluate(node => { node.scrollLeft = 0; });
           await page.evaluate(() => window.scrollTo(0, 0));

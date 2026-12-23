@@ -17,7 +17,16 @@ export const ROUTE_REGIONS = Object.freeze({
   US: { label: '美国', currency: 'USD' }
 });
 export const DEFAULT_PLAN_ROUTES = Object.freeze({ plus: 'PH', pro100: 'EG', pro200: 'PH', pro500: 'EG' });
+export const ROUTE_MODES = Object.freeze(['pool', 'direct']);
 const planKeys = Object.keys(DEFAULT_PLAN_ROUTES);
+function routeModeFromAudit(audit) {
+  if (!Array.isArray(audit)) return 'pool';
+  for (let index = audit.length - 1; index >= 0; index--) {
+    const mode = audit[index]?.mode;
+    if (mode === 'pool' || mode === 'direct') return mode;
+  }
+  return 'pool';
+}
 // Configuration fingerprint for detecting proxy changes, not a password hash:
 // collision resistance and speed are what matter here, and key stretching
 // would only slow every selection.
@@ -333,7 +342,13 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     const [row] = await query('SELECT version, plans_json, audit_json FROM id_recharge_route_config WHERE singleton_id = 1');
     if (!row || !Number.isSafeInteger(Number(row.version)) || Number(row.version) < 1)
       throw new RechargeRouteError('套餐选路配置未初始化', 'route_storage_unavailable');
-    return { version: Number(row.version), plans: validatePlanRoutes(json(row.plans_json)), audit: json(row.audit_json) };
+    const audit = json(row.audit_json);
+    return {
+      version: Number(row.version),
+      plans: validatePlanRoutes(json(row.plans_json)),
+      mode: routeModeFromAudit(audit),
+      audit
+    };
   }
   async function observations() {
     return await auxiliary('检测历史读取失败，本次以实时出口检测为准', async () => {
@@ -579,7 +594,8 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       const config = await readBeforeDeadline(deadline, policy, selectionTimeoutMessage);
       const country = Object.hasOwn(config.plans, planType) ? config.plans[planType] : '';
       if (!country) throw new RechargeRouteError('该套餐尚未配置支付地区', 'plan_route_missing');
-      const base = { planType, region: country, currency: ROUTE_REGIONS[country].currency, configVersion: config.version };
+      const base = { planType, region: country, currency: ROUTE_REGIONS[country].currency,
+        configVersion: config.version, routeMode: config.mode };
       return await selectRoute(base, true, deadline);
     } catch (error) {
       const reason = error instanceof RechargeRouteError ? error.message : '未知选路异常';
@@ -593,7 +609,8 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   // The line that just failed is demoted, never picked first again.
   async function nextAttempt(route) {
     return selectRoute({ planType: route.planType, region: route.region,
-      currency: route.currency, configVersion: route.configVersion }, false,
+      currency: route.currency, configVersion: route.configVersion,
+      routeMode: route.routeMode || 'pool' }, false,
     now() + selectionTimeoutMs, new Set([route.proxyId]));
   }
   async function rankCandidates(base, rows, deadline, measureProxy, materialize,
@@ -671,8 +688,16 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     base = { ...base, routeRef: randomUUID() };
     const country = base.region;
     const read = operation => readBeforeDeadline(deadline, operation, selectionTimeoutMessage);
-    const rows = await read(proxies);
     const policyChanged = async () => requireCurrentPolicy && (await read(policy)).version !== base.configVersion;
+    if (base.routeMode === 'direct') {
+      const result = await inspectExit(0, '', '', Math.min(probeTimeoutMs, deadline - now()), false);
+      if (result.countryCode !== country)
+        throw new RechargeRouteError(`本机直连出口为 ${result.countryCode}，套餐要求 ${country}（请切换电脑代理节点或开启 TUN 模式）`);
+      if (await policyChanged())
+        throw new RechargeRouteError('选路配置在检测期间发生变化，请重新提交');
+      return Object.freeze({ ...base, ...result, proxyId: 0, proxy: '' });
+    }
+    const rows = await read(proxies);
     if (!rows.length) {
       const result = await inspectExit(0, '', '', Math.min(probeTimeoutMs, deadline - now()), false);
       if (result.countryCode !== country)
@@ -731,6 +756,11 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
   async function revalidate(route, timeout = probeTimeoutMs, deadline = now() + timeout) {
     const changed = '已选代理或国家标注已变更或停用，未启动充值';
     const confirmDirect = async () => {
+      if (route.routeMode === 'direct') {
+        const current = await policy();
+        if (current.mode !== 'direct') throw new RechargeRouteError('线路模式已切换，请重新提交');
+        return '';
+      }
       if ((await proxies()).length) throw new RechargeRouteError('代理池状态已变化，请重新选择执行线路');
       return '';
     };
@@ -841,12 +871,19 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       throw new RechargeRouteError('套餐或代理配置已变更，请重新测速', 'route_version_conflict');
   }
   async function savePolicy(body, actor) {
-    if (!body || Object.keys(body).some(key => !['version', 'plans'].includes(key)) ||
+    if (!body || Object.keys(body).some(key => !['version', 'plans', 'mode'].includes(key)) ||
         !Number.isSafeInteger(body.version) || body.version < 1 || body.version >= Number.MAX_SAFE_INTEGER)
       throw new RechargeRouteError('套餐地区配置版本无效', 'invalid_route_config');
+    if (body.mode !== undefined && !ROUTE_MODES.includes(body.mode))
+      throw new RechargeRouteError('请选择有效的线路模式', 'invalid_route_config');
     const plans = validatePlanRoutes(body.plans);
-    const event = { version: body.version + 1, actor: String(actor || 'admin').slice(0, 254),
-      at: new Date(now()).toISOString(), plans };
+    const event = {
+      version: body.version + 1,
+      actor: String(actor || 'admin').slice(0, 254),
+      at: new Date(now()).toISOString(),
+      plans,
+      ...(body.mode !== undefined && { mode: body.mode })
+    };
     const result = await execute(`UPDATE id_recharge_route_config SET plans_json = ?,
       audit_json = JSON_ARRAY_APPEND(audit_json, '$', CAST(? AS JSON)), version = version + 1
       WHERE singleton_id = 1 AND version = ?`, [JSON.stringify(plans), JSON.stringify(event), body.version]);
@@ -868,9 +905,9 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     const proxyLabels = rows.map(row => ({ proxyId: Number(row.id), countryCode: labelOf(row) }));
     const proxyTypes = types?.filter(row => isProxyType(row.proxy_type))
       .map(row => ({ proxyId: Number(row.id), proxyType: row.proxy_type }));
-    return { ...config, audit: config.audit.slice(-10), auditCount: config.audit.length,
+    return { ...config, routeMode: config.mode, audit: config.audit.slice(-10), auditCount: config.audit.length,
       regions: ROUTE_REGIONS, checks, proxyCountries, proxyLabels, ...(proxyTypes && { proxyTypes }),
-      localFallback: 'empty_pool_only', billingAddressCountry: 'US' };
+      localFallback: config.mode === 'direct' ? 'direct_enabled' : 'empty_pool_only', billingAddressCountry: 'US' };
   }
   async function checkLocal() {
     const result = await inspectExit(0, '', '', 10000);

@@ -17,10 +17,20 @@ export const PATHS = Object.freeze({
   mysqlCredsFile: join(DATA_ROOT, 'private', 'mysql.json'),
   bridgeCredsFile: join(DATA_ROOT, 'private', 'bridge.json'),
   driveConfigFile: join(DATA_ROOT, 'private', 'google-drive-backup.json'),
+  sheetsConfigFile: join(DATA_ROOT, 'private', 'google-sheets-sync.json'),
+  appleRelayConfigFile: join(DATA_ROOT, 'sqlite', 'local-apple-relay.json'),
+  websiteAnalyticsConfigFile: join(DATA_ROOT, 'private', 'website-analytics.json'),
+  websiteCloudflareConfigFile: join(DATA_ROOT, 'private', 'website-cloudflare.json'),
+  websiteStorefrontVisitorsConfigFile: join(DATA_ROOT, 'private', 'website-storefront-visitors.json'),
+  websiteVisitsSecretFile: join(DATA_ROOT, 'private', 'website-visits-secret.json'),
+  microsoftMailboxConfigFile: join(DATA_ROOT, 'private', 'microsoft-mailbox.json'),
   recipientFile: join(DATA_ROOT, 'private', 'recipient.pem'),
   rechargeOptionsFile: join(DATA_ROOT, 'private', 'recharge-options.json'),
   attachmentsDir: join(DATA_ROOT, 'attachments'),
   rechargeRuntimeDir: join(DATA_ROOT, 'recharge-runtime'),
+  mediaWorkerDir: join(DATA_ROOT, 'media-worker'),
+  mediaYtdlpPython: join(DATA_ROOT, 'media-worker', 'ytdlp-venv', 'Scripts', 'python.exe'),
+  mediaF2Python: join(DATA_ROOT, 'media-worker', 'f2-venv', 'Scripts', 'python.exe'),
   backupsDir: join(DATA_ROOT, 'backups'),
   driveOutboxDir: join(DATA_ROOT, 'backups', 'drive-outbox'),
   mysqlOutboxDir: join(DATA_ROOT, 'backups', 'mysql-outbox'),
@@ -37,7 +47,9 @@ export const PORTS = Object.freeze({
   supervisor: Number(process.env.ID_LOCAL_SUPERVISOR_PORT || 4349),
   rechargeAdapter: Number(process.env.ID_LOCAL_RECHARGE_ADAPTER_PORT || 4350),
   rechargeNative: Number(process.env.ID_LOCAL_RECHARGE_NATIVE_PORT || 3000),
-  mysql: Number(process.env.ID_LOCAL_MYSQL_PORT || 13306)
+  mysql: Number(process.env.ID_LOCAL_MYSQL_PORT || 13306),
+  vendureGateway: Number(process.env.ID_LOCAL_VENDURE_GATEWAY_PORT || 44570),
+  mediaWorker: Number(process.env.ID_LOCAL_MEDIA_WORKER_PORT || 8787)
 });
 
 export function ensureDataDirectories() {
@@ -70,6 +82,11 @@ export function loadMysqlCreds() {
 export function loadDriveConfig() {
   if (!existsSync(PATHS.driveConfigFile)) return null;
   return JSON.parse(readFileSync(PATHS.driveConfigFile, 'utf8'));
+}
+
+export function loadSheetsConfig() {
+  if (!existsSync(PATHS.sheetsConfigFile)) return null;
+  return JSON.parse(readFileSync(PATHS.sheetsConfigFile, 'utf8'));
 }
 
 export function loadRechargeOptions() {

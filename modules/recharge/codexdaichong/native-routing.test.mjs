@@ -943,3 +943,57 @@ test('cold-start network timeout wave retries once with reused sessions and logs
   assert.ok(failed.warnings.some(message => /套餐选路失败 plan=plus code=recharge_route_unavailable/.test(message)));
   assert.doesNotMatch(JSON.stringify(failed.warnings), /private-|synthetic-secret/);
 });
+
+test('direct mode skips non-empty proxy pool, checks local exit country, and persists across plan edits', async () => {
+  const probed = [];
+  let localCountry = 'PH';
+  const f = fixture({
+    rows: [
+      { id: 1, proxy_url: 'socks5://user:pass@proxy1.example.test:1080', is_active: 1, label_country_code: 'PH' },
+      { id: 2, proxy_url: 'socks5://user:pass@proxy2.example.test:1080', is_active: 1, label_country_code: 'EG' }
+    ],
+    measure(proxy) {
+      probed.push(proxy);
+      return { ip: '124.217.56.33', countryCode: localCountry, source: 'Cloudflare trace', endpoint: 'chatgpt', http: 'http/2', latencyMs: 120 };
+    }
+  });
+  const initialView = await f.routing.view();
+  assert.equal(initialView.routeMode, 'pool');
+  assert.equal(initialView.localFallback, 'empty_pool_only');
+
+  await assert.rejects(
+    f.routing.savePolicy({ version: 1, plans: DEFAULT_PLAN_ROUTES, mode: 'invalid' }, 'admin'),
+    /线路模式/
+  );
+
+  await f.routing.savePolicy({ version: 1, plans: DEFAULT_PLAN_ROUTES, mode: 'direct' }, 'admin');
+  const directView = await f.routing.view();
+  assert.equal(directView.routeMode, 'direct');
+  assert.equal(directView.localFallback, 'direct_enabled');
+
+  // Plan-only update preserves direct mode.
+  await f.routing.savePolicy({ version: 2, plans: { ...DEFAULT_PLAN_ROUTES, pro100: 'PH' } }, 'admin');
+  assert.equal((await f.routing.view()).routeMode, 'direct');
+
+  // Resolve uses direct exit without touching proxy pool entries.
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 0);
+  assert.equal(route.proxy, '');
+  assert.equal(route.routeMode, 'direct');
+  assert.equal(route.countryCode, 'PH');
+  assert.deepEqual(probed, [''], 'must only probe direct exit, skipping pool proxies');
+
+  // verifiedStart succeeds in direct mode even with non-empty proxy pool.
+  let launchedProxy = 'unset';
+  await f.routing.verifiedStart(route, env => { launchedProxy = env.PROXY; })({ PROXY: 'stale' });
+  assert.equal(launchedProxy, '');
+
+  // Mismatched local country rejects cleanly with actionable hint.
+  localCountry = 'US';
+  await assert.rejects(f.routing.resolve('plus'), /本机直连出口为 US，套餐要求 PH/);
+
+  // Switching mode back to pool invalidates an already-resolved direct route on revalidate.
+  localCountry = 'PH';
+  await f.routing.savePolicy({ version: 3, plans: DEFAULT_PLAN_ROUTES, mode: 'pool' }, 'admin');
+  await assert.rejects(f.routing.verifiedStart(route, () => assert.fail('must not launch'))({}), /线路模式已切换/);
+});

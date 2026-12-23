@@ -16,7 +16,7 @@ import { RECHARGE_STAGE_LABELS, RECHARGE_STEP_LABELS } from './progress-presenta
 import { checkoutServerDiagnostic, routingAdminPanel } from './routing-admin-ui.mjs';
 import { createRechargeCardTypeOverlay } from './card-type-overlay.mjs';
 import { describeCardImport, inspectCardImport } from './card-import-preview.mjs';
-import { cardPlanAdminScript, cardPlanEditor, cardPlanImportFields, cardPlanLabels, cardPlanToolbar } from './card-plan-admin.mjs';
+import { cardPlanAdminScript, cardPlanEditor, cardPlanImportFields, cardPlanLabels, cardPlanToolbar, cardPoolStatsBar } from './card-plan-admin.mjs';
 
 const git = promisify(execFile);
 const clone = fileURLToPath(new URL('../../../.upstream/codexdaichong/', import.meta.url));
@@ -172,10 +172,13 @@ function adaptAdminPagination(source) {
         function renderSharedAdminPagination(container, stateKey, { page, pageSize, total, summaryExtra = '' }) {
             if (!container) return;
             const note = ['log', 'manual_hold', 'admin_login', 'ip_ban'].includes(stateKey)
-                ? '<p class="recharge-pagination-note">仅统计本次已加载的最近记录。</p>' : '';
-            const markup = note + window.IDPagination.render({
+                ? '<span class="recharge-pagination-note"> · 仅统计本次已加载的最近记录</span>' : '';
+            const rendered = window.IDPagination.render({
                 id: 'recharge-' + stateKey, page, pageSize, total, pageSizes: adminPageSizes, summaryExtra
             });
+            const markup = note
+                ? rendered.replace(/(<span class="pagination-count"[^>]*>[\\s\\S]*?)(<\\/span>\\s*<div class="pagination-controls")/, '$1' + note + '$2')
+                : rendered;
             // Three-second refreshes must not clear an in-progress jump or steal focus.
             if (paginationMarkup.get(container) === markup && container.firstElementChild) return;
             const previous = container.querySelector('[data-pagination]');
@@ -213,16 +216,17 @@ function adaptAdminPagination(source) {
   `);
   for (const [collection, key] of [
     ['cardPoolList', 'card_pool'], ['proxyPoolList', 'proxy_pool'],
-    ['regionAddressList', 'address'], ['activationManualHolds', 'manual_hold']
+    ['activationManualHolds', 'manual_hold']
   ]) {
     const bodyStart = {
       card_pool: "            const tbody = document.getElementById('card_pool_list_body');",
       proxy_pool: "            const summary = document.getElementById('proxy_pool_summary');\n            if (!tbody) return;",
-      address: "            const hint = document.getElementById('address_empty_hint');\n            if (!tbody) return;",
       manual_hold: "        function renderActivationManualHolds() {\n            const tbody = document.getElementById('activation_manual_hold_body');\n            if (!tbody) return;"
     }[key];
-    source = replaceOne(source, bodyStart,
-      `${bodyStart}\n            const pageRows = paginateAdminRows(tbody, '${key}', ${collection});`);
+    const extraLine = key === 'card_pool'
+      ? "\n            const filteredCardRows = typeof rechargeCardPlans !== 'undefined' && rechargeCardPlans.filterCards ? rechargeCardPlans.filterCards(cardPoolList) : cardPoolList;\n            const pageRows = paginateAdminRows(tbody, 'card_pool', filteredCardRows);"
+      : `\n            const pageRows = paginateAdminRows(tbody, '${key}', ${collection});`;
+    source = replaceOne(source, bodyStart, `${bodyStart}${extraLine}`);
     source = replaceOne(source, `tbody.innerHTML = ${collection}.map(`, 'tbody.innerHTML = pageRows.map(');
   }
   for (const [collection, key, field, bodyId, renderer, anchor] of [
@@ -1352,8 +1356,79 @@ function adaptAdminScript(source, routingScript) {
   );
   source = replaceOne(
     source,
-    '<tr><td colspan="10" style="text-align:center; color: var(--text-dim); padding: 40px 0;">暂无卡片，请使用批量导入添加</td></tr>',
-    '<tr><td colspan="12" style="text-align:center; color: var(--text-dim); padding: 40px 0;">暂无卡片，请使用批量导入添加</td></tr>'
+    `        function toggleCardPoolImportBox() {
+            const box = document.getElementById('card_pool_import_box');
+            box.classList.toggle('active');
+        }`,
+    `        let cardImportDrawerReturnFocus = null;
+        function handleCardImportDrawerKeydown(event) {
+            if (event.key !== 'Escape') return;
+            const box = document.getElementById('card_pool_import_box');
+            if (!box || !box.classList.contains('active')) return;
+            const openHelp = box.querySelector('details.title-help[open]');
+            if (openHelp) {
+                openHelp.open = false;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                return;
+            }
+            event.preventDefault();
+            closeCardPoolImportDrawer();
+        }
+        function openCardPoolImportDrawer(triggerEl) {
+            const box = document.getElementById('card_pool_import_box');
+            const backdrop = document.getElementById('card_pool_import_backdrop');
+            if (!box) return;
+            if (typeof closeCardReuseLimitsDrawer === 'function') closeCardReuseLimitsDrawer();
+            cardImportDrawerReturnFocus = triggerEl instanceof HTMLElement ? triggerEl : document.activeElement;
+            box.classList.add('active');
+            box.setAttribute('aria-hidden', 'false');
+            if (backdrop) backdrop.hidden = false;
+            document.addEventListener('keydown', handleCardImportDrawerKeydown, true);
+            lucide.createIcons();
+            window.idRechargeReport?.('resize');
+        }
+        function closeCardPoolImportDrawer() {
+            const box = document.getElementById('card_pool_import_box');
+            const backdrop = document.getElementById('card_pool_import_backdrop');
+            document.removeEventListener('keydown', handleCardImportDrawerKeydown, true);
+            if (box) {
+                for (const help of box.querySelectorAll('details[open]')) help.open = false;
+                box.classList.remove('active');
+                box.setAttribute('aria-hidden', 'true');
+            }
+            if (backdrop) backdrop.hidden = true;
+            if (cardImportDrawerReturnFocus && typeof cardImportDrawerReturnFocus.focus === 'function' && cardImportDrawerReturnFocus.isConnected) {
+                cardImportDrawerReturnFocus.focus();
+            }
+            cardImportDrawerReturnFocus = null;
+            window.idRechargeReport?.('resize');
+        }
+        function toggleCardPoolImportBox(triggerEl) {
+            const box = document.getElementById('card_pool_import_box');
+            if (!box) return;
+            if (box.classList.contains('active')) closeCardPoolImportDrawer();
+            else openCardPoolImportDrawer(triggerEl);
+        }`
+  );
+  source = replaceOne(
+    source,
+    `            if (cardPoolList.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; color: var(--text-dim); padding: 40px 0;">暂无卡片，请使用批量导入添加</td></tr>';
+                lucide.createIcons();
+                return;
+            }`,
+    `            if (filteredCardRows.length === 0) {
+                const emptyText = cardPoolList.length === 0
+                    ? '暂无卡片，请使用批量导入添加'
+                    : '当前「' + (rechargeCardPlans?.tabLabel?.() || '') + '」分类暂无银行卡';
+                tbody.innerHTML = '<tr><td colspan="12" style="text-align:center; color: var(--text-dim); padding: 40px 0;">' + escapeHtml(emptyText) + '</td></tr>';
+                paintRechargeCardTypes();
+                rechargeCardPlans.syncSelectAll(filteredCardRows);
+                rechargeCardPlans.paint();
+                lucide.createIcons();
+                return;
+            }`
   );
   source = replaceOne(
     source,
@@ -1373,22 +1448,485 @@ function adaptAdminScript(source, routingScript) {
     '<td style="text-align:center">${usageCount}</td>',
     '<td style="text-align:center">${rechargeCardPlans.usageCell(card)}</td>'
   );
-  source = replaceOne(
+  source = replaceSection(
     source,
-    "            return '<span class=\"status-badge status-success\">正常</span>';",
-    "            if (card.is_enabled === 0 || card.is_enabled === false || card.is_active === 0 || card.is_active === false) return '<span class=\"status-badge\" style=\"background:rgba(107,114,128,0.15);color:var(--text-dim);border:1px solid rgba(107,114,128,0.3);\">已关闭</span>';\n            if (rechargeCardPlans.isExhausted(card)) return '<span class=\"status-badge status-exhausted\">已用满</span>';\n            return '<span class=\"status-badge status-success\">正常</span>';"
+    '        function getCardStatusBadge(card) {',
+    '        function formatTimeShort(ts) {',
+    `        function getCardStatusBadge(card) {
+            const category = rechargeCardPlans.classifyCard(card);
+            if (category === 'retired') {
+                return '<span class="status-badge status-failed">已报废</span>';
+            }
+            if (category === 'exhausted') {
+                return '<span class="status-badge status-exhausted">已用满</span>';
+            }
+            if (category === 'disabled') {
+                return '<div class="card-status-cell"><span class="status-badge status-disabled">已关闭</span>' + renderCardToggleEnableButton(card) + '</div>';
+            }
+            const badge = rechargeCardPlans.isCardCooldown(card)
+                ? '<span class="status-badge status-warning">冷却中</span>'
+                : '<span class="status-badge status-success">可使用</span>';
+            return '<div class="card-status-cell">' + badge + renderCardToggleEnableButton(card) + '</div>';
+        }
+`
   );
   const deleteCardButton = '<button class="btn-delete" onclick="deleteCardPoolItem(${card.id})" title="删除">\n' +
     '                            <i data-lucide="trash-2"></i>\n                        </button>';
   source = replaceOne(
     source,
     deleteCardButton,
-    '<div class="table-action-group">${renderCardToggleEnableButton(card)}${renderRechargeCardTypeEdit(cardKey)}' + deleteCardButton + '</div>'
+    '<div class="table-action-group">${renderRechargeCardTypeEdit(cardKey)}' + deleteCardButton + '</div>'
   );
   source = replaceOne(
     source,
     "            }).join('');\n            lucide.createIcons();\n        }\n\n        function getCardStatusBadge(card)",
-    "            }).join('');\n            paintRechargeCardTypes();\n            rechargeCardPlans.paint();\n            lucide.createIcons();\n        }\n\n        function getCardStatusBadge(card)"
+    "            }).join('');\n            paintRechargeCardTypes();\n            rechargeCardPlans.syncSelectAll(filteredCardRows);\n            rechargeCardPlans.paint();\n            lucide.createIcons();\n        }\n\n        function getCardStatusBadge(card)"
+  );
+  source = replaceSection(
+    source,
+    '        async function loadAddressList(region) {',
+    '        function clearAddressFormErrors() {',
+    `        let addressActiveTab = 'all';
+        const selectedAddressIds = new Set();
+        let addressAutoReplenishState = { enabled: true, minUnused: 10, replenishCount: 20, supported: true };
+        let addressFormDrawerReturnFocus = null;
+        let addressBatchBusy = false;
+
+        function getFilteredAddressList() {
+            if (addressActiveTab === 'unused') return regionAddressList.filter((a) => Number(a.is_bound) !== 1);
+            if (addressActiveTab === 'used') return regionAddressList.filter((a) => Number(a.is_bound) === 1);
+            return regionAddressList;
+        }
+
+        function setAddressFilterTab(nextTab) {
+            if (!['all', 'unused', 'used'].includes(nextTab) || nextTab === addressActiveTab) return;
+            addressActiveTab = nextTab;
+            paginationState.address.page = 1;
+            renderAddressTable();
+        }
+
+        function paintAddressAutoReplenishState() {
+            const btn = document.getElementById('address_auto_replenish_btn');
+            const nowBtn = document.getElementById('address_replenish_now_btn');
+            if (btn) {
+                const enabled = addressAutoReplenishState.enabled !== false;
+                const minUnused = addressAutoReplenishState.minUnused || 10;
+                const replenishCount = addressAutoReplenishState.replenishCount || 20;
+                btn.setAttribute('aria-pressed', String(enabled));
+                btn.classList.toggle('is-active', enabled);
+                btn.disabled = addressBatchBusy || addressAutoReplenishState.supported === false;
+                btn.textContent = enabled
+                    ? '自动补池：开（<' + minUnused + ' 补 ' + replenishCount + '）'
+                    : '自动补池：已关闭';
+            }
+            if (nowBtn) {
+                const replenishCount = addressAutoReplenishState.replenishCount || 20;
+                nowBtn.disabled = addressBatchBusy;
+                nowBtn.textContent = '补齐 ' + replenishCount + ' 条';
+            }
+        }
+
+        async function loadAddressAutoReplenish() {
+            try {
+                const res = await authFetch('/api/admin/addresses/auto-replenish');
+                if (!res.ok) return;
+                const data = await res.json().catch(() => null);
+                if (data?.success) {
+                    addressAutoReplenishState = {
+                        enabled: data.enabled !== false,
+                        minUnused: Number(data.minUnused) || 10,
+                        replenishCount: Number(data.replenishCount) || 20,
+                        supported: data.supported !== false
+                    };
+                    paintAddressAutoReplenishState();
+                }
+            } catch { /* Offline or mock environments keep default display. */ }
+        }
+
+        async function toggleAddressAutoReplenish() {
+            if (addressBatchBusy) return;
+            const nextEnabled = !(addressAutoReplenishState.enabled !== false);
+            addressBatchBusy = true;
+            paintAddressAutoReplenishState();
+            try {
+                const res = await authFetch('/api/admin/addresses/auto-replenish', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        enabled: nextEnabled,
+                        minUnused: addressAutoReplenishState.minUnused || 10,
+                        replenishCount: addressAutoReplenishState.replenishCount || 20
+                    })
+                });
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data?.success) {
+                    throw new Error(data?.message || data?.error || '更新自动补池设置失败');
+                }
+                addressAutoReplenishState = {
+                    enabled: data.enabled !== false,
+                    minUnused: Number(data.minUnused) || 10,
+                    replenishCount: Number(data.replenishCount) || 20,
+                    supported: data.supported !== false
+                };
+                showMessage(nextEnabled ? '已开启免税地址自动补池（未使用不足 ' + addressAutoReplenishState.minUnused + ' 条时自动补 ' + addressAutoReplenishState.replenishCount + ' 条）' : '已关闭免税地址自动补池（结账池空仍会自动兜底生成）', 'success');
+                if (nextEnabled) {
+                    const unusedCount = regionAddressList.filter((a) => Number(a.is_bound) !== 1).length;
+                    if (unusedCount < addressAutoReplenishState.minUnused) {
+                        await triggerAddressReplenishNow(false);
+                    }
+                }
+            } catch (e) {
+                showMessage(e.message || '更新自动补池设置失败', 'error');
+            } finally {
+                addressBatchBusy = false;
+                paintAddressAutoReplenishState();
+            }
+        }
+
+        async function triggerAddressReplenishNow(showBusyToast = true) {
+            if (addressBatchBusy && showBusyToast) return;
+            const prevBusy = addressBatchBusy;
+            addressBatchBusy = true;
+            paintAddressAutoReplenishState();
+            try {
+                const count = addressAutoReplenishState.replenishCount || 20;
+                let res = await authFetch('/api/admin/addresses/auto-replenish/check', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ force: true })
+                });
+                let data = await res.json().catch(() => null);
+                if (!res.ok && res.status === 404) {
+                    res = await authFetch('/api/admin/addresses/generate-random-us', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ count })
+                    });
+                    data = await res.json().catch(() => null);
+                }
+                if (!res.ok || !data?.success) {
+                    throw new Error(data?.message || data?.error || '补充地址失败');
+                }
+                const added = Number(data.added ?? data.count ?? 0);
+                if (showBusyToast || added > 0) {
+                    showMessage(added > 0 ? '已自动补充 ' + added + ' 条美国免税地址' : '当前未使用地址已充足', 'success');
+                }
+                await loadAddressList('US');
+            } catch (e) {
+                if (showBusyToast) showMessage(e.message || '补充地址失败', 'error');
+            } finally {
+                addressBatchBusy = prevBusy;
+                paintAddressAutoReplenishState();
+            }
+        }
+
+        function paintAddressSummaryAndSelection(filteredRows) {
+            const allCount = regionAddressList.length;
+            const usedCount = regionAddressList.filter((a) => Number(a.is_bound) === 1).length;
+            const unusedCount = allCount - usedCount;
+            const existingIds = new Set(regionAddressList.map((a) => Number(a.id)));
+            for (const id of [...selectedAddressIds]) {
+                if (!existingIds.has(id)) selectedAddressIds.delete(id);
+            }
+            const counts = { all: allCount, unused: unusedCount, used: usedCount };
+            const tabs = document.getElementById('address_status_tabs');
+            if (tabs) {
+                for (const btn of tabs.querySelectorAll('[data-address-tab]')) {
+                    const key = btn.dataset.addressTab;
+                    const active = key === addressActiveTab;
+                    btn.classList.toggle('is-active', active);
+                    btn.setAttribute('aria-selected', String(active));
+                    const badge = btn.querySelector('[data-address-tab-count]');
+                    if (badge) badge.textContent = String(counts[key] ?? 0);
+                }
+            }
+            const clearUsedBtn = document.getElementById('address_clear_used_btn');
+            if (clearUsedBtn) {
+                clearUsedBtn.disabled = addressBatchBusy || usedCount === 0;
+                clearUsedBtn.textContent = usedCount > 0 ? '一键清空已使用 (' + usedCount + ')' : '一键清空已使用';
+            }
+            const clearUnusedBtn = document.getElementById('address_clear_unused_btn');
+            if (clearUnusedBtn) {
+                clearUnusedBtn.disabled = addressBatchBusy || unusedCount === 0;
+                clearUnusedBtn.textContent = unusedCount > 0 ? '清空未使用 (' + unusedCount + ')' : '清空未使用';
+            }
+            const batchDelBtn = document.getElementById('address_batch_delete_btn');
+            if (batchDelBtn) {
+                batchDelBtn.hidden = selectedAddressIds.size === 0;
+                batchDelBtn.disabled = addressBatchBusy || selectedAddressIds.size === 0;
+                batchDelBtn.textContent = '删除所选 ' + selectedAddressIds.size + ' 条';
+            }
+            const selectAll = document.getElementById('address_select_all');
+            if (selectAll) {
+                const list = Array.isArray(filteredRows) ? filteredRows : getFilteredAddressList();
+                const ids = list.map((a) => Number(a.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+                if (!ids.length) {
+                    selectAll.checked = false;
+                    selectAll.indeterminate = false;
+                    selectAll.disabled = true;
+                } else {
+                    selectAll.disabled = addressBatchBusy;
+                    const checked = ids.filter((id) => selectedAddressIds.has(id)).length;
+                    selectAll.checked = checked === ids.length;
+                    selectAll.indeterminate = checked > 0 && checked < ids.length;
+                }
+            }
+            paintAddressAutoReplenishState();
+        }
+
+        async function clearUsedAddresses() {
+            const usedCount = regionAddressList.filter((a) => Number(a.is_bound) === 1).length;
+            if (usedCount === 0) {
+                showMessage('当前没有可清空的已使用地址', 'warning');
+                return;
+            }
+            const ok = await showAdminConfirm(
+                '将一键清空 ' + usedCount + ' 条已使用（已绑定）地址，未使用地址会保留。历史卡池记录不受影响，继续？',
+                '一键清空已使用地址'
+            );
+            if (!ok) return;
+            addressBatchBusy = true;
+            paintAddressSummaryAndSelection();
+            try {
+                const res = await authFetch('/api/admin/addresses/batch-delete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ scope: 'bound', region: 'US' })
+                });
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data?.success) {
+                    throw new Error(data?.message || data?.error || '清空已使用地址失败');
+                }
+                showMessage('已清空 ' + (data.deleted || 0) + ' 条已使用地址', 'success');
+                await loadAddressList('US');
+            } catch (e) {
+                showMessage(e.message || '清空已使用地址失败', 'error');
+            } finally {
+                addressBatchBusy = false;
+                paintAddressSummaryAndSelection();
+            }
+        }
+
+        async function batchDeleteSelectedAddresses() {
+            const ids = [...selectedAddressIds];
+            if (!ids.length) return;
+            if (ids.length > 500) {
+                showMessage('单次最多批量删除 500 条地址，请分批勾选。', 'error');
+                return;
+            }
+            const ok = await showAdminConfirm(
+                '确定批量删除所选的 ' + ids.length + ' 条免税地址吗？删除后不可恢复。',
+                '批量删除免税地址'
+            );
+            if (!ok) return;
+            addressBatchBusy = true;
+            paintAddressSummaryAndSelection();
+            try {
+                const res = await authFetch('/api/admin/addresses/batch-delete', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ids, region: 'US' })
+                });
+                const data = await res.json().catch(() => null);
+                if (!res.ok || !data?.success) {
+                    throw new Error(data?.message || data?.error || '批量删除地址失败');
+                }
+                for (const id of ids) selectedAddressIds.delete(id);
+                showMessage('已删除 ' + (data.deleted || 0) + ' 条免税地址', 'success');
+                await loadAddressList('US');
+            } catch (e) {
+                showMessage(e.message || '批量删除地址失败', 'error');
+            } finally {
+                addressBatchBusy = false;
+                paintAddressSummaryAndSelection();
+            }
+        }
+
+        function handleAddressDrawerKeydown(event) {
+            if (event.key !== 'Escape') return;
+            const box = document.getElementById('address_form_box');
+            if (!box || !box.classList.contains('active')) return;
+            event.preventDefault();
+            hideAddressForm();
+        }
+
+        async function loadAddressList(region) {
+            try {
+                const res = await authFetch('/api/admin/addresses?region=' + encodeURIComponent(region));
+                const data = await res.json();
+                if (data.success) {
+                    regionAddressList = data.addresses || [];
+                } else {
+                    regionAddressList = [];
+                }
+            } catch (e) {
+                regionAddressList = [];
+            }
+            renderAddressTable();
+            void loadAddressAutoReplenish();
+        }
+
+        function renderAddressTable() {
+            const tbody = document.getElementById('address_list_body');
+            const hint = document.getElementById('address_empty_hint');
+            if (!tbody) return;
+            const filteredAddressRows = getFilteredAddressList();
+            const pageRows = paginateAdminRows(tbody, 'address', filteredAddressRows);
+            paintAddressSummaryAndSelection(filteredAddressRows);
+            if (filteredAddressRows.length === 0) {
+                tbody.innerHTML = '';
+                if (hint) {
+                    hint.textContent = regionAddressList.length === 0
+                        ? '地址池为空，请点击「批量生成」或「手动新增」（结账时系统也会自动即时兜底生成）。'
+                        : '当前「' + (addressActiveTab === 'used' ? '已使用' : '未使用') + '」分类暂无免税地址。';
+                    hint.style.display = 'block';
+                }
+                lucide.createIcons();
+                return;
+            }
+            if (hint) hint.style.display = 'none';
+            tbody.innerHTML = pageRows.map((addr) => {
+                const id = Number(addr.id);
+                const isBound = Number(addr.is_bound) === 1;
+                const checked = selectedAddressIds.has(id) ? ' checked' : '';
+                const usedMetaParts = [];
+                if (addr.bound_card_id) usedMetaParts.push('卡 #' + escapeHtml(String(addr.bound_card_id)));
+                if (addr.bound_at) usedMetaParts.push(escapeHtml(formatTimeShort(addr.bound_at)));
+                const usedMeta = isBound && usedMetaParts.length
+                    ? '<div class="address-used-meta">' + usedMetaParts.join(' · ') + '</div>' : '';
+                const statusBadge = isBound
+                    ? '<div class="address-status-cell"><span class="status-badge status-used">已使用</span>' + usedMeta + '</div>'
+                    : '<span class="status-badge status-success">未使用</span>';
+                const editBtn = isBound
+                    ? '<button class="btn-delete" disabled style="opacity:0.4;cursor:not-allowed;" title="已使用地址不可编辑"><i data-lucide="pencil"></i></button>'
+                    : '<button class="btn-delete" style="background: rgba(37, 99, 235, 0.1); color: var(--primary); border-color: #bfdbfe;" onclick="editAddress(' + id + ')" title="编辑"><i data-lucide="pencil"></i></button>';
+                const deleteBtn = '<button class="btn-delete" onclick="deleteAddress(' + id + ')" title="' + (isBound ? '删除归档此已使用地址' : '删除') + '"><i data-lucide="trash-2"></i></button>';
+                return '<tr>' +
+                    '<td><label class="address-row-select"><input type="checkbox" data-address-select value="' + id + '"' + checked + ' aria-label="选择地址 ' + escapeHtml(addr.line1) + '"><span>' + escapeHtml(addr.line1) + '</span></label></td>' +
+                    '<td>' + escapeHtml(addr.city) + '</td>' +
+                    '<td>' + escapeHtml(addr.state) + '</td>' +
+                    '<td>' + escapeHtml(addr.postal_code) + '</td>' +
+                    '<td>' + escapeHtml(addr.country) + '</td>' +
+                    '<td style="text-align:center">' + statusBadge + '</td>' +
+                    '<td style="text-align:center"><div style="display: flex; justify-content: center; gap: 8px;">' + editBtn + deleteBtn + '</div></td>' +
+                '</tr>';
+            }).join('');
+            lucide.createIcons();
+        }
+
+        document.getElementById('address_status_tabs')?.addEventListener('click', (event) => {
+            const btn = event.target.closest('[data-address-tab]');
+            if (btn) setAddressFilterTab(btn.dataset.addressTab);
+        });
+        document.getElementById('address_list_body')?.addEventListener('change', (event) => {
+            if (!event.target.matches('[data-address-select]')) return;
+            const id = Number(event.target.value);
+            if (!Number.isSafeInteger(id) || id <= 0) return;
+            if (event.target.checked) {
+                if (selectedAddressIds.size >= 500) {
+                    event.target.checked = false;
+                    showMessage('单次最多选择 500 条地址。', 'warning');
+                    return;
+                }
+                selectedAddressIds.add(id);
+            } else {
+                selectedAddressIds.delete(id);
+            }
+            paintAddressSummaryAndSelection();
+        });
+        document.getElementById('address_select_all')?.addEventListener('change', (event) => {
+            const filtered = getFilteredAddressList();
+            const ids = filtered.map((a) => Number(a.id)).filter((id) => Number.isSafeInteger(id) && id > 0);
+            if (event.target.checked) {
+                let overflow = false;
+                for (const id of ids) {
+                    if (!selectedAddressIds.has(id) && selectedAddressIds.size >= 500) { overflow = true; break; }
+                    selectedAddressIds.add(id);
+                }
+                if (overflow) showMessage('单次最多选择 500 条地址。', 'warning');
+            } else {
+                for (const id of ids) selectedAddressIds.delete(id);
+            }
+            for (const input of document.querySelectorAll('#address_list_body [data-address-select]')) {
+                input.checked = selectedAddressIds.has(Number(input.value));
+            }
+            paintAddressSummaryAndSelection(filtered);
+        });
+
+        function showAddressForm(addr, triggerEl) {
+            const box = document.getElementById('address_form_box');
+            const backdrop = document.getElementById('address_form_backdrop');
+            const title = document.getElementById('address_form_title');
+            const submitLabel = document.getElementById('address_form_submit_label');
+            const editId = document.getElementById('address_edit_id');
+            addressFormDrawerReturnFocus = triggerEl instanceof HTMLElement ? triggerEl : document.activeElement;
+            if (box) {
+                box.classList.add('active');
+                box.setAttribute('aria-hidden', 'false');
+            }
+            if (backdrop) backdrop.hidden = false;
+            document.addEventListener('keydown', handleAddressDrawerKeydown, true);
+            clearAddressFormErrors();
+            if (addr) {
+                if (title) title.textContent = '编辑地址模板';
+                if (submitLabel) submitLabel.textContent = '更新';
+                if (editId) editId.value = String(addr.id);
+                document.getElementById('addr_line1').value = addr.line1 || '';
+                document.getElementById('addr_city').value = addr.city || '';
+                document.getElementById('addr_state').value = normalizeUsStateInput(addr.state || '');
+                document.getElementById('addr_postal_code').value = addr.postal_code || '';
+                document.getElementById('addr_country').value = addr.country || '';
+            } else {
+                if (title) title.textContent = '新增地址模板';
+                if (submitLabel) submitLabel.textContent = '保存';
+                if (editId) editId.value = '';
+                document.getElementById('addr_line1').value = '';
+                document.getElementById('addr_city').value = '';
+                document.getElementById('addr_state').value = '';
+                document.getElementById('addr_postal_code').value = '';
+                document.getElementById('addr_country').value = 'US';
+            }
+            lucide.createIcons();
+            window.idRechargeReport?.('resize');
+        }
+
+        function hideAddressForm() {
+            const box = document.getElementById('address_form_box');
+            const backdrop = document.getElementById('address_form_backdrop');
+            document.removeEventListener('keydown', handleAddressDrawerKeydown, true);
+            if (box) {
+                box.classList.remove('active');
+                box.setAttribute('aria-hidden', 'true');
+            }
+            if (backdrop) backdrop.hidden = true;
+            clearAddressFormErrors();
+            if (addressFormDrawerReturnFocus && typeof addressFormDrawerReturnFocus.focus === 'function' && addressFormDrawerReturnFocus.isConnected) {
+                addressFormDrawerReturnFocus.focus();
+            }
+            addressFormDrawerReturnFocus = null;
+            window.idRechargeReport?.('resize');
+        }
+`
+  );
+  source = replaceOne(
+    source,
+    "showMessage('已绑定地址不可编辑', 'warning');",
+    "showMessage('已使用地址不可编辑，如需清理可直接删除', 'warning');"
+  );
+  source = replaceOne(
+    source,
+    "showMessage('没有可清空的未绑定地址', 'warning');",
+    "showMessage('没有可清空的未使用地址', 'warning');"
+  );
+  source = replaceOne(
+    source,
+    "`将清空 ${unboundCount} 条未绑定地址（从未支付成功使用过的），已绑定的会保留。继续？`,\n                '清空未绑定地址'",
+    "`将清空 ${unboundCount} 条未使用地址，已使用地址会保留。继续？`,\n                '清空未使用地址'"
+  );
+  source = replaceOne(
+    source,
+    "showMessage(`已清空 ${data.count} 条未绑定地址`, 'success');",
+    "showMessage(`已清空 ${data.count} 条未使用地址`, 'success');"
   );
   for (const [anchor, replacement] of [
     [
@@ -1439,6 +1977,7 @@ function adaptAdminScript(source, routingScript) {
             request: (url, options) => authFetch('${prefix}' + url, options),
             loadCards: () => loadCardPoolList(),
             onImportChange: () => paintRechargeCardTypes(),
+            onFilterChange: () => { paginationState.card_pool.page = 1; renderCardPoolTable(); },
             notify: (message, kind) => showMessage(message, kind),
             confirm: (message, title) => showAdminConfirm(message, title)
         });
@@ -1452,10 +1991,9 @@ function adaptAdminScript(source, routingScript) {
         }
         function renderCardToggleEnableButton(card) {
             const isEnabled = !(card.is_enabled === 0 || card.is_enabled === false || card.is_active === 0 || card.is_active === false);
-            return '<button type="button" class="btn btn-secondary card-toggle-enable-btn" data-toggle-card-id="' + card.id +
-                '" data-toggle-target="' + (isEnabled ? 0 : 1) + '" title="' + (isEnabled ? '点击关闭此卡（暂停调用）' : '点击开启此卡（允许调用）') +
-                '" style="padding: 2px 7px; font-size: 12px; margin-right: 4px; color: ' + (isEnabled ? 'var(--success,#10b981)' : 'var(--text-dim,#6b7280)') + ';">' +
-                (isEnabled ? '开启中' : '已关闭') + '</button>';
+            return '<button type="button" class="card-status-toggle-btn' + (isEnabled ? ' is-on' : ' is-off') + '" data-toggle-card-id="' + card.id +
+                '" data-toggle-target="' + (isEnabled ? 0 : 1) + '" title="' + (isEnabled ? '点击关闭此卡（暂停调用）' : '点击开启此卡（允许调用）') + '">' +
+                (isEnabled ? '关闭' : '开启') + '</button>';
         }
         async function toggleCardEnabled(cardId, isEnabled) {
             try {
@@ -3014,6 +3552,20 @@ function adaptHtml(source, kind, renewalScript) {
     );
     source = replaceOne(
       source,
+      '<div id="card_pool_import_box" class="import-box">\n' +
+        '                    <div class="import-box-header">\n' +
+        '                        <div class="import-box-title">批量导入银行卡</div>\n' +
+        '                    </div>',
+      '<div id="card_pool_import_backdrop" class="card-reuse-drawer-backdrop" hidden onclick="closeCardPoolImportDrawer()"></div>\n' +
+        '                <div id="card_pool_import_box" class="import-box card-import-drawer" role="dialog" aria-modal="true" aria-labelledby="card_pool_import_title" aria-hidden="true">\n' +
+        '                    <div class="import-box-header">\n' +
+        '                        <div class="import-box-title" id="card_pool_import_title">批量导入银行卡</div>\n' +
+        '                        <button type="button" class="card-reuse-drawer-close" id="card_pool_import_close" aria-label="关闭批量导入" onclick="closeCardPoolImportDrawer()"><i data-lucide="x"></i></button>\n' +
+        '                    </div>\n' +
+        '                    <div class="card-import-drawer-body">'
+    );
+    source = replaceOne(
+      source,
       '<div class="import-box-tip">\n                        每行一条，格式：<code>卡号|有效期|CVC|持卡人</code>（持卡人可选）。',
       '<div class="import-box-tip" id="card_pool_import_hint">\n' +
         '                        每行一张卡，按 <code>卡号 有效期 CVC 持卡人</code> 的顺序用空格分隔。持卡人可选，也兼容竖线分隔。'
@@ -3037,7 +3589,93 @@ function adaptHtml(source, kind, renewalScript) {
       'id="card_pool_import_btn" class="btn btn-success" disabled');
     source = replaceOne(source, '<p id="card_pool_import_result" style=',
       '<p id="card_pool_import_result" role="status" style=');
+    source = replaceOne(
+      source,
+      '                    <div class="import-actions">\n' +
+        '                        <button id="card_pool_import_btn" class="btn btn-success" disabled onclick="importCardPool()">',
+      '                    </div>\n' +
+        '                    <div class="import-actions card-import-drawer-foot">\n' +
+        '                        <button type="button" class="btn btn-secondary" onclick="closeCardPoolImportDrawer()">取消</button>\n' +
+        '                        <button id="card_pool_import_btn" class="btn btn-success" disabled onclick="importCardPool()">'
+    );
     source = replaceOne(source, '<h2 class="panel-title">银行卡列表</h2>', cardPlanToolbar);
+    source = replaceOne(
+      source,
+      '<div style="display:flex; gap:8px; flex-wrap:wrap;">\n' +
+        '                        <button type="button" class="btn btn-primary" id="btn_generate_us_addresses" onclick="generateRandomUsAddresses()">\n' +
+        '                            <i data-lucide="shuffle"></i>\n' +
+        '                            批量生成（10 条）\n' +
+        '                        </button>\n' +
+        '                        <button type="button" class="btn btn-secondary" onclick="clearUnboundAddresses()" title="删除所有从未支付成功绑定过的地址">\n' +
+        '                            <i data-lucide="eraser"></i>\n' +
+        '                            清空未绑定\n' +
+        '                        </button>\n' +
+        '                        <button class="btn btn-success" onclick="showAddressForm()">\n' +
+        '                            <i data-lucide="plus"></i>\n' +
+        '                            手动新增\n' +
+        '                        </button>\n' +
+        '                    </div>',
+      '<div class="address-pool-header-actions">\n' +
+        '                        <button type="button" class="btn btn-primary" id="btn_generate_us_addresses" onclick="generateRandomUsAddresses()">\n' +
+        '                            <i data-lucide="shuffle"></i>\n' +
+        '                            批量生成（10 条）\n' +
+        '                        </button>\n' +
+        '                        <button type="button" class="btn btn-danger" id="address_batch_delete_btn" hidden onclick="batchDeleteSelectedAddresses()">删除所选</button>\n' +
+        '                        <button type="button" class="btn btn-secondary" id="address_clear_used_btn" onclick="clearUsedAddresses()" title="一键删除所有已使用（已绑定）的地址" disabled>一键清空已使用</button>\n' +
+        '                        <button type="button" class="btn btn-secondary" id="address_clear_unused_btn" onclick="clearUnboundAddresses()" title="清空所有未使用的地址">清空未使用</button>\n' +
+        '                        <button type="button" class="btn btn-success" onclick="showAddressForm(null, this)">\n' +
+        '                            <i data-lucide="plus"></i>\n' +
+        '                            手动新增\n' +
+        '                        </button>\n' +
+        '                    </div>'
+    );
+    source = replaceOne(
+      source,
+      '支付结账时优先从地址池随机选取；池为空则系统自动即时生成。持卡人姓名由前台自动化随机生成，无需在此配置。',
+      '地址在成功扣款后自动标记为「已使用」且不再重复选取；系统默认开启自动补池（未使用不足 10 条时自动补 20 条），即使池空结账也会即时自动生成，不会因缺地址导致充值失败。持卡人姓名由系统自动生成。'
+    );
+    source = replaceOne(
+      source,
+      '<!-- 地址表单（新增/编辑） -->\n                <div id="address_form_box" class="import-box" style="margin-bottom: 16px;">\n' +
+        '                    <div class="import-box-header">\n' +
+        '                        <div class="import-box-title" id="address_form_title">新增地址模板</div>\n' +
+        '                        <button type="button" class="btn-delete" onclick="hideAddressForm()">\n' +
+        '                            <i data-lucide="x"></i>\n' +
+        '                        </button>\n' +
+        '                    </div>',
+      '<div class="address-status-bar" id="address_status_bar">\n' +
+        '                    <div class="card-pool-status-tabs" id="address_status_tabs" role="tablist" aria-label="免税地址状态分类">\n' +
+        '                        <button type="button" class="card-pool-status-tab is-active" role="tab" aria-selected="true" data-address-tab="all">全部 <span class="tab-count" data-address-tab-count="all">0</span></button>\n' +
+        '                        <button type="button" class="card-pool-status-tab" role="tab" aria-selected="false" data-address-tab="unused">未使用 <span class="tab-count" data-address-tab-count="unused">0</span></button>\n' +
+        '                        <button type="button" class="card-pool-status-tab" role="tab" aria-selected="false" data-address-tab="used">已使用 <span class="tab-count" data-address-tab-count="used">0</span></button>\n' +
+        '                    </div>\n' +
+        '                    <div class="address-auto-replenish-wrap" id="address_auto_replenish_wrap">\n' +
+        '                        <label class="card-plan-select-all" title="全选当前筛选地址"><input type="checkbox" id="address_select_all" aria-label="全选当前列表免税地址"><span>全选</span></label>\n' +
+        '                        <button type="button" class="btn btn-secondary address-auto-btn is-active" id="address_auto_replenish_btn" aria-pressed="true" onclick="toggleAddressAutoReplenish()">自动补池：开（&lt;10 补 20）</button>\n' +
+        '                        <button type="button" class="btn btn-secondary address-replenish-now-btn" id="address_replenish_now_btn" onclick="triggerAddressReplenishNow()">补齐 20 条</button>\n' +
+        '                    </div>\n' +
+        '                </div>\n' +
+        '                <div id="address_form_backdrop" class="card-reuse-drawer-backdrop" hidden onclick="hideAddressForm()"></div>\n' +
+        '                <!-- 地址表单（新增/编辑） -->\n' +
+        '                <div id="address_form_box" class="import-box card-import-drawer address-form-drawer" role="dialog" aria-modal="true" aria-labelledby="address_form_title" aria-hidden="true">\n' +
+        '                    <div class="import-box-header">\n' +
+        '                        <div class="import-box-title" id="address_form_title">新增地址模板</div>\n' +
+        '                        <button type="button" class="card-reuse-drawer-close" aria-label="关闭地址表单" onclick="hideAddressForm()">\n' +
+        '                            <i data-lucide="x"></i>\n' +
+        '                        </button>\n' +
+        '                    </div>\n' +
+        '                    <div class="card-import-drawer-body">'
+    );
+    source = replaceOne(
+      source,
+      '                    <div class="import-actions" style="margin-top: 14px;">\n' +
+        '                        <button class="btn btn-success" onclick="hideAddressForm()">取消</button>\n' +
+        '                        <button class="btn btn-primary" onclick="submitAddressForm()">',
+      '                    </div>\n' +
+        '                    <div class="import-actions card-import-drawer-foot">\n' +
+        '                        <button type="button" class="btn btn-secondary" onclick="hideAddressForm()">取消</button>\n' +
+        '                        <button type="button" class="btn btn-primary" onclick="submitAddressForm()">'
+    );
     source = replaceOne(source, '<div id="cdk_import_box" class="import-box">', `
                 <div class="cdk-tools">
                     <div class="table-toolbar-filters" role="group" aria-label="激活码查询">
@@ -3065,7 +3703,7 @@ function adaptHtml(source, kind, renewalScript) {
     source = replaceOne(
       source,
       '<div class="table-container">\n                    <table class="admin-action-table card-pool-table">',
-      '<div class="card-pool-type-feedback">' +
+      cardPoolStatsBar + '\n                <div class="card-pool-type-feedback">' +
         '<span id="card_pool_type_status" role="status"></span>' +
         '<button type="button" id="card_pool_type_retry" class="btn btn-secondary" hidden>重试读取类型</button>' +
         '</div>\n' + cardPlanEditor +

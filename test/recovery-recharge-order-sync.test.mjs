@@ -61,7 +61,11 @@ async function fixture(t, imported) {
   const base = join(root, 'backups');
   await mkdir(base, { recursive: true, mode: 0o700 });
   const directory = await mkdtemp(join(base, '.recharge-recovery-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  let recovered;
+  t.after(async () => {
+    try { recovered?.close(); } catch {}
+    await rm(directory, { recursive: true, force: true });
+  });
   const source = join(directory, 'synthetic.sqlite');
   const original = createLocalBusinessStore(source);
   const remote = upstream();
@@ -77,8 +81,7 @@ async function fixture(t, imported) {
   await createSnapshot({ source, output: join(directory, 'snapshot') });
   await restoreSnapshot({ input: join(directory, 'snapshot'), key: source + '.key',
     output: join(directory, 'restored'), exercise: true });
-  const recovered = createLocalBusinessStore(join(directory, 'restored/local-business.sqlite'));
-  t.after(() => recovered.close());
+  recovered = createLocalBusinessStore(join(directory, 'restored/local-business.sqlite'));
   const sync = createRechargeOrderSync({ store: recovered, client: remote.client,
     // Recovery can occur much later; retain the original admission boundary.
     clock: () => completed + 40 * 24 * 60 * 60_000 });
@@ -87,7 +90,7 @@ async function fixture(t, imported) {
 }
 
 for (const imported of [false, true]) test(
-  `恢复${imported ? '已入单' : '尚未入单'}快照后重放成功任务，仅保留一单且不把预估账单当实扣`, async t => {
+  `恢复${imported ? '已入单' : '尚未入单'}快照后重放成功任务，仅保留一单并幂等保留账单实扣证据`, async t => {
     const { recovered, sync, remote } = await fixture(t, imported);
     let acknowledgements = 0;
     for (let index = 0; index < 3; index++) await deliver(sync, async () => { acknowledgements++; });
@@ -95,15 +98,16 @@ for (const imported of [false, true]) test(
     assert.equal(orders.length, 1);
     assert.equal(orders[0].taskId, job);
     assert.equal(orders[0].entitlementStatus, 'active');
-    assert.equal(orders[0].paidConfirmed, false);
-    assert.equal(orders[0].paidAmount, '');
+    assert.equal(orders[0].paidConfirmed, true);
+    assert.equal(orders[0].paidAmount, '999');
+    assert.equal(orders[0].paidCurrency, 'PHP');
     assert.equal(orders[0].receiptConfirmed, false);
-    assert.equal(orders[0].financialEvidence.length, 0);
+    assert.equal(orders[0].financialEvidence.length, 1);
     assert.equal(acknowledgements, 3);
     const rows = recovered.featureDocument('order-sync').data.rows;
     assert.equal(rows.length, 1);
     assert.equal(rows[0].orderNo, orders[0].orderNo);
-    assert.ok(rows[0].needs.includes('实扣金额待核对'));
+    assert.deepEqual(rows[0].needs, []);
     assert.ok(remote.reads.every(path => /^\/api\/admin\/(task-logs\/|cards$|billing\?|sessions\?.+&search=)/.test(path)));
   });
 
