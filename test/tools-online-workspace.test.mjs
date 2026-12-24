@@ -398,3 +398,56 @@ test('HTTPS tools require the configured host and keep the deployed Microsoft ca
     assert.equal((await call(handler, path)).status, expected, path);
   }
 });
+
+test('local Microsoft OAuth accepts 127.0.0.1 start/finish with localhost callback on the same port', async (t) => {
+  const store = createLocalBusinessStore(':memory:');
+  t.after(() => store.close());
+  const owner = { id: 'fixture-owner', role: 'admin', name: '测试' };
+  let oauth;
+  const server = createServer((req, res) => {
+    const op = req.url.split('?')[0].slice(microsoftMailboxPrefix.length);
+    void oauth.handle(req, res, op, owner);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const port = server.address().port;
+  const appOrigin = 'http://127.0.0.1:' + port;
+  const localhostCallback = 'http://localhost:' + port + microsoftMailboxPrefix + 'callback';
+  oauth = createMicrosoftMailbox({
+    store,
+    config: { clientId: randomUUID(), clientSecret: 'synthetic-client-secret', redirectUri: localhostCallback },
+    fetchImpl: async (_target, options) => {
+      assert.equal(options.body.get('redirect_uri'), localhostCallback);
+      return Response.json({ access_token: 'synthetic-access-token', refresh_token: 'synthetic-refresh-token' });
+    },
+    readImap: async () => []
+  });
+  const start = await fetch(appOrigin + microsoftMailboxPrefix + 'start', {
+    method: 'POST',
+    headers: { Origin: appOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'local@example.test', version: 0, validDays: 7 })
+  });
+  assert.equal(start.status, 200);
+  const { authorizationId, authorizationUrl } = await start.json();
+  assert.equal(new URL(authorizationUrl).searchParams.get('redirect_uri'), localhostCallback);
+  // Callback still requires exact callback host (localhost), rejecting 127.0.0.1 mismatch
+  const wrongHostCb = await fetch(appOrigin + microsoftMailboxPrefix + 'callback?state=' + authorizationId + '&code=synthetic-code');
+  assert.equal(wrongHostCb.status, 400);
+  const rightHostCb = await new Promise((resolve, reject) => {
+    const req = request({
+      hostname: '127.0.0.1', port, method: 'GET',
+      path: microsoftMailboxPrefix + 'callback?state=' + authorizationId + '&code=synthetic-code',
+      headers: { host: 'localhost:' + port }
+    }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(rightHostCb, 200);
+  const finish = await fetch(appOrigin + microsoftMailboxPrefix + 'finish', {
+    method: 'POST',
+    headers: { Origin: appOrigin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ authorizationId })
+  });
+  assert.equal(finish.status, 200);
+});
