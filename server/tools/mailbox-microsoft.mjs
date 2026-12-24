@@ -56,6 +56,18 @@ export function createMicrosoftMailbox({
         typeof config.clientId !== 'string' || !/^[a-f\d-]{36}$/i.test(config.clientId) || !tokenValid(config.clientSecret))
       throw new Error('Microsoft 邮箱授权配置无效');
   }
+  const loopbackHosts = new Set(['127.0.0.1', 'localhost']);
+  function matchesCallbackOrigin(origin) {
+    if (!callback || !origin) return false;
+    if (origin === callback.origin) return true;
+    if (publicUrl) return false;
+    const reqUrl = URL.parse(origin);
+    return Boolean(
+      reqUrl && reqUrl.protocol === 'http:' && callback.protocol === 'http:' &&
+      loopbackHosts.has(reqUrl.hostname) && loopbackHosts.has(callback.hostname) &&
+      reqUrl.port && reqUrl.port === callback.port
+    );
+  }
   const states = new Map();
 
   async function exchange(params, previousRefreshToken) {
@@ -136,7 +148,7 @@ export function createMicrosoftMailbox({
         state.verifier = null;
       }
     }
-    if (!config || origin !== callback.origin)
+    if (!config || !matchesCallbackOrigin(origin))
       return json(res, 503, { error: '独立新版尚未配置当前地址的 Microsoft 邮箱授权' });
     if (req.method !== 'POST' || !['start', 'finish'].includes(operation))
       return json(res, 405, { error: '没有此授权操作' });
