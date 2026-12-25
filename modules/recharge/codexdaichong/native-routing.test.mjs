@@ -7,7 +7,7 @@ import { createNativeRechargeRouting, DEFAULT_PLAN_ROUTES, parseExitTrace,
 import { normalizeRechargeProxyInput } from './proxy-input.mjs';
 
 function fixture({ rows = [], countries = ['PH'], onProbe, onVerify, onUsage, onPolicy, onObservation,
-  measure, now, failures = [], types = [], seedStats = [], stickyVerification = false } = {}) {
+  measure, throughputProbe, now, failures = [], types = [], seedStats = [], stickyVerification = false } = {}) {
   let version = 1;
   let plans = { ...DEFAULT_PLAN_ROUTES };
   const audit = [];
@@ -125,6 +125,7 @@ function fixture({ rows = [], countries = ['PH'], onProbe, onVerify, onUsage, on
   // Injected probes sit behind no real gateway, so stickiness cannot be observed
   // by default; the sticky cases below opt in explicitly.
   const routing = createNativeRechargeRouting({ store, now, chooseOrder: rows => rows, stickyVerification,
+    ...(throughputProbe !== undefined && { throughputProbe }),
     onWarning(message) { warnings.push(message); fail('warning'); },
     onStart(message) { starts.push(message); fail('start-log'); },
     substituteSession(raw) {
@@ -996,4 +997,100 @@ test('direct mode skips non-empty proxy pool, checks local exit country, and per
   localCountry = 'PH';
   await f.routing.savePolicy({ version: 3, plans: DEFAULT_PLAN_ROUTES, mode: 'pool' }, 'admin');
   await assert.rejects(f.routing.verifiedStart(route, () => assert.fail('must not launch'))({}), /线路模式已切换/);
+});
+
+test('throughput verification demotes low-latency throttled lines, includes diverse proxy types, and reuses sessions', async () => {
+  const rows = Array.from({ length: 8 }, (_, index) => proxy(index + 1, 1, 'PH'));
+  const types = [
+    ...Array.from({ length: 7 }, (_, index) => [index + 1, 'mobile']),
+    [8, 'dynamic_residential']
+  ];
+  const traceUrlById = new Map();
+  const throughputUrlById = new Map();
+  const f = fixture({
+    rows,
+    types,
+    measure(url) {
+      const id = Number(new URL(url).port) - 1000;
+      traceUrlById.set(id, url);
+      return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: id * 100, endpoint: 'chatgpt', http: 'http/2' };
+    },
+    async throughputProbe(url) {
+      const id = Number(new URL(url).port) - 1000;
+      throughputUrlById.set(id, url);
+      if (id === 1) return { ok: false, challenged: false, timedOut: true, bytes: 42000, elapsedMs: 5000, speedKbps: 19 };
+      if (id === 8) return { ok: true, challenged: false, timedOut: false, bytes: 196608, elapsedMs: 850, speedKbps: 1050 };
+      return { ok: true, challenged: false, timedOut: false, bytes: 196608, elapsedMs: 1400 + id * 100, speedKbps: 350 };
+    }
+  });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 8, 'diverse dynamic_residential candidate #8 beats slower mobile candidates');
+  assert.equal(route.throughputMs, 850);
+  assert.equal(route.throughputKbps, 1050);
+  assert.equal(throughputUrlById.get(8), traceUrlById.get(8), 'throughput probe reuses exact trace-resolved session');
+  assert.equal(throughputUrlById.get(1), traceUrlById.get(1));
+  assert.equal(f.substitutions(), 8, 'sessions are substituted once, never regenerated');
+  assert.match(f.routing.describe(route), /page_ms=850 speed_kbps=1050/);
+  await setImmediate();
+  assert.equal(f.stats.get(1)?.failCode, 'slow_throughput');
+  assert.ok(f.warnings.some(msg => /线路 1 ChatGPT 页面吞吐不达标/.test(msg)));
+  const launched = [];
+  await f.routing.verifiedStart(route, env => { launched.push(env.PROXY); })({});
+  assert.deepEqual(launched, [traceUrlById.get(8)]);
+  assert.ok(f.starts.some(msg => /page_ms=850 speed_kbps=1050/.test(msg)));
+});
+
+test('throughput verification runs batch 2 when batch 1 stalls and fails safe on CF challenge', async () => {
+  const rows = Array.from({ length: 8 }, (_, index) => proxy(index + 1, 1, 'PH'));
+  const probedIds = [];
+  const f = fixture({
+    rows,
+    measure(url) {
+      const id = Number(new URL(url).port) - 1000;
+      return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: id * 50, endpoint: 'chatgpt', http: 'http/2' };
+    },
+    async throughputProbe(url) {
+      const id = Number(new URL(url).port) - 1000;
+      probedIds.push(id);
+      if (id <= 6) return { ok: false, challenged: false, timedOut: true, bytes: 30000, elapsedMs: 5000, speedKbps: 15 };
+      return { ok: true, challenged: false, timedOut: false, bytes: 196608, elapsedMs: 1100, speedKbps: 720 };
+    }
+  });
+  const route = await f.routing.resolve('plus');
+  assert.equal(route.proxyId, 7, 'batch 2 finds fast candidate #7 after all 6 batch-1 lines stall');
+  assert.equal(probedIds.length, 8);
+
+  // If all lines are challenged (403) vs stalled, challenged lines stay ahead of stalled lines without throwing.
+  const f2 = fixture({
+    rows: [proxy(1, 1, 'PH'), proxy(2, 1, 'PH')],
+    measure(url) {
+      const id = Number(new URL(url).port) - 1000;
+      return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: id * 50, endpoint: 'chatgpt', http: 'http/2' };
+    },
+    async throughputProbe(url) {
+      const id = Number(new URL(url).port) - 1000;
+      if (id === 1) return { ok: false, challenged: false, timedOut: true, bytes: 20000, elapsedMs: 5000, speedKbps: 10 };
+      return { ok: false, challenged: true, timedOut: false, bytes: 0, elapsedMs: 600, speedKbps: 0 };
+    }
+  });
+  const fallbackRoute = await f2.routing.resolve('plus');
+  assert.equal(fallbackRoute.proxyId, 2, 'challenged line ranks ahead of stalled line');
+
+  // Manual auto probe uses throughput ranking without mutating shared stats.
+  const f3 = fixture({
+    rows: [manualProxy(1, 'PH'), manualProxy(2, 'PH')],
+    measure(url) {
+      const id = Number(new URL(url).port) - 9000;
+      return { ip: '8.8.8.8', countryCode: 'PH', latencyMs: id * 50, endpoint: 'chatgpt', http: 'http/2' };
+    },
+    async throughputProbe(url) {
+      const id = Number(new URL(url).port) - 9000;
+      if (id === 1) return { ok: false, challenged: false, timedOut: true, bytes: 10000, elapsedMs: 5000, speedKbps: 5 };
+      return { ok: true, challenged: false, timedOut: false, bytes: 196608, elapsedMs: 900, speedKbps: 800 };
+    }
+  });
+  const manualRoute = await f3.routing.manualProbe('plus', 'auto');
+  assert.equal(manualRoute.proxyId, 2);
+  await setImmediate();
+  assert.equal(f3.stats.size, 0, 'manual probe does not write shared proxy stats');
 });

@@ -265,3 +265,52 @@ test('工作台步骤细化覆盖登录与定价环节，并提取脱敏后的�
   assert.match(diagnostics.summary, /尾号 9382（不支持该卡类型）/);
   assert.doesNotMatch(JSON.stringify({ history, diagnostics }), /private-/);
 });
+
+test('workspace diagnostics surface Plus zero-trial, discount-offer, and page-load timeout reasons clearly', () => {
+  const zeroTrialJob = '1798216772661-zero-trial';
+  const zeroTrial = workspaceTaskDiagnostics(
+    { jobKey: zeroTrialJob, status: 'manual', isTerminal: true },
+    {
+      success: true,
+      task: { jobKey: zeroTrialJob, status: 'manual' },
+      runtimeEntries: [
+        { ts: 1000, source: 'attempt', jobKey: zeroTrialJob, text: '❌ [运行时错误]: 该账号为 Plus 0 元购优惠账号，不能继续充值 Plus，请转人工核对' },
+        { ts: 1100, source: 'task', jobKey: zeroTrialJob, text: 'CDK KC-SYNTHETIC-ZERO 已回滚为未使用' }
+      ]
+    }
+  );
+  assert.equal(zeroTrial.category, 'plus_zero_trial');
+  assert.match(zeroTrial.summary, /Plus 0 元购/);
+  assert.equal(zeroTrial.cdkRolledBack, true);
+
+  const discountJob = '1798216772662-discount';
+  const discount = workspaceTaskDiagnostics(
+    { jobKey: discountJob, status: 'manual', isTerminal: true },
+    {
+      success: true,
+      task: { jobKey: discountJob, status: 'manual' },
+      runtimeEntries: [
+        { ts: 1000, source: 'attempt', jobKey: discountJob, text: '❌ [运行时错误]: 该账号为 Plus 半价优惠账号，不能继续充值 Plus，请转人工核对' },
+        { ts: 1100, source: 'task', jobKey: discountJob, text: 'CDK KC-SYNTHETIC-DISC 已回滚为未使用' }
+      ]
+    }
+  );
+  assert.equal(discount.category, 'plus_discount_offer');
+  assert.match(discount.summary, /Plus 半价优惠/);
+
+  const timeoutJob = '1798216772663-goto-timeout';
+  const gotoTimeout = workspaceTaskDiagnostics(
+    { jobKey: timeoutJob, status: 'failed', isTerminal: true },
+    {
+      success: true,
+      task: { jobKey: timeoutJob, status: 'failed' },
+      runtimeEntries: [
+        { ts: 1000, source: 'attempt', jobKey: timeoutJob, text: '❌ [运行时错误]: page.goto: Timeout 30000ms exceeded.' },
+        { ts: 1100, source: 'task', jobKey: timeoutJob, text: 'CDK KC-SYNTHETIC-TOUT 已回滚为未使用' }
+      ]
+    }
+  );
+  assert.equal(gotoTimeout.category, 'page_load_timeout');
+  assert.match(gotoTimeout.summary, /打开 ChatGPT 页面超时/);
+  assert.equal(gotoTimeout.beforePayment, true);
+});

@@ -171,6 +171,9 @@ export function workspaceTaskDiagnostics(task, body) {
   let timeoutVerifiedFree = false;
   let alreadySubscribed = false;
   let sessionInvalid = false;
+  let plusZeroTrial = false;
+  let plusDiscountOffer = false;
+  let pageLoadTimeout = false;
   let checkoutRejected400 = false;
   let checkoutTimeout = false;
   let paymentSubmitted = false;
@@ -223,6 +226,9 @@ export function workspaceTaskDiagnostics(task, body) {
     if (/^\[Stripe\] ⚠️ 支付结果等待超时，未扣费/.test(text)) timeoutVerifiedFree = true;
     if (/已是\s*(?:Plus|Pro)|已有生效订阅|已是付费会员/i.test(text)) alreadySubscribed = true;
     if (/Session 无效|Session 已过期|未登录|需要重新登录/i.test(text)) sessionInvalid = true;
+    if (/Plus\s*0\s*元购|0\s*元购优惠账号|0\s*元试用/i.test(text)) plusZeroTrial = true;
+    if (/Plus\s*半价优惠|半价优惠账号/i.test(text)) plusDiscountOffer = true;
+    if (/page\.goto:\s*Timeout/i.test(text)) pageLoadTimeout = true;
   }
 
   let category = '';
@@ -230,12 +236,21 @@ export function workspaceTaskDiagnostics(task, body) {
   if (task.endedBeforePayment) {
     category = 'ended_before_payment';
     summary = '本次执行在付款提交前已结束，未发起扣费。';
+  } else if (plusZeroTrial && !paymentSubmitted) {
+    category = 'plus_zero_trial';
+    summary = '该账号为 Plus 0 元购（首月免费试用）优惠账号，系统已按规则停止常规 Plus 充值，未发起扣费。';
+  } else if (plusDiscountOffer && !paymentSubmitted) {
+    category = 'plus_discount_offer';
+    summary = '该账号为 Plus 半价优惠账号，系统已按规则停止常规 Plus 充值，未发起扣费。';
   } else if (alreadySubscribed) {
     category = 'already_subscribed';
     summary = '目标账号当前已有生效订阅，未重复发起扣费。';
   } else if (sessionInvalid) {
     category = 'session_invalid';
     summary = '账号 Session 无效或已过期，请重新获取最新账号资料后再提交。';
+  } else if (pageLoadTimeout && !paymentSubmitted) {
+    category = 'page_load_timeout';
+    summary = '代理线路打开 ChatGPT 页面超时，未进入付款环节，可直接重试（系统将自动重新选路）。';
   } else if (checkoutRejected400 && !paymentSubmitted) {
     category = 'checkout_rejected';
     summary = 'OpenAI 拒绝创建结账会话（HTTP 400 / 风控拦截，多为出口 IP 波动导致），未进入付款环节，可直接重试。';
