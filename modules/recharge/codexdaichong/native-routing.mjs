@@ -40,6 +40,14 @@ const traceEndpoints = Object.freeze({
   chatgpt: 'https://chatgpt.com/cdn-cgi/trace',
   cloudflare: 'https://www.cloudflare.com/cdn-cgi/trace'
 });
+const throughputEndpoint = 'https://chatgpt.com/?mweb_fallback=1';
+const throughputTargetBytes = 192 * 1024;
+const throughputMinBytes = 64 * 1024;
+const throughputTimeoutMs = 5000;
+const throughputMinKbps = 80;
+const throughputMinRemainingMs = 2000;
+const throughputBatchSize = 6;
+const throughputMaxCandidates = 12;
 // Probe eligible proxies in moderated waves (7.5 s per trace covers cold mobile/residential
 // gateway session allocation while keeping total selection inside the 20 s budget).
 const probeTimeoutMs = 7500;
@@ -211,6 +219,96 @@ export function createExitProbe(engineDir, { lookup = dnsLookup } = {}) {
   };
 }
 
+/**
+ * Measures real bulk page download throughput against ChatGPT's bootstrap URL
+ * on the exact already-resolved proxy session so low-latency but severely
+ * bandwidth-throttled peers (~20 KB/s) are eliminated before Chromium launches.
+ */
+export function createThroughputProbe(engineDir, { lookup = dnsLookup } = {}) {
+  const require = createRequire(join(engineDir, 'package.json'));
+  const axios = require('axios');
+  const { ProxyAgent } = require('proxy-agent');
+  return async (proxy, timeoutMs = throughputTimeoutMs, { manual = false } = {}) => {
+    const started = performance.now();
+    const timeout = Math.max(1000, Math.min(throughputTimeoutMs, timeoutMs));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeout);
+    let agent;
+    let bytes = 0;
+    let firstByteMs = 0;
+    let status = 0;
+    let cfMitigated = '';
+    let ended = false;
+    try {
+      const dial = manual ? await manualProxyDialOptions(proxy, { timeout: Math.min(2500, timeout) }) : {};
+      if (controller.signal.aborted) throw new Error('aborted');
+      const dialProxy = typeof proxy === 'string' ? proxy.replace(/^socks5?:\/\//i, 'socks5h://') : proxy;
+      agent = dialProxy ? new ProxyAgent({ getProxyForUrl: () => dialProxy, ...dial }) : undefined;
+      const response = await axios.get(throughputEndpoint, {
+        ...(agent ? { httpAgent: agent, httpsAgent: agent } : {}),
+        ...(manual && proxy?.startsWith('socks4://') && {
+          lookup: (host, options, callback) => lookup(host, { ...options, family: 4 }, callback)
+        }),
+        proxy: false,
+        timeout,
+        signal: controller.signal,
+        maxRedirects: 2,
+        responseType: 'stream',
+        decompress: false,
+        validateStatus: code => code >= 200 && code < 500,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
+          'Accept-Encoding': 'identity'
+        }
+      });
+      status = Number(response.status) || 0;
+      cfMitigated = String(response.headers?.['cf-mitigated'] || '');
+      const challenged = status === 403 || Boolean(cfMitigated);
+      if (challenged || status < 200 || status >= 300) {
+        response.data?.destroy();
+        const elapsedMs = Math.round(performance.now() - started);
+        return { ok: false, challenged, timedOut: false, status, bytes: 0, firstByteMs: elapsedMs, elapsedMs, speedKbps: 0 };
+      }
+      await new Promise((resolve, reject) => {
+        const stream = response.data;
+        const finish = () => {
+          stream.removeAllListeners();
+          resolve();
+        };
+        stream.on('data', chunk => {
+          if (!firstByteMs) firstByteMs = Math.round(performance.now() - started);
+          bytes += chunk.length;
+          if (bytes >= throughputTargetBytes) {
+            stream.destroy();
+            finish();
+          }
+        });
+        stream.on('end', () => { ended = true; finish(); });
+        stream.on('close', finish);
+        stream.on('error', err => {
+          if (bytes >= throughputTargetBytes) finish();
+          else reject(err);
+        });
+      });
+      const elapsedMs = Math.round(performance.now() - started);
+      const transferSec = Math.max(0.05, (elapsedMs - (firstByteMs || elapsedMs)) / 1000);
+      const speedKbps = bytes > 0 ? Math.round((bytes / 1024) / transferSec) : 0;
+      const enoughBytes = bytes >= throughputTargetBytes || (ended && bytes >= throughputMinBytes);
+      const ok = enoughBytes && speedKbps >= throughputMinKbps;
+      return { ok, challenged: false, timedOut: false, status, bytes, firstByteMs, elapsedMs, speedKbps };
+    } catch {
+      const elapsedMs = Math.round(performance.now() - started);
+      const transferSec = Math.max(0.05, (elapsedMs - (firstByteMs || elapsedMs)) / 1000);
+      const speedKbps = bytes > 0 ? Math.round((bytes / 1024) / transferSec) : 0;
+      return { ok: false, challenged: false, timedOut: true, status, bytes, firstByteMs, elapsedMs, speedKbps };
+    } finally {
+      clearTimeout(timer);
+      agent?.destroy();
+    }
+  };
+}
+
 export async function migrateRechargeRouting(connection) {
   const migration = await readFile(new URL('./routing-migration.sql', import.meta.url), 'utf8');
   for (const sql of migration.split(/;\s*(?:\n|$)/).map(value => value.trim()).filter(Boolean))
@@ -292,11 +390,14 @@ const shuffle = rows => {
 };
 
 /** Only resolves the startup environment. It never starts, cancels or retries payment. */
-export function createNativeRechargeRouting({ store, engineDir, probe, substituteSession, now = Date.now,
+export function createNativeRechargeRouting({ store, engineDir, probe, throughputProbe, substituteSession, now = Date.now,
   chooseOrder = shuffle, stickyVerification = false,
   onWarning = message => console.warn('[Recharge routing] ' + message),
   onStart = message => console.info('[Recharge routing] ' + message) }) {
   const exitProbe = probe ?? createExitProbe(engineDir);
+  const throughputCheck = throughputProbe !== undefined
+    ? throughputProbe
+    : (probe ? null : (engineDir ? createThroughputProbe(engineDir) : null));
   const substitute = substituteSession ?? (() => {
     const rawSubstitute = createRequire(join(engineDir, 'package.json'))('./proxy-pool').substituteProxySession;
     return raw => String(rawSubstitute(raw)).replace(/^socks5?:\/\//i, 'socks5h://');
@@ -621,6 +722,7 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       id: Number(row.id),
       raw: String(row.proxy_url),
       labelCountryCode: labelOf(row),
+      proxyType: row.proxyType ?? null,
       resolved: null
     }));
     async function runWave(entries) {
@@ -645,7 +747,8 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
           if (result.countryCode !== base.region || !Number.isFinite(result.latencyMs) ||
               result.latencyMs < 0 || result.latencyMs > remaining) continue;
           ranked.push(Object.freeze({ ...base, ...result, grade: gradeOf(result),
-            proxyId: entry.id, proxy: entry.resolved, labelCountryCode: entry.labelCountryCode }));
+            proxyId: entry.id, proxy: entry.resolved, labelCountryCode: entry.labelCountryCode,
+            ...(entry.proxyType ? { proxyType: entry.proxyType } : {}) }));
         }
       }
       await Promise.all(Array.from({ length: Math.min(probeConcurrency, entries.length) }, measure));
@@ -671,8 +774,9 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     // already saved by the operator. The worker checks its exit again at launch.
     if (manualBrowser) return countryCandidates.map(row => ({ ...row, proxyType: types.get(Number(row.id)) || null }))
       .filter(row => row.proxyType === null || isProxyType(row.proxyType));
-    return countryCandidates.filter(row =>
-      allowsProxyTemplate(String(row.proxy_url), types.get(Number(row.id))));
+    return countryCandidates
+      .map(row => ({ ...row, proxyType: types.get(Number(row.id)) || null }))
+      .filter(row => allowsProxyTemplate(String(row.proxy_url), row.proxyType));
   }
   async function rankCountry(base, candidates, measureProxy, {
     deadline = now() + selectionTimeoutMs, materialize = substitute, exclude = new Set(),
@@ -710,9 +814,10 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     if (!active.length) throw new RechargeRouteError('代理池存在条目，但没有启用的代理；未改为直连');
     const candidates = await eligibleRows(active, country, { loadTypes: () => read(readProxyTypes) });
     const stats = await proxyStats();
-    const ranked = await rankCountry(base, candidates,
+    const traceRanked = await rankCountry(base, candidates,
       (id, raw, resolved, timeout, options) => inspectExit(id, raw, resolved, timeout, false, options),
       { deadline, exclude, stats, allowColdRetry: true });
+    const ranked = await rankByThroughput(traceRanked, deadline, base.routeRef, { manual: false, recordStats: true });
     const { selected, backups } = stickyVerification
       ? await keepSticky(ranked, deadline, base.routeRef)
       : { selected: ranked[0] ?? null, backups: ranked.slice(1) };
@@ -723,6 +828,88 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     if (await policyChanged()) throw new RechargeRouteError('套餐地区配置已更新，请重新提交');
     alternatives.set(selected, backups);
     return selected;
+  }
+  function pickThroughputBatch(candidates, limit) {
+    if (candidates.length <= limit) return [...candidates];
+    const picked = [];
+    const seen = new Set();
+    const add = item => {
+      if (!item || seen.has(item.proxyId) || picked.length >= limit) return;
+      seen.add(item.proxyId);
+      picked.push(item);
+    };
+    const primaryType = candidates[0]?.proxyType || null;
+    const seenTypes = new Set(primaryType ? [primaryType] : []);
+    const diverse = [];
+    for (const candidate of candidates) {
+      const type = candidate.proxyType || null;
+      if (type && !seenTypes.has(type)) {
+        seenTypes.add(type);
+        diverse.push(candidate);
+        if (diverse.length >= Math.min(2, Math.max(0, limit - 2))) break;
+      }
+    }
+    for (const candidate of candidates) {
+      if (picked.length >= limit - diverse.length) break;
+      add(candidate);
+    }
+    for (const candidate of diverse) add(candidate);
+    for (const candidate of candidates) add(candidate);
+    return picked;
+  }
+  async function rankByThroughput(ranked, deadline, routeRef, { manual = false, recordStats = true } = {}) {
+    if (!throughputCheck || !ranked.length || (deadline - now()) < throughputMinRemainingMs) return ranked;
+    const verifiedFast = [];
+    const challenged = [];
+    const slowOrFailed = [];
+    const testedIds = new Set();
+    const maxToTest = Math.min(ranked.length, throughputMaxCandidates);
+    while (testedIds.size < maxToTest && !verifiedFast.length) {
+      const remaining = deadline - now();
+      const probeBudget = Math.min(throughputTimeoutMs, remaining - 800);
+      if (probeBudget < 1500) break;
+      const untestedPool = ranked.filter(item => !testedIds.has(item.proxyId));
+      const batch = pickThroughputBatch(untestedPool, Math.min(throughputBatchSize, maxToTest - testedIds.size));
+      if (!batch.length) break;
+      for (const item of batch) testedIds.add(item.proxyId);
+      const measured = await Promise.all(batch.map(async candidate => {
+        try {
+          const result = await throughputCheck(candidate.proxy, probeBudget, { manual });
+          return { candidate, result };
+        } catch {
+          return { candidate, result: { ok: false, challenged: false, timedOut: true, bytes: 0, elapsedMs: probeBudget, speedKbps: 0 } };
+        }
+      }));
+      for (const { candidate, result } of measured) {
+        if (result?.ok) {
+          verifiedFast.push(Object.freeze({
+            ...candidate,
+            throughputMs: Number.isFinite(result.elapsedMs) ? result.elapsedMs : candidate.latencyMs,
+            throughputKbps: Number.isFinite(result.speedKbps) ? result.speedKbps : 0
+          }));
+        } else if (result?.challenged) {
+          challenged.push(candidate);
+        } else {
+          slowOrFailed.push({ candidate, bytes: Number(result?.bytes) || 0, elapsedMs: Number(result?.elapsedMs) || 0, speedKbps: Number(result?.speedKbps) || 0 });
+          if (recordStats && candidate.proxyId) {
+            void auxiliary('吞吐降权统计保存失败', () =>
+              saveStats(candidate.proxyId, { ok: false, grade: 'C', failCode: 'slow_throughput' }));
+          }
+          report(onWarning, `线路 ${candidate.proxyId} ChatGPT 页面吞吐不达标（bytes=${Number(result?.bytes) || 0} elapsed_ms=${Number(result?.elapsedMs) || 0} speed_kbps=${Number(result?.speedKbps) || 0}），已降权 route_ref=${routeRef || 'manual'}`);
+        }
+      }
+    }
+    const untested = ranked.filter(item => !testedIds.has(item.proxyId));
+    verifiedFast.sort((a, b) =>
+      a.throughputMs - b.throughputMs ||
+      gradeRanks[b.grade] - gradeRanks[a.grade] ||
+      a.latencyMs - b.latencyMs ||
+      a.proxyId - b.proxyId);
+    slowOrFailed.sort((a, b) => b.bytes - a.bytes || a.candidate.latencyMs - b.candidate.latencyMs);
+    if (!verifiedFast.length && slowOrFailed.length) {
+      report(onWarning, `吞吐复核未检出达标线路（tested=${testedIds.size} challenged=${challenged.length} slow=${slowOrFailed.length}），已将慢线后置 route_ref=${routeRef || 'manual'}`);
+    }
+    return [...verifiedFast, ...challenged, ...untested, ...slowOrFailed.map(item => item.candidate)];
   }
   // The gateway is all we ever see; the extracted address never reaches us. Two
   // probes of the same resolved URL must report the same exit, otherwise the
@@ -794,7 +981,10 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
         const running = run({ ...env, PROXY: candidate.proxy });
         if (candidate !== route)
           report(onWarning, `测速首选线路 ${route.proxyId} 已改用实测备用线路 ${candidate.proxyId} route_ref=${route.routeRef}`);
-        report(onStart, `代理线路已交接 route_ref=${route.routeRef} network=${proxyRouteName(candidate.proxyId)} country=${confirmed.countryCode} checked_exit=${maskedExit(confirmed.ip)}`);
+        const throughputNote = Number.isFinite(candidate.throughputMs)
+          ? ` page_ms=${candidate.throughputMs} speed_kbps=${candidate.throughputKbps ?? 0}`
+          : '';
+        report(onStart, `代理线路已交接 route_ref=${route.routeRef} network=${proxyRouteName(candidate.proxyId)} country=${confirmed.countryCode} checked_exit=${maskedExit(confirmed.ip)}${throughputNote}`);
         if (candidate.proxyId) void auxiliary('代理使用次数保存失败', () =>
           execute('UPDATE proxy_assets SET usage_count = usage_count + 1 WHERE id = ?', [candidate.proxyId]));
         return running;
@@ -848,10 +1038,14 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
       if (candidates.length && labelOf(candidates[0]) === null &&
           !(await manualOptions(plan)).choices.some(choice => choice.id === proxyId)) candidates = [];
     }
-    const [selected] = await rankCountry(base, candidates, (id, raw, address, timeout) => {
+    const manualDeadline = now() + selectionTimeoutMs;
+    const traceRanked = await rankCountry(base, candidates, (id, raw, address, timeout) => {
       if (!address) throw new RechargeRouteError('所选代理不支持手动浏览器');
       return measureExit(id, raw, address, timeout, { manual: true });
-    }, { materialize: raw => manualBrowserProxy(substitute(raw))?.address });
+    }, { deadline: manualDeadline, materialize: raw => manualBrowserProxy(substitute(raw))?.address });
+    const [selected] = proxyId === 'auto'
+      ? await rankByThroughput(traceRanked, manualDeadline, 'manual', { manual: true, recordStats: false })
+      : traceRanked;
     if (!selected) {
       if (proxyId !== 'auto') throw new RechargeRouteError('所选线路测速未通过，请重测或改选线路');
       if (!candidates.length) throw new RechargeRouteError('没有符合测速条件的线路，请核对代理池的国家、启用状态、代理协议、认证方式及会话配置。');
@@ -952,6 +1146,11 @@ export function createNativeRechargeRouting({ store, engineDir, probe, substitut
     manualOptions, manualProbe, validateManual,
     view, savePolicy, checkLocal, handleAdmin,
     verifiedStart,
-    describe(route) { return `套餐选路 plan=${route.planType} region=${route.region} currency=${route.currency} network=${proxyRouteName(route.proxyId)} country=${route.countryCode} phase=selected route_ref=${route.routeRef}`; }
+    describe(route) {
+      const throughputNote = Number.isFinite(route.throughputMs)
+        ? ` page_ms=${route.throughputMs} speed_kbps=${route.throughputKbps ?? 0}`
+        : '';
+      return `套餐选路 plan=${route.planType} region=${route.region} currency=${route.currency} network=${proxyRouteName(route.proxyId)} country=${route.countryCode} phase=selected route_ref=${route.routeRef}${throughputNote}`;
+    }
   };
 }
