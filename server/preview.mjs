@@ -74,6 +74,7 @@ import { loadLoginSecurity, turnstileLoginPage, verifiedAddress } from './login-
 import { canManageManualRenewals, isManualRenewalRequest, managesBusiness, nativeBrowserVerification, nativeManagerAccess, retailAccess } from './access-roles.mjs';
 import { createStaffWorkspaces, staffPath } from './staff-workspaces.mjs';
 import { createRenewalHandoff, renewalHandoffPath } from './renewal-handoff.mjs';
+import { commandCenterPrefix, createCommandCenterHandler } from './command-center.mjs';
 import { readBackupMonitorReceipt, readRestoreEvidence } from './monitoring-worker-receipts.mjs';
 import { websitePages } from '../modules/website/pages.mjs';
 import { acceptWebSocketUpgrade } from './native-ws.mjs';
@@ -121,6 +122,7 @@ const files = new Map([
   ['sheets-status.css', 'text/css; charset=utf-8'],
   ['finance-collection.css', 'text/css; charset=utf-8'],
   ['date-filter.css', 'text/css; charset=utf-8'],
+  ['command-palette.css', 'text/css; charset=utf-8'],
   ['mobile-layout.css', 'text/css; charset=utf-8'],
   ['recharge-integration.css', 'text/css; charset=utf-8'],
   ['recharge-activity.css', 'text/css; charset=utf-8'],
@@ -162,7 +164,8 @@ const files = new Map([
     'renewal-handoff',
     'site-management',
     'manual-recharge-workspace',
-    'bitbrowser-addresses'
+    'bitbrowser-addresses',
+    'command-palette'
   ].map((name) => [name + '.js', 'text/javascript; charset=utf-8'])
 ]);
 
@@ -392,7 +395,7 @@ export async function startPreview(
   let partnerRecharge, partnerPage;
   let rechargeActivity, rechargeEvents, approvalNotices, reviewFallbackTimer;
   let handleEmployeeStatistics, handleCustomerQuery;
-  let handleStaffWorkspaces, handleRenewalHandoff;
+  let handleStaffWorkspaces, handleRenewalHandoff, handleCommandCenter;
   let systemMonitoring, monitoringSources, handleMonitoring, handleProbeReport, handleReadiness, siteObservations, handleSiteManagement;
   const orderRechargeClient = createOrderRechargeClient(rechargeConfig);
   const gateways = new Map();
@@ -583,6 +586,12 @@ export async function startPreview(
         cardChanged: () => { cardPlanVersion++; store.notifyChanges(); } });
       handleRenewalHandoff = createRenewalHandoff({ store, client: orderRechargeClient, publicOrigin: secureOrigin,
         getAuth: () => auth });
+      handleCommandCenter = createCommandCenterHandler({
+        store,
+        client: rechargeConfig ? orderRechargeClient : null,
+        publicOrigin: secureOrigin,
+        readJson: localBusiness.readJson
+      });
       for (const [name, type] of [
         ['local-data.js', 'text/javascript; charset=utf-8'],
         ['toolbox-local.js', 'text/javascript; charset=utf-8'],
@@ -833,6 +842,10 @@ export async function startPreview(
     const scopedRole = actor && !canManage;
     const readable = request.method === 'GET' || request.method === 'HEAD';
     if (route === renewalHandoffPath && handleRenewalHandoff) return void handleRenewalHandoff(request, response, actor);
+    if (store && handleCommandCenter && route.startsWith(commandCenterPrefix)) {
+      if (loginRequired && !actor) return forbidden();
+      return void handleCommandCenter(request, response, route, actor || { id: 'local-operator', name: '本机操作员', role: 'super' });
+    }
     const publicQuery = [managedMailboxQueryRoute, '/api/local/apple-relay/public-query'].includes(route);
     const manualOperation = canManageManualRenewals(actor) && (
       (route === '/api/local/native-browser-workbench' && isManualRenewalRequest(request.method, new URL(request.url, 'http://localhost').searchParams)) ||

@@ -4,10 +4,12 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { beijingDay, monitorPath, normalizeRechargeRuntimeProbe, orderReaderReviewReasons } from './monitoring-policy.mjs';
 import { projectRechargeMonitoring } from './monitoring-recharge.mjs';
 import { readBackupMonitorReceipt, readSheetsSyncStatus, readWorkerReceipt } from './monitoring-worker-receipts.mjs';
+import { buildProxyReadiness } from './command-center.mjs';
 import { managedMailboxQueryRoute, storefrontMailboxQueryRoute } from './tools/mailbox-pool.mjs';
 
 const minute = 60_000;
 const day = 24 * 60 * minute;
+const ammoCheckInterval = 30 * minute;
 const orderSyncTimeout = 10 * minute;
 const mailboxPaths = new Set([managedMailboxQueryRoute, storefrontMailboxQueryRoute, '/api/local/apple-relay/public-query']);
 const privateReads = new Set(['/api/local/saved-totp/secret', '/api/local/subscription-card-reveal',
@@ -47,6 +49,8 @@ export function createMonitoringSources({ monitor, databasePath, externalProbe =
   let orderReader = { state: 'waiting', at: startedAt };
   let timer, deliveryTimer, active = false, closed = false;
   let lastDigest;
+  let lastAmmoCheckAt = 0;
+  let cachedAmmoSamples = [];
 
   function recordHttp(path, status, actor) {
     const now = clock();
@@ -248,14 +252,69 @@ export function createMonitoringSources({ monitor, databasePath, externalProbe =
       { reason: probe?.reason, durationMs: Math.round(performance.now() - startedAt) }, clock()) };
   }
 
+  async function checkAmmoReadiness(now) {
+    if (typeof rechargeClient?.readWorkspaceStock !== 'function' ||
+        typeof rechargeClient?.readProxies !== 'function' ||
+        typeof rechargeClient?.readRouting !== 'function') {
+      return [];
+    }
+    if (lastAmmoCheckAt && now - lastAmmoCheckAt < ammoCheckInterval) {
+      return cachedAmmoSamples;
+    }
+    lastAmmoCheckAt = now;
+    const windowId = Math.floor(now / ammoCheckInterval);
+    const [stockRes, proxiesRes, routingRes] = await Promise.allSettled([
+      rechargeClient.readWorkspaceStock(),
+      rechargeClient.readProxies(),
+      rechargeClient.readRouting()
+    ]);
+    const samples = [];
+    const stock = stockRes.status === 'fulfilled' ? stockRes.value : null;
+    if (Array.isArray(stock?.plans) && monitor.legacyStatus().phase === 'managed') {
+      const lowPlans = stock.plans.filter(row =>
+        Number.isSafeInteger(row?.availableCards) &&
+        (row.availableCards === 0 || (Number.isSafeInteger(row.remainingUses) && row.remainingUses < 3))
+      );
+      if (lowPlans.length > 0) {
+        samples.push({
+          code: 'recharge_cards',
+          scope: 'ammo-cards-' + windowId,
+          status: 'bad',
+          count: lowPlans.length,
+          reason: 'card_stock_low'
+        });
+      }
+    }
+    const proxies = proxiesRes.status === 'fulfilled' ? proxiesRes.value : null;
+    const routing = routingRes.status === 'fulfilled' ? routingRes.value : null;
+    if (proxies && routing) {
+      const readiness = buildProxyReadiness(routing, proxies);
+      const deadConfigured = readiness.routeMode === 'direct'
+        ? []
+        : readiness.countries.filter(c => c.usedByPlans.length > 0 && c.healthy === 0);
+      if (deadConfigured.length > 0) {
+        samples.push({
+          code: 'recharge_route',
+          scope: 'ammo-route-' + windowId,
+          status: 'bad',
+          count: deadConfigured.length,
+          reason: 'route_proxies_down'
+        });
+      }
+    }
+    cachedAmmoSamples = samples;
+    return samples;
+  }
+
   async function recharge(now) {
     if (!runtimeProbe) return ['recharge_runtime', 'recharge_review', 'recharge_stuck', 'recharge_burst']
       .map(code => ({ code, status: 'disabled', reason: 'runtime_disabled' }));
-    const [runtime, tasks] = await Promise.all([
+    const [runtime, tasks, ammo] = await Promise.all([
       checkRechargeRuntime(),
-      Promise.resolve().then(() => rechargeClient.get('/api/admin/task-logs?limit=200')).catch(() => null)
+      Promise.resolve().then(() => rechargeClient.get('/api/admin/task-logs?limit=200')).catch(() => null),
+      checkAmmoReadiness(now).catch(() => [])
     ]);
-    const result = [runtime];
+    const result = [runtime, ...ammo];
     for (const code of ['recharge_cards', 'recharge_route']) {
       const row = refusals.get(code);
       if (row && now - row.at < 15 * minute) result.push(row);

@@ -7,7 +7,7 @@ import {
 const service = Object.freeze({
   id: 'order-reconciliation', email: 'order-reconciliation@localhost', admin: true, sensitive: true
 });
-const readPaths = /^\/api\/admin\/(?:cards|cdks(?:\/returns\/stock)?|billing|sessions|orbitcard\/usage|task-logs(?:\/[a-zA-Z0-9_-]+)?)$/;
+const readPaths = /^\/api\/(?:workspace\/stock|admin\/(?:cards|cdks(?:\/returns\/stock)?|billing|sessions|orbitcard\/usage|task-logs(?:\/[a-zA-Z0-9_-]+)?|addresses\/auto-replenish|proxies|recharge-routing|activation-manual-holds|payment-approvals\/mode))$/;
 const maximumResponseBytes = 4 * 1024 * 1024;
 
 async function readBoundedJson(response) {
@@ -43,7 +43,9 @@ export function createOrderRechargeClient(config, fetchImpl = fetch) {
     const maintenanceWrite = maintenance && (
       method === 'POST' && path === '/api/admin/cards/import' ||
       method === 'PUT' && path === '/api/admin/cards/plan-policy' ||
-      method === 'POST' && path === '/api/admin/recharge-routing/proxies'
+      method === 'POST' && path === '/api/admin/recharge-routing/proxies' ||
+      method === 'POST' && path === '/api/admin/cdks/generate' ||
+      method === 'POST' && /^\/api\/admin\/activation-manual-holds\/[1-9]\d*\/resolve$/.test(path)
     );
     if (target.origin !== upstream.origin || target.hash ||
         !(method === 'GET' && readPaths.test(target.pathname) && orbitRead ||
@@ -87,6 +89,33 @@ export function createOrderRechargeClient(config, fetchImpl = fetch) {
       return { state: result.state, refs: result.refs };
     } }),
     pendingPaymentApprovals: () => request('GET', '/api/admin/payment-approvals', undefined, service, true),
+    readPaymentApprovalMode(actor) {
+      if (actor?.role !== 'super') throw new Error('仅超级管理员可读取付款确认模式');
+      return request('GET', '/api/admin/payment-approvals/mode', undefined,
+        { id: actor.id || 'super-operator', email: actor.email || 'super@localhost', admin: true, sensitive: true });
+    },
+    readWorkspaceStock: () => request('GET', '/api/workspace/stock'),
+    readAddressReplenishStatus: () => request('GET', '/api/admin/addresses/auto-replenish'),
+    readProxies: () => request('GET', '/api/admin/proxies'),
+    readRouting: () => request('GET', '/api/admin/recharge-routing'),
+    listManualHolds: (limit = 200) => {
+      const bounded = Math.min(500, Math.max(1, Number(limit) || 200));
+      return request('GET', `/api/admin/activation-manual-holds?limit=${bounded}`);
+    },
+    generateDirectCode(planType, actor) {
+      if (!['admin', 'super'].includes(actor?.role)) throw new Error('当前账号无权直充发码');
+      const canonical = storefrontRechargePlan(planType);
+      if (!canonical) throw new Error('请选择有效的充值套餐');
+      return request('POST', '/api/admin/cdks/generate', { count: 1, plan_type: canonical },
+        { id: actor.id || 'admin-operator', email: actor.email || 'admin@localhost', admin: true, sensitive: true }, false, true);
+    },
+    resolveManualHold(id, actor) {
+      if (actor?.role !== 'super') throw new Error('仅超级管理员可解除历史人工挂起');
+      const numeric = Number(id);
+      if (!Number.isSafeInteger(numeric) || numeric <= 0) throw new Error('人工挂起记录编号无效');
+      return request('POST', `/api/admin/activation-manual-holds/${numeric}/resolve`, {},
+        { id: actor.id || 'super-operator', email: actor.email || 'super@localhost', admin: true, sensitive: true }, false, true);
+    },
     readLegacyNotificationSettings: () => request('GET', '/api/admin/data', undefined, service, true),
     async disableLegacyBusinessNotifications({ adminChat, groupChat, notifyAdmin, notifyGroup }) {
       await request('POST', '/api/admin/telegram', {

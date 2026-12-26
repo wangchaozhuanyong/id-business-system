@@ -88,11 +88,20 @@
     const previous = business.queries.peek('overview', key)?.data || {};
     const { commerce, inventory, appleBalance } = A.modules;
     const stockAllowed = inventories.some(([, , route]) => allowed(route));
-    const [inventoryReady, commerceReady, appleReady, rechargeSummary] = await Promise.all([
+    const readinessAllowed = Boolean(business && (key.finance || allowed('online-recharge/chatgpt')));
+    const [inventoryReady, commerceReady, appleReady, rechargeSummary, readinessPayload] = await Promise.all([
       stockAllowed && readSource(() => inventory.refreshOverview()),
       key.finance && readSource(() => commerce.refreshOverview()),
       key.apple && readSource(() => appleBalance.refreshLocalBalance()),
-      key.rechargeRequests && readSource(() => business.rechargeCodePendingSummary())
+      key.rechargeRequests && readSource(() => business.rechargeCodePendingSummary()),
+      readinessAllowed && readSource(async () => {
+        const res = await fetch('/api/local/command-center/readiness', {
+          credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(8000)
+        });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        return data && typeof data.generatedAt === 'number' ? data : null;
+      })
     ]);
     const asOf = Date.now();
     const section = (name, data) => data === false || data == null
@@ -100,6 +109,7 @@
       : { data, updated: asOf, phase: 'ready' };
     const stock = stockAllowed && await readSource(() => inventoryReady && inventory.overviewSummary());
     const snapshot = stockAllowed ? { inventory: section('inventory', stock) } : {};
+    if (readinessPayload) snapshot.readiness = { data: readinessPayload, updated: asOf, phase: 'ready' };
     if (key.finance) {
       const [summary, customers] = await Promise.all([
         readSource(() => commerceReady && commerce.overviewSummary(asOf, key)),
@@ -517,6 +527,189 @@
       </div></div></div>`;
   }
 
+  function renderReadinessStrip(readinessSection) {
+    const data = readinessSection?.data;
+    if (!data || typeof data.generatedAt !== 'number') return '';
+    const isSuper = !A.state.actor?.role || A.state.actor.role === 'super';
+    const plans = Array.isArray(data.cards?.plans) ? data.cards.plans : [];
+    const cardChips = plans.map(p => {
+      const text = p.availableCards === null ? `${p.label} —`
+        : p.remainingUses === null ? `${p.label} ${p.availableCards}卡`
+          : `${p.label} 剩${p.remainingUses}次`;
+      return `<span class="overview-readiness-chip" data-level="${E(p.level || 'unknown')}">${E(text)}</span>`;
+    }).join('');
+    const cardLevel = data.cards?.level || 'unknown';
+    const cardsCard = `<article class="overview-readiness-card" data-level="${E(cardLevel)}" data-readiness-card="cards">
+      <div class="overview-readiness-head">
+        <span class="overview-readiness-title"><i class="overview-readiness-dot" data-level="${E(cardLevel)}"></i>银行卡弹药</span>
+        ${link('管理卡池', 'staff/finance/cards')}
+      </div>
+      <div class="overview-readiness-chips">${cardChips || '<span class="overview-readiness-chip">未接入卡池</span>'}</div>
+      <div class="overview-readiness-meta"><span>低于 3 次自动预警</span>${allowed('workspace/recharge') ? link('去代充', 'workspace/recharge') : ''}</div>
+    </article>`;
+
+    const proxyInfo = data.proxies;
+    const proxyLevel = proxyInfo?.level || 'unknown';
+    const proxyChips = !proxyInfo ? '<span class="overview-readiness-chip">仅管理员可见</span>'
+      : proxyInfo.routeMode === 'direct'
+        ? '<span class="overview-readiness-chip" data-level="ok">本机直连已开启</span>'
+        : (proxyInfo.countries || []).slice(0, 4).map(c =>
+            `<span class="overview-readiness-chip" data-level="${E(c.level)}">${E(c.label)} ${c.healthy}/${c.total}</span>`
+          ).join('') || '<span class="overview-readiness-chip">代理池为空</span>';
+    const proxyCard = allowed('online-recharge/proxies') ? `<article class="overview-readiness-card" data-level="${E(proxyLevel)}" data-readiness-card="proxies">
+      <div class="overview-readiness-head">
+        <span class="overview-readiness-title"><i class="overview-readiness-dot" data-level="${E(proxyLevel)}"></i>代理线路</span>
+        ${link('线路管理', 'online-recharge/proxies')}
+      </div>
+      <div class="overview-readiness-chips">${proxyChips}</div>
+      <div class="overview-readiness-meta"><span>共 ${countText(proxyInfo?.totalProxies)} 条代理</span>${allowed('recharge/start') ? link('手动充值', 'recharge/start') : ''}</div>
+    </article>` : '';
+
+    const addr = data.addresses;
+    const addrLevel = addr?.level || 'unknown';
+    const addrCard = allowed('online-recharge/chatgpt') ? `<article class="overview-readiness-card" data-level="${E(addrLevel)}" data-readiness-card="addresses">
+      <div class="overview-readiness-head">
+        <span class="overview-readiness-title"><i class="overview-readiness-dot" data-level="${E(addrLevel)}"></i>美国免税地址</span>
+        ${link('地址池', 'online-recharge/chatgpt')}
+      </div>
+      <div class="overview-readiness-chips">
+        ${addr ? `<span class="overview-readiness-chip" data-level="${E(addrLevel)}">未使用 ${countText(addr.unusedCount)}</span>
+          <span class="overview-readiness-chip">已使用 ${countText(addr.usedCount)}</span>
+          <span class="overview-readiness-chip" data-level="${addr.enabled ? 'ok' : 'warn'}">${addr.enabled ? `低水位自动补(&lt;${addr.minUnused})` : '自动补池已关'}</span>`
+          : '<span class="overview-readiness-chip">暂不可读</span>'}
+      </div>
+      <div class="overview-readiness-meta"><span>总库存 ${countText(addr?.totalCount)} 条</span></div>
+    </article>` : '';
+
+    const safety = data.safety || {};
+    const safetyLevel = safety.level || 'ok';
+    const safetyCard = allowed('online-recharge/chatgpt') ? `<article class="overview-readiness-card" data-level="${E(safetyLevel)}" data-readiness-card="safety">
+      <div class="overview-readiness-head">
+        <span class="overview-readiness-title"><i class="overview-readiness-dot" data-level="${E(safetyLevel)}"></i>付款安全与挂起</span>
+        ${link('任务与配置', 'online-recharge/chatgpt')}
+      </div>
+      <div class="overview-readiness-chips">
+        ${safety.automatic !== null ? `<span class="overview-readiness-chip" data-level="${safety.automatic ? 'ok' : 'warn'}">${safety.automatic ? '自动提交付款' : '付款前人工确认'}</span>` : ''}
+        ${safety.pendingApprovalsCount != null ? `<span class="overview-readiness-chip" data-level="${safety.pendingApprovalsCount > 0 ? 'warn' : 'ok'}">待确认 ${countText(safety.pendingApprovalsCount)}</span>` : ''}
+        ${safety.manualHoldsCount != null ? `<span class="overview-readiness-chip" data-level="${safety.manualHoldsCount > 0 ? 'warn' : 'ok'}">人工挂起 ${countText(safety.manualHoldsCount)}</span>` : ''}
+      </div>
+      <div class="overview-readiness-meta">
+        <span>${safety.staleHoldsCount ? `其中 ${safety.staleHoldsCount} 条为超时/测试挂起` : '当前队列清爽'}</span>
+        <span class="overview-readiness-actions">
+          ${isSuper && safety.manualHoldsCount > 0 ? A.textAction('清理历史挂起', 'overview-cleanup-holds') : ''}
+        </span>
+      </div>
+    </article>` : '';
+
+    const cards = [cardsCard, proxyCard, addrCard, safetyCard].filter(Boolean).join('');
+    if (!cards) return '';
+    return `<section class="overview-readiness-grid" aria-label="今日战备状态">${cards}</section>`;
+  }
+
+  function renderExpiringRenewals(readinessSection) {
+    const items = readinessSection?.data?.expiringRenewals;
+    if (!Array.isArray(items) || !items.length || !allowed('workspace/renewals')) return '';
+    const rows = items.map((item, idx) => {
+      const badgeTone = item.urgency === 'expired_today' ? 'danger' : item.urgency === 'urgent_24h' ? 'warning' : '';
+      const badgeLabel = item.remainingHours <= 0 ? '今日到期' : item.remainingHours <= 24 ? `剩 ${item.remainingHours} 小时` : `剩 ${Math.ceil(item.remainingHours / 24)} 天`;
+      const priceText = item.saleAmount ? `上次 ${item.saleAmount} ${item.saleCurrency}` : '';
+      const subParts = [item.email, item.customerContact, `到期 ${item.expiry}`, priceText].filter(Boolean).join(' · ');
+      return `<li class="overview-renewal-radar-item">
+        <div class="overview-renewal-radar-main">
+          <div class="overview-renewal-radar-title">
+            ${A.tag(badgeLabel, badgeTone)}
+            <span>${E(item.customerName)}</span>
+            <span class="tag">${E([item.product, item.plan].filter(Boolean).join(' '))}</span>
+          </div>
+          <div class="overview-renewal-radar-sub">${E(subParts)}</div>
+        </div>
+        <div class="overview-renewal-radar-ops">
+          ${A.button('复制催费话术', 'overview-copy-renewal-script', 'compact', 'copy', `data-renewal-index="${idx}"`)}
+          ${A.button('一键续费', 'overview-quick-renew', 'compact primary', 'bolt', `data-renewal-index="${idx}"`)}
+          <a class="text-button" href="#/${E(item.orderRoute)}">原单</a>
+        </div>
+      </li>`;
+    }).join('');
+    return `<section class="panel overview-section" aria-labelledby="overview-expiring-radar"><div class="panel-body">
+      ${heading('expiring-radar', `3 天内到期续费快催（${items.length}）`, '自动筛出 24 小时内刚到期及未来 3 天内即将到期的有效订单，剔除已续新单。点击可直接复制提醒话术或跳转续费。', link('全部续费管理', 'workspace/renewals?view=pending', 'workspace/renewals'))}
+      <ul class="overview-renewal-radar-list">${rows}</ul>
+    </div></section>`;
+  }
+
+  let cleanupHoldsState = { filter: 'stale_24h', preview: null, loading: false, executing: false };
+
+  function renderCleanupHoldsDrawer() {
+    const { filter, preview, loading, executing } = cleanupHoldsState;
+    const filterOptions = [
+      ['stale_24h', '超时或测试挂起（>24小时 / 测试关键词）'],
+      ['test_only', '仅测试单与 3 天以上旧挂起'],
+      ['all', '全部待解除挂起']
+    ];
+    const items = Array.isArray(preview?.items) ? preview.items : [];
+    const listHtml = loading
+      ? '<p role="status">正在读取挂起队列…</p>'
+      : !items.length
+        ? '<p class="overview-section-note">当前筛选条件下没有需要清理的挂起记录。</p>'
+        : `<p class="overview-section-note">总挂起 <strong>${countText(preview.totalCount)}</strong> 条 · 本次命中 <strong>${countText(preview.matchedCount)}</strong> 条 · 保留近期正常挂起 <strong>${countText(preview.recentProtectedCount)}</strong> 条（单次最多清理 100 条）。</p>
+           <ul class="holds-cleanup-list">${items.slice(0, 40).map(row => `<li class="holds-cleanup-item">
+             <div class="holds-cleanup-head"><strong>#${row.id} · ${E(row.accountEmail || row.cdkCode || '未知账号')}</strong><span class="tag">${E(row.planType)} · ${row.ageHours}h 前</span></div>
+             <div>${E(row.reason || '无详细原因')}</div>
+           </li>`).join('')}</ul>`;
+    const body = `<div class="toolbar">
+        <select id="cleanup-holds-filter" aria-label="挂起筛选范围" ${executing ? 'disabled' : ''}>${A.options(filterOptions, filter)}</select>
+        ${A.button('重新预览', 'overview-cleanup-holds-preview', '', 'refresh', executing ? 'disabled' : '')}
+      </div>
+      ${listHtml}`;
+    const footer = A.button('关闭', 'drawer-close') +
+      A.button(executing ? '正在清理…' : `确认清理（${items.length} 条）`, 'overview-cleanup-holds-execute', 'danger', '',
+        (loading || executing || !items.length) ? 'disabled' : '');
+    A.openDrawer('清理历史人工挂起', '仅解除 activation_manual_holds 中的挂起拦截，不删除账单和任务日志。', body, footer);
+  }
+
+  async function loadCleanupHoldsPreview(filter = cleanupHoldsState.filter) {
+    cleanupHoldsState = { ...cleanupHoldsState, filter, loading: true };
+    renderCleanupHoldsDrawer();
+    try {
+      const res = await fetch('/api/local/command-center/cleanup-test-holds', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'preview', filter })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '读取挂起队列失败');
+      cleanupHoldsState = { ...cleanupHoldsState, loading: false, preview: data };
+      renderCleanupHoldsDrawer();
+    } catch (error) {
+      cleanupHoldsState = { ...cleanupHoldsState, loading: false, preview: null };
+      A.notify(error.message || '读取挂起队列失败', { kind: 'error' });
+      renderCleanupHoldsDrawer();
+    }
+  }
+
+  async function executeCleanupHolds() {
+    const items = cleanupHoldsState.preview?.items || [];
+    if (!items.length || cleanupHoldsState.executing) return;
+    cleanupHoldsState = { ...cleanupHoldsState, executing: true };
+    renderCleanupHoldsDrawer();
+    try {
+      const res = await fetch('/api/local/command-center/cleanup-test-holds', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'execute', filter: cleanupHoldsState.filter, ids: items.map(i => i.id) })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || '清理失败');
+      A.notify(`已解除 ${data.resolvedCount} 条历史挂起${data.failedCount ? `，失败 ${data.failedCount} 条` : ''}`, { kind: 'success' });
+      cleanupHoldsState = { ...cleanupHoldsState, executing: false };
+      A.closeDrawer();
+      void refreshOverview({ refresh: true });
+    } catch (error) {
+      cleanupHoldsState = { ...cleanupHoldsState, executing: false };
+      A.notify(error.message || '清理失败', { kind: 'error' });
+      renderCleanupHoldsDrawer();
+    }
+  }
+
   function render() {
     const key = overviewKey();
     const sections = business?.queries.peek('overview', key)?.data || {};
@@ -525,10 +718,14 @@
     const profit = sections['profit:' + range];
     const earnings = profit?.data;
     const inventory = renderInventory(sections.inventory);
-    return A.header('网站总览', '查看经营指标、变化来源和当前需要处理的事项。') +
+    const readinessStrip = renderReadinessStrip(sections.readiness);
+    const expiringRadar = renderExpiringRenewals(sections.readiness);
+    return A.header('网站总览', '查看今日战备状态、经营指标、3 天内到期续费快催和当前待处理事项。') +
       `<div class="website-overview design-async-region"><div data-overview-progress role="status" hidden></div>
+        ${readinessStrip}
         ${renderToolbar(key.finance, activity, key.finance ? sections.commerce : sections.inventory, range, key.dateBasis, key.currency)}
         ${key.finance ? `${renderMetrics(activity, earnings, sections.commerce, profit, key.currency, sections.apple)}
+          ${expiringRadar}
           <div class="overview-columns">${renderTrend(activity, earnings, chart === 'profit' ? profit : sections.commerce, range, chart, detailsOpen, key.currency, key.dateBasis)}${renderTasks(sections, key.rechargeRequests)}</div>
           <div class="overview-business"><div class="overview-business-grid">${renderProducts(activity, earnings, profit, key.currency, key.dateBasis)}${renderOrderProgress(activity, earnings, sections.commerce, profit, key.currency, key.dateBasis)}</div></div>
           <div class="overview-snapshots"><div class="overview-snapshot-grid">${inventory}${allowed('customers/list') ? renderCustomers(sections.customers) : ''}</div></div>` : inventory}
@@ -603,6 +800,42 @@
       openMethodology();
       return true;
     }
+    if (action === 'overview-cleanup-holds') {
+      void loadCleanupHoldsPreview('stale_24h');
+      return true;
+    }
+    if (action === 'overview-cleanup-holds-preview') {
+      const sel = document.getElementById('cleanup-holds-filter');
+      void loadCleanupHoldsPreview(sel?.value || cleanupHoldsState.filter);
+      return true;
+    }
+    if (action === 'overview-cleanup-holds-execute') {
+      void executeCleanupHolds();
+      return true;
+    }
+    if (action === 'overview-copy-renewal-script' || action === 'overview-quick-renew') {
+      const key = overviewKey();
+      const items = business?.queries.peek('overview', key)?.data?.readiness?.data?.expiringRenewals || [];
+      const item = items[Number(node.dataset.renewalIndex)];
+      if (!item) return true;
+      if (action === 'overview-copy-renewal-script') {
+        const planTitle = [item.product, item.plan].filter(Boolean).join(' ');
+        const script = [
+          `您好，提醒一下您的 ${planTitle || '订阅服务'}${item.email ? `（${item.email}）` : ''} 将于 ${item.expiry} 到期。`,
+          item.saleAmount ? `本期续费参考价：${item.saleAmount} ${item.saleCurrency}。` : '',
+          '如需续费无缝衔接，直接回复确认并发送最新授权 JSON 即可为您安排续费～'
+        ].filter(Boolean).join('\n');
+        void A.copyText(script, `已复制 ${item.customerName} 的续费提醒话术`);
+        return true;
+      }
+      if (String(item.product || '').toUpperCase().includes('GPT') && allowed('workspace/recharge')) {
+        A.notify(`已进入代充台：${item.customerName}${item.email ? ' · ' + item.email : ''}（${item.plan || 'GPT'}），粘贴最新 JSON 即可直充`);
+        A.go('workspace/recharge');
+      } else {
+        A.go('workspace/renewals?view=pending');
+      }
+      return true;
+    }
     return false;
   }
 
@@ -610,6 +843,10 @@
   window.IDDesignModules.push({
     id: 'overview', matches: route => route === 'overview', render, onClick,
     onChange(node) {
+      if (node.id === 'cleanup-holds-filter') {
+        void loadCleanupHoldsPreview(node.value);
+        return true;
+      }
       if (node.dataset.overviewAccountingFilter) {
         updateFilter(node.dataset.overviewAccountingFilter, node.value);
         A.$('#' + node.id)?.focus({ preventScroll: true });

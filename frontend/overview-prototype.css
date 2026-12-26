@@ -385,3 +385,169 @@ a.overview-task:hover .overview-task-text strong { color: var(--primary); }
   .overview-customer-count { font-size: 25px; }
   .overview-data-table th, .overview-data-table td { padding-inline: 5px; }
 }
+
+/* 今日指挥台：战备红绿灯与 3 天内续费快催雷达 */
+.overview-readiness-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+.overview-readiness-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+.overview-readiness-card[data-level="danger"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+.overview-readiness-card[data-level="warn"] {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--line));
+}
+.overview-readiness-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.overview-readiness-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.overview-readiness-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+.overview-readiness-dot[data-level="ok"] { background: var(--success); }
+.overview-readiness-dot[data-level="warn"] { background: var(--warning); }
+.overview-readiness-dot[data-level="danger"] { background: var(--danger); }
+.overview-readiness-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.overview-readiness-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.overview-readiness-chip[data-level="ok"] {
+  background: var(--success-soft);
+  color: var(--success);
+}
+.overview-readiness-chip[data-level="warn"] {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.overview-readiness-chip[data-level="danger"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.overview-readiness-meta {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--secondary);
+}
+.overview-readiness-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.overview-renewal-radar-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.overview-renewal-radar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+}
+.overview-renewal-radar-main {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.overview-renewal-radar-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.overview-renewal-radar-sub {
+  font-size: 12px;
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.overview-renewal-radar-ops {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.holds-cleanup-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.holds-cleanup-item {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-soft);
+  font-size: 12.5px;
+  display: grid;
+  gap: 4px;
+}
+.holds-cleanup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+@media (max-width: 1150px) {
+  .overview-readiness-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .overview-readiness-grid { grid-template-columns: minmax(0, 1fr); }
+}

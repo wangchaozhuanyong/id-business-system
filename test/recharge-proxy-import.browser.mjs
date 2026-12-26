@@ -11,8 +11,8 @@ const proxyLink = '#sidebar a[href="' + proxyRoute + '"]';
 
 async function openProxyFromSidebar(page) {
   if (page.viewportSize().width <= 900) await page.locator('#nav-toggle').click();
-  const group = page.locator('#sidebar .nav-group').filter({ has: page.getByRole('button', { name: '线上代充', exact: true }) });
-  const toggle = group.getByRole('button', { name: '线上代充', exact: true });
+  const group = page.locator('#sidebar .nav-group').filter({ has: page.getByRole('button', { name: '代充工作台', exact: true }) });
+  const toggle = group.getByRole('button', { name: '代充工作台', exact: true });
   if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
   const link = group.getByRole('link', { name: '代理池', exact: true });
   assert.equal(await page.locator(proxyLink).count(), 1);
@@ -378,7 +378,7 @@ test('代理池直达和侧栏沿用充值代理管理角色范围', async t => 
         return;
       }
       await page.getByText('当前账号无权打开此页面', { exact: true }).waitFor();
-      const group = page.locator('#sidebar').getByRole('button', { name: '线上代充', exact: true });
+      const group = page.locator('#sidebar').getByRole('button', { name: '代充工作台', exact: true });
       if (await group.count() && await group.getAttribute('aria-expanded') === 'false') await group.click();
       assert.equal(await page.locator(proxyLink).count(), 0);
       assert.equal(await page.locator(activePage + ' iframe').count(), 0);

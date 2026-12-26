@@ -427,7 +427,7 @@ test('网站总览的经营、库存与客户统计', { timeout: 120_000 }, asyn
     await page.locator('.overview-chart-data').waitFor();
     await refreshed(page);
     assert.equal(await page.getByRole('heading', { name: '网站总览', exact: true }).count(), 1);
-    assert.equal(await page.locator('#sidebar a[href="#/overview"]').innerText(), '网站总览');
+    assert.equal(await page.locator('#sidebar .nav-heading[href="#/overview"]').innerText(), '今日指挥台');
     assert.equal(await page.locator('.website-overview').getByText('常用入口', { exact: true }).count(), 0);
     assert.equal(await page.locator('[data-action="overview-plan"]').count(), 0);
     assert.equal(await range(page, '近 7 天').getAttribute('aria-pressed'), 'true');

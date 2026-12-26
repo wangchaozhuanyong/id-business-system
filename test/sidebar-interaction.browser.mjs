@@ -74,7 +74,7 @@ test('interaction sounds use real browser audio after opt-in', { timeout: 50_000
     const { page, context } = await observeAudio(browser, { viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' });
     try {
       const first = page.locator('#sidebar .nav-heading').first();
-      const second = page.locator('#sidebar [data-group="账号管理"]');
+      const second = page.locator('#sidebar [data-group="资产与发码库"]');
       const adjacent = await second.boundingBox();
       const rest = await first.boundingBox();
       await first.hover();
@@ -171,7 +171,7 @@ test('interaction sounds use real browser audio after opt-in', { timeout: 50_000
     const enabled = page.getByLabel('开启轻音效');
     const volume = page.getByLabel('交互音效音量');
     const first = page.locator('#sidebar .nav-heading').first();
-    const group = page.locator('#sidebar [data-group="账号管理"]');
+    const group = page.locator('#sidebar [data-group="资产与发码库"]');
     const assertPreference = async (on, level) => {
       assert.equal(await controls.getAttribute('data-enabled'), String(on));
       assert.equal(await enabled.isChecked(), on);
@@ -283,7 +283,7 @@ test('interaction sounds use real browser audio after opt-in', { timeout: 50_000
       const tools = page.locator('#mobile-tools-panel');
       if (await tools.evaluate(node => node.matches(':popover-open'))) await page.locator('#mobile-tools-toggle').tap();
       await page.locator('#nav-toggle').tap();
-      const group = page.locator('#sidebar [data-group="账号管理"]');
+      const group = page.locator('#sidebar [data-group="资产与发码库"]');
       await group.tap();
       await page.locator('#sidebar .nav-child').first().waitFor();
       assert.equal(await countTones(page), 0);
@@ -306,7 +306,7 @@ test('插件管理保留邮箱查询子导航，展开、直达和刷新使用�
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
     const side = page.locator('#sidebar'), toggle = page.locator('#nav-toggle');
-    const group = side.getByRole('button', { name: '插件管理', exact: true });
+    const group = side.getByRole('button', { name: '资产与发码库', exact: true });
     const child = side.getByRole('link', { name: '邮箱查询', exact: true });
     await page.goto(origin + '/#/' + start);
     await toggle.click(); // Open the mobile menu or switch the desktop sidebar to its icon rail.
@@ -320,7 +320,7 @@ test('插件管理保留邮箱查询子导航，展开、直达和刷新使用�
     await child.click();
     await page.waitForURL('**/#/plugins/mailboxes');
     await page.getByRole('heading', { name: '邮箱查询', exact: true }).waitFor();
-    assert.equal(await page.locator('#breadcrumbs').textContent(), '插件管理');
+    assert.equal(await page.locator('#breadcrumbs').textContent(), '资产与发码库');
     await page.reload();
     await page.getByRole('heading', { name: '邮箱查询', exact: true }).waitFor();
     if (mobile) await toggle.click();

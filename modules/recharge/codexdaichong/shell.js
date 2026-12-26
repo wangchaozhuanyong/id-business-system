@@ -1080,6 +1080,12 @@
       for (const eventName of ['pointerdown', 'keydown', 'wheel', 'paste', 'input']) {
         window.addEventListener(eventName, notifyHostInteraction, { capture: true, passive: true });
       }
+      window.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          window.parent.postMessage({ type: 'id-open-command-palette' }, origin);
+        }
+      });
     }
     if (root.hasAttribute('data-recharge-viewport'))
       for (const log of document.querySelectorAll('.runtime-log-pre-wrap')) observer.observe(log);

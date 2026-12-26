@@ -221,129 +221,114 @@ const orderSubmissionViews = [
 const orderSubmissionRoute = (route) => route === 'workspace/order' ? orderSubmissionViews[0][1]
   : orderSubmissionViews.find(([, path]) => path === route)?.[1] || window.IDDesignAPI?.modules.commerce?.sourceProductRoute?.(route);
 const navigation = [
-  ['网站总览', 'grid', [['网站总览', 'overview']]],
+  ['今日指挥台', 'grid', [['网站总览', 'overview']]],
   [
-    '快速操作',
-    'work',
+    '代充工作台',
+    'card',
     [
-      ...orderSubmissionViews,
-      ['续费管理', 'workspace/renewals'],
-      ['财务续费', 'workspace/finance-renewals'],
-      ['客户录入', 'customers/new'],
-      ['租户录入', 'customers/new/tenant'],
+      ['兑换开通', 'workspace/recharge'],
+      ['手动充值', 'recharge/start'],
+      ['ChatGPT 充值', 'online-recharge/chatgpt'],
+      ['代理池', 'online-recharge/proxies'],
+      ['CDK 管理', 'online-recharge/cdks'],
       ['充值码提取', 'workspace/recharge-codes'],
-      ['兑换开通', 'workspace/recharge']
+      ['Claude 充值', 'online-recharge/claude', true]
     ]
   ],
   [
-    '管理快捷',
-    'bolt',
+    '订单与续费',
+    'orders',
+    [
+      ...orderSubmissionViews,
+      ['GPT 订单', 'orders/gpt'],
+      ['Claude 订单', 'orders/claude'],
+      ['Gemini 订单', 'orders/gemini'],
+      ['Grok 订单', 'orders/grok'],
+      ['续费管理', 'workspace/renewals'],
+      ['财务续费', 'workspace/finance-renewals'],
+      ['全部订阅', 'subscriptions/all'],
+      ['按银行卡', 'subscriptions/bank-cards'],
+      ['按苹果 ID', 'subscriptions/apple-ids'],
+      ['GPT 订阅管理', 'subscriptions/gpt'],
+      ['Claude 订阅管理', 'subscriptions/claude'],
+      ['Gemini 订阅管理', 'subscriptions/gemini'],
+      ['Grok 订阅管理', 'subscriptions/grok'],
+      ['客户数据', 'customers/list'],
+      ['租户数据', 'customers/tenants'],
+      ['客户录入', 'customers/new'],
+      ['租户录入', 'customers/new/tenant']
+    ]
+  ],
+  [
+    '资产与发码库',
+    'key',
     [
       ['账号提取', 'workspace/account-extract'],
       ['邮箱提取', 'workspace/mail-extract'],
       ['提取与归还', 'workspace/extractions'],
-      ['手动充值', 'recharge/start']
-    ]
-  ],
-  [
-    '邮箱管理',
-    'mail',
-    [
-      ['动态验证码', 'staff/authenticator'],
-      ['谷歌邮箱', 'mailboxes/google'],
-      ['苹果隐藏邮箱', 'mailboxes/relay'],
-      ['微软邮箱', 'mailboxes/microsoft']
-    ]
-  ],
-  [
-    '账号管理',
-    'key',
-    [
       ['GPT 账号', 'accounts/gpt'],
       ['Claude 账号', 'accounts/claude'],
-      ['苹果 ID 余额', 'accounts/apple-balances'],
       ['Gemini 账号', 'accounts/gemini'],
-      ['Grok 账号', 'accounts/grok']
+      ['Grok 账号', 'accounts/grok'],
+      ['苹果 ID 余额', 'accounts/apple-balances'],
+      ['谷歌邮箱', 'mailboxes/google'],
+      ['苹果隐藏邮箱', 'mailboxes/relay'],
+      ['微软邮箱', 'mailboxes/microsoft'],
+      ['动态验证码', 'staff/authenticator'],
+      ['邮箱查询', 'plugins/mailboxes']
     ]
   ],
   [
-    '客户资料',
-    'users',
+    '财务与运维',
+    'monitor',
     [
-      ['客户数据', 'customers/list'],
-      ['租户数据', 'customers/tenants']
-    ]
-  ],
-  [
-    '订单管理',
-    'orders',
-    [
-      ['GPT 订单', 'orders/gpt'],
-      ['Claude 订单', 'orders/claude'],
-      ['Gemini 订单', 'orders/gemini'],
-      ['Grok 订单', 'orders/grok']
-    ]
-  ],
-  ['订阅管理', 'orders', [
-    ['全部订阅', 'subscriptions/all'],
-    ['按银行卡', 'subscriptions/bank-cards'],
-    ['按苹果 ID', 'subscriptions/apple-ids'],
-    ['GPT 订阅管理', 'subscriptions/gpt'],
-    ['Claude 订阅管理', 'subscriptions/claude'],
-    ['Gemini 订阅管理', 'subscriptions/gemini'],
-    ['Grok 订阅管理', 'subscriptions/grok']
-  ]],
-  [
-    '线上代充',
-    'card',
-    [
-      ['ChatGPT 充值', 'online-recharge/chatgpt'],
-      ['代理池', 'online-recharge/proxies'],
-      ['CDK 管理', 'online-recharge/cdks'],
-      ['Claude 充值', 'online-recharge/claude', true]
-    ]
-  ],
-  ['数据管理', 'database', [
-    ['订单统计', 'orders/statistics'],
-    ['客户流失', 'workspace/customer-loss'],
-    ['员工数据统计', 'data-management/employee-statistics']
-  ]],
-  ['插件管理', 'grid', [
-    ['邮箱查询', 'plugins/mailboxes'],
-  ]],
-  ['数据中心', 'database', [['数据中心', 'data']]],
-  ['监控中心', 'monitor', [
-    ['网站监控', 'plugins/websites'],
-    ['性能与错误', 'monitor/performance'],
-    ['监控通知', 'settings/monitoring']
-  ]],
-  [
-    '系统设置',
-    'settings',
-    [
+      ['订单统计', 'orders/statistics'],
+      ['客户流失', 'workspace/customer-loss'],
+      ['员工数据统计', 'data-management/employee-statistics'],
+      ['数据中心', 'data'],
+      ['网站监控', 'plugins/websites'],
+      ['性能与错误', 'monitor/performance'],
+      ['监控通知', 'settings/monitoring'],
+      ['汇率采集', 'settings/exchange-rates'],
       ['员工与权限', 'settings/accounts'],
       ['登录安全', 'settings/security'],
       ['邮箱分类', 'settings/mail-types'],
       ['下拉设置', 'settings/costs'],
       ['代付国家', 'settings/payment-countries'],
-      ['汇率采集', 'settings/exchange-rates'],
       ['系统信息', 'settings/information'],
       ['登录记录', 'settings/login-logs'],
       ['操作记录', 'settings/audit']
     ]
   ]
 ];
+const LEGACY_NAVIGATION_ALIASES = Object.freeze({
+  网站总览: '今日指挥台',
+  快速操作: '订单与续费',
+  管理快捷: '资产与发码库',
+  邮箱管理: '资产与发码库',
+  账号管理: '资产与发码库',
+  客户资料: '订单与续费',
+  订单管理: '订单与续费',
+  订阅管理: '订单与续费',
+  线上代充: '代充工作台',
+  数据管理: '财务与运维',
+  插件管理: '资产与发码库',
+  数据中心: '财务与运维',
+  监控中心: '财务与运维',
+  系统设置: '财务与运维'
+});
 const registeredPages = new Map();
 
 function registerPage(page, loadPage, renderLoading) {
-  const group = navigation.find(([name]) => name === page.navigation);
+  const targetNav = LEGACY_NAVIGATION_ALIASES[page.navigation] || page.navigation;
+  const group = navigation.find(([name]) => name === targetNav);
   const occupied = navigation.some(([, , children]) => children.some(([, route]) => route === page.route));
   if (!group || occupied || window.IDDesignModules.some(module => module.id === page.id || module.matches(page.route)))
     throw new Error('页面入口重复或未找到所属导航：' + page.route);
   const children = group[2], relativeTo = page.before || page.after;
-  const anchor = children.findIndex(([, route]) => route === relativeTo);
-  if (relativeTo && anchor < 0) throw new Error('未找到页面的导航位置：' + page.route);
-  const position = relativeTo ? anchor + Number(Boolean(page.after)) : children.length;
+  const anchor = relativeTo ? children.findIndex(([, route]) => route === relativeTo) : -1;
+  if (relativeTo && anchor < 0 && page.navigation === targetNav) throw new Error('未找到页面的导航位置：' + page.route);
+  const position = anchor >= 0 ? anchor + Number(Boolean(page.after)) : children.length;
   children.splice(position, 0, [page.label, page.route]);
   registeredPages.set(page.route, page);
   let instance, loading, failed = false, attempts = 0;
@@ -1318,7 +1303,7 @@ function permittedRoute(route) {
 function startingRoute() {
   if (!window.IDLocalData?.authRequired) return 'mailboxes/google';
   return ({ supervisor: 'staff/team', finance: 'overview', registrar: 'staff/registration',
-    employee: 'staff/customers' })[state.actor?.role] || 'mailboxes/google';
+    employee: 'staff/customers' })[state.actor?.role] || 'overview';
 }
 function isOrderSubmissionView(route) {
   return Boolean(orderSubmissionRoute(route) || window.IDDesignAPI?.modules.commerce?.isOrderEntry?.(route));
@@ -1534,7 +1519,7 @@ document.addEventListener('input', event => {
   }
 });
 function hasSidebarSubmenu(group, children) {
-  return children.length > 1 || group === '插件管理' || group === '监控中心';
+  return children.length > 1 || group === '资产与发码库' || group === '财务与运维';
 }
 function syncSidebarVisibility() {
   const mobile = window.innerWidth <= 900;
@@ -1567,7 +1552,7 @@ function renderSidebar(openCurrent = false) {
   const renewalCount = permittedRoute('workspace/renewals')
     ? window.IDDesignAPI.modules.commerce?.renewalReminderCount?.() || 0 : 0;
   $('#sidebar').innerHTML =
-    `<a class="brand" href="#/mailboxes/google" aria-label="AI订阅管理系统首页" title="AI订阅管理系统"><img class="brand-mark" src="/brand/ai-subscription-mark.png" width="36" height="36" alt="" /><span class="brand-name">AI订阅管理系统</span></a><nav class="sidebar-navigation" tabindex="0" aria-label="业务模块导航">${allowedNavigation
+    `<a class="brand" href="#/overview" aria-label="AI订阅管理系统首页" title="AI订阅管理系统"><img class="brand-mark" src="/brand/ai-subscription-mark.png" width="36" height="36" alt="" /><span class="brand-name">AI订阅管理系统</span></a><nav class="sidebar-navigation" tabindex="0" aria-label="业务模块导航">${allowedNavigation
       .map(([group, iconName, children]) => {
         const direct = !hasSidebarSubmenu(group, children);
         const active = currentGroup?.[0] === group;
@@ -3792,6 +3777,24 @@ window.addEventListener('resize', () => {
   syncSidebarVisibility();
 });
 let designIdCounter = 0;
+let pendingManualHandoff = null;
+function handoffToManualRecharge({ json = '', plan = '', email = '', reason = '' } = {}) {
+  pendingManualHandoff = {
+    json: typeof json === 'string' ? json : '',
+    plan: typeof plan === 'string' ? plan : '',
+    email: typeof email === 'string' ? email : '',
+    reason: typeof reason === 'string' ? reason : '',
+    at: Date.now()
+  };
+  designGo('recharge/start');
+}
+function consumeManualHandoff() {
+  const current = pendingManualHandoff;
+  pendingManualHandoff = null;
+  if (!current || Date.now() - current.at > 5 * 60_000) return null;
+  return current;
+}
+window.addEventListener('pagehide', () => { pendingManualHandoff = null; });
 function designGo(route, entryState = null) {
   const target = '#/' + String(route).replace(/^#?\/?/, '');
   if (
@@ -3942,6 +3945,8 @@ window.IDDesignAPI = {
   render,
   navigate,
   go: designGo,
+  handoffToManualRecharge,
+  consumeManualHandoff,
   addCalendarMonth,
   nowText: () => '2026-11-03 10:30',
   newId: (prefix = 'record') => `${prefix}-demo-${Date.now()}-${++designIdCounter}`,

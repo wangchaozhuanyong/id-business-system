@@ -142,27 +142,27 @@ test('shared layouts preserve alignment, readable controls and stable navigation
     const expandedGroups = () => sidebar.locator('.nav-heading[aria-expanded="true"]')
       .evaluateAll(buttons => buttons.map(button => button.dataset.group));
     await go('accounts/claude');
-    assert.deepEqual(await expandedGroups(), ['账号管理']);
+    assert.deepEqual(await expandedGroups(), ['资产与发码库']);
     assert.equal(await sidebar.locator('.nav-children').count(), 1);
     assert.equal(await sidebar.locator('a[href="#/accounts/claude"]').getAttribute('aria-current'), 'page');
 
-    const mailboxes = sidebar.getByRole('button', { name: '邮箱管理', exact: true });
-    await mailboxes.press('Enter');
-    assert.deepEqual(await expandedGroups(), ['邮箱管理']);
+    const orders = sidebar.getByRole('button', { name: '订单与续费', exact: true });
+    await orders.press('Enter');
+    assert.deepEqual(await expandedGroups(), ['订单与续费']);
     assert.equal(await sidebar.locator('a[href="#/accounts/claude"]').count(), 0);
-    assert(await mailboxes.evaluate(button => document.activeElement === button));
+    assert(await orders.evaluate(button => document.activeElement === button));
     await page.evaluate(() => window.IDDesignAPI.render());
-    assert.deepEqual(await expandedGroups(), ['邮箱管理']);
-    await mailboxes.press('Space');
+    assert.deepEqual(await expandedGroups(), ['订单与续费']);
+    await orders.press('Space');
     assert.deepEqual(await expandedGroups(), []);
 
-    await mailboxes.click();
-    await sidebar.getByRole('link', { name: '谷歌邮箱', exact: true }).click();
-    await page.waitForURL(origin + '/#/mailboxes/google');
-    assert.deepEqual(await expandedGroups(), ['邮箱管理']);
+    await orders.click();
+    await sidebar.getByRole('link', { name: 'GPT 订单', exact: true }).click();
+    await page.waitForURL(origin + '/#/orders/gpt');
+    assert.deepEqual(await expandedGroups(), ['订单与续费']);
     await page.goBack();
     await page.locator('#main[data-layout-route="accounts/claude"]').waitFor();
-    assert.deepEqual(await expandedGroups(), ['账号管理']);
+    assert.deepEqual(await expandedGroups(), ['资产与发码库']);
   });
 
   await t.test('GPT and Claude order columns align and narrow labels remain usable', async () => {

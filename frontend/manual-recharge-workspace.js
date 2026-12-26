@@ -818,12 +818,20 @@
         void list();
       }
     });
+    const handoff = A.consumeManualHandoff?.() || null;
+    if (handoff?.json) {
+      el('mr-json').value = handoff.json;
+    }
     readAccount();
     el('mr-window-search').value = draft?.windowSearch || '';
-    el('mr-notes').value = draft?.notes || '';
+    el('mr-notes').value = draft?.notes || (handoff?.reason ? `自动转手动：${handoff.reason}`.slice(0, 300) : '');
     notesEdited = draft?.notesEdited || false;
     selectedProxy = draft?.proxy || 'auto';
-    void loadRoutes(draft?.plan || '');
+    const initialPlan = (handoff?.plan && Object.hasOwn(labels, handoff.plan)) ? handoff.plan : (draft?.plan || '');
+    void loadRoutes(initialPlan);
+    if (handoff?.json) {
+      message('mr-result', '已从自动代充带入账号 JSON，请确认套餐后一键测速并打开浏览器。');
+    }
     void occupancy();
     pane(draft?.activePane || (el('mr-address-panel').hidden ? 'windows' : 'address'));
     if (activePane === 'address' && addressMounted) void A.modules.bitbrowserAddresses.refreshAddress();

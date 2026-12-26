@@ -466,6 +466,96 @@ function adaptHostedCardPool(source) {
             }
             cardReuseDrawerReturnFocus = null;
         }
+        let cardLedgerReturnFocus = null;
+        function handleCardLedgerKeydown(event) {
+            if (event.key === 'Escape' && !event.defaultPrevented && !event.target.closest('.title-help[open]')) {
+                event.preventDefault();
+                closeCardLedgerDrawer();
+            }
+        }
+        function openCardLedgerDrawer(triggerBtn) {
+            const drawer = document.getElementById('card_ledger_drawer');
+            const backdrop = document.getElementById('card_ledger_backdrop');
+            if (!drawer || !backdrop || !drawer.hidden) return;
+            cardLedgerReturnFocus = triggerBtn || document.activeElement;
+            backdrop.hidden = false;
+            drawer.hidden = false;
+            requestAnimationFrame(() => {
+                if (drawer.hidden) return;
+                backdrop.classList.add('is-open');
+                drawer.classList.add('is-open');
+            });
+            document.addEventListener('keydown', handleCardLedgerKeydown);
+            drawer.querySelector('.card-reuse-drawer-close')?.focus();
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            void loadCardLedger();
+        }
+        function closeCardLedgerDrawer() {
+            const drawer = document.getElementById('card_ledger_drawer');
+            const backdrop = document.getElementById('card_ledger_backdrop');
+            if (!drawer || !backdrop || drawer.hidden) return;
+            drawer.classList.remove('is-open');
+            backdrop.classList.remove('is-open');
+            drawer.hidden = true;
+            backdrop.hidden = true;
+            document.removeEventListener('keydown', handleCardLedgerKeydown);
+            if (cardLedgerReturnFocus && typeof cardLedgerReturnFocus.focus === 'function') {
+                cardLedgerReturnFocus.focus();
+            }
+            cardLedgerReturnFocus = null;
+        }
+        async function loadCardLedger() {
+            const summaryEl = document.getElementById('card_ledger_summary');
+            const statusEl = document.getElementById('card_ledger_status');
+            const tbody = document.getElementById('card_ledger_body');
+            if (!summaryEl || !statusEl || !tbody) return;
+            statusEl.textContent = '正在汇总单卡资金账本…';
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px 0;color:var(--text-secondary)">正在读取账本数据…</td></tr>';
+            try {
+                const res = await fetch(new URL('api/local/command-center/card-ledger', window.location.origin), {
+                    credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(10000)
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || !Array.isArray(data?.items)) {
+                    throw new Error(data?.error || '单卡账本暂时不可用');
+                }
+                const s = data.summary || {};
+                summaryEl.innerHTML = [
+                    ['统计卡片数', String(s.totalCards ?? 0) + ' 张'],
+                    ['成功扣款', String(s.totalSuccessCharges ?? 0) + ' 笔'],
+                    ['拒付 / 失败', String(s.totalDeclinedCharges ?? 0) + ' 笔'],
+                    ['估算总成本', '¥' + Number(s.totalEstimatedCny || 0).toFixed(2)]
+                ].map(([label, val]) => '<div class="card-ledger-stat"><span>' + escapeHtml(label) + '</span><strong>' + escapeHtml(val) + '</strong></div>').join('');
+                if (!data.items.length) {
+                    statusEl.textContent = '暂无卡片或账单扣款记录。';
+                    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px 0;color:var(--text-secondary)">暂无记录</td></tr>';
+                    return;
+                }
+                statusEl.textContent = '共汇总 ' + data.items.length + ' 张卡（折合人民币按最新采集汇率估算）';
+                tbody.innerHTML = data.items.map(item => {
+                    const foreignText = Object.entries(item.foreignTotals || {})
+                        .map(([cur, amt]) => cur + ' ' + Number(amt).toFixed(2)).join(' · ') || '—';
+                    const cnyText = item.estimatedCny > 0
+                        ? '¥' + Number(item.estimatedCny).toFixed(2) + (item.missingFxCurrencies?.length ? ' *' : '')
+                        : '—';
+                    const ordersText = item.linkedOrderCount > 0
+                        ? item.linkedOrderCount + ' 单' + (item.linkedOrderNos?.length ? '（' + item.linkedOrderNos.slice(0, 2).join(', ') + '）' : '')
+                        : '0 单';
+                    return '<tr>' +
+                        '<td><code>•••• ' + escapeHtml(item.last4 || '----') + '</code>' + (item.holder ? '<div style="font-size:11px;color:var(--text-secondary)">' + escapeHtml(item.holder) + '</div>' : '') + '</td>' +
+                        '<td>' + escapeHtml(item.status || '—') + '</td>' +
+                        '<td><strong>' + Number(item.successCharges || 0) + '</strong> / <span style="color:var(--error-text)">' + Number(item.declinedCharges || 0) + '</span></td>' +
+                        '<td>' + escapeHtml(foreignText) + '</td>' +
+                        '<td><strong>' + escapeHtml(cnyText) + '</strong></td>' +
+                        '<td>' + escapeHtml(ordersText) + '</td>' +
+                        '</tr>';
+                }).join('');
+            } catch (error) {
+                summaryEl.innerHTML = '';
+                statusEl.textContent = error?.message || '读取单卡账本失败';
+                tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px 0;color:var(--error-text)">' + escapeHtml(error?.message || '读取失败') + '</td></tr>';
+            }
+        }
         async function loadCardReuseLimits() {
             const edit = cardReuseEdit = {};
             const status = document.getElementById('card_reuse_limits_status');
@@ -2313,6 +2403,7 @@ function adaptRedeemSubmission(source, workspace) {
             setButtonText(startBtn, START_PENDING_TEXT);`],
     ['                if (data.success && data.jobKey) {', `                if (response.ok && data?.success === true && validRechargeJobKey(data.jobKey)) {
                     finishSubmissionRecord();
+                    ${workspace ? 'lastSubmittedSessionJson = tokenInput.value;' : ''}
                     tokenInput.value = '';`],
     ["                } else {\n                    hideProgress();\n                    updateFlowUI(2, 'failed');", `
                 } else if (!submissionRefused(response.status, data)) {
@@ -2477,6 +2568,7 @@ function adaptRechargeProgress(source, workspace) {
         window.addEventListener('pagehide', () => {
             clearTaskStatusPolling();
             tokenInput.value = '';
+            lastSubmittedSessionJson = '';
             if (!activationLocked) { resetRedeemFlow(); }
         });` : ''}
 
@@ -2610,6 +2702,7 @@ function adaptRechargeProgress(source, workspace) {
             if (renewalUnconfirmed) window.idRechargeWorkspaceLog?.receipt('自动续订取消状态未确认，请到目标账号账单页核对。', 'review');
             window.idRechargeWorkspaceLog?.state('finished', status);
             if (succeeded) {
+                lastSubmittedSessionJson = '';
                 setWorkspaceOutcome('');
                 workspaceUi.showResult(data, verifiedCdk, verifiedPlan.hidden ? '' : plan.textContent);
             } else if (status === 'failed') {
@@ -2842,6 +2935,15 @@ function adaptWorkspaceRecharge(source) {
             <button type="button" id="backToStep1" class="btn-secondary" hidden>更换兑换码</button>
           </div>
           <p id="workspaceVerifiedPlan" class="workspace-recharge-verified" role="status" hidden></p>
+          <div id="workspaceDirectBar" class="workspace-direct-bar" hidden>
+            <span class="workspace-direct-label">内部直充</span>
+            <div class="workspace-direct-buttons">
+              <button type="button" class="btn-secondary workspace-direct-btn" data-direct-plan="plus">直充 Plus</button>
+              <button type="button" class="btn-secondary workspace-direct-btn" data-direct-plan="pro100">直充 Pro 100</button>
+              <button type="button" class="btn-secondary workspace-direct-btn" data-direct-plan="pro200">直充 Pro 200</button>
+              <button type="button" class="btn-secondary workspace-direct-btn" data-direct-plan="pro500">直充 Pro 500</button>
+            </div>
+          </div>
           <p class="field-hint workspace-clipboard-status" id="cdkInputClipboardStatus" role="status"></p>
           <p class="status-message" id="workspaceCodeFeedback" role="status"></p>
         </div>
@@ -2861,6 +2963,7 @@ function adaptWorkspaceRecharge(source) {
           </div>
           <p class="field-hint" id="tokenInputClipboardStatus" role="status"></p>
           <p id="workspaceAccountHint" class="field-hint" aria-live="polite"></p>
+          <div id="workspaceCustomerIntel" class="workspace-customer-intel" hidden aria-live="polite"></div>
         </div>
       </div>
       <div class="workspace-recharge-footer">
@@ -2921,6 +3024,7 @@ function adaptWorkspaceRecharge(source) {
         <p id="workspaceOutcomeDetail" class="workspace-outcome-detail" hidden></p>
         <div class="workspace-outcome-actions">
           <button type="button" id="workspaceRetryBtn" class="btn-primary">原资料重试</button>
+          <button type="button" id="workspaceTransferManualBtn" class="btn-primary" hidden>转手动弹窗继续</button>
           <button type="button" id="workspaceCopyPendingBtn" class="btn-primary" hidden>复制核对信息</button>
           <button type="button" id="workspaceQueryCodeBtn" class="btn-secondary" hidden>查询该兑换码</button>
           <button type="button" id="workspaceUnlockEditBtn" class="btn-secondary">修改账号 / 换码</button>
@@ -2941,6 +3045,7 @@ function adaptWorkspaceRecharge(source) {
       <p class="workspace-receipt-renewal" data-receipt-renewal hidden></p>
       <div class="workspace-result-actions">
         <button type="button" id="workspaceReceiptOpen" class="btn-primary" aria-haspopup="dialog">查看充值详情</button>
+        <button type="button" data-copy-delivery class="btn-secondary">复制客户交付话术</button>
         <button type="button" data-copy-receipt class="btn-secondary">复制充值信息</button>
         <button type="button" id="workspaceResultReset" class="btn-primary">继续充值下一笔</button>
       </div>
@@ -2961,6 +3066,7 @@ function adaptWorkspaceRecharge(source) {
     </div>
     <footer>
       <p data-receipt-feedback role="status"></p>
+      <button type="button" data-copy-delivery class="btn-secondary">复制客户交付话术</button>
       <button type="button" data-copy-receipt class="btn-primary">复制订单信息</button>
     </footer>
   </dialog>
@@ -3001,10 +3107,171 @@ function adaptWorkspaceRechargeScript(source) {
         const outcomeText = document.getElementById('workspaceOutcomeText');
         const outcomeDetail = document.getElementById('workspaceOutcomeDetail');
         const retryOutcomeBtn = document.getElementById('workspaceRetryBtn');
+        const transferManualBtn = document.getElementById('workspaceTransferManualBtn');
         const copyPendingBtn = document.getElementById('workspaceCopyPendingBtn');
         const queryCodeBtn = document.getElementById('workspaceQueryCodeBtn');
         const unlockEditBtn = document.getElementById('workspaceUnlockEditBtn');
         const nextOrderBtn = document.getElementById('workspaceNextOrderBtn');
+        const directBar = document.getElementById('workspaceDirectBar');
+        const customerIntel = document.getElementById('workspaceCustomerIntel');
+        let verifiedPlanKey = '';
+        let lastSubmittedSessionJson = '';
+        let intelTimer = null;
+        let intelController = null;
+        let intelEmail = '';
+        function canUseDirectRecharge() {
+            try {
+                const role = window.parent?.IDDesignAPI?.state?.actor?.role;
+                return Boolean(window.parent?.IDLocalData && (!role || ['admin', 'super'].includes(role)));
+            } catch {
+                return false;
+            }
+        }
+        function canTransferToManual() {
+            try {
+                const availableJson = tokenInput.value.trim() || lastSubmittedSessionJson.trim();
+                return Boolean(
+                    availableJson &&
+                    typeof window.parent?.IDDesignAPI?.handoffToManualRecharge === 'function' &&
+                    window.parent.IDDesignAPI.canVisit('recharge/start')
+                );
+            } catch {
+                return false;
+            }
+        }
+        function syncDirectBar() {
+            if (!directBar) return;
+            directBar.hidden = !canUseDirectRecharge() || Boolean(verifiedCdk);
+        }
+        syncDirectBar();
+        if (directBar) {
+            directBar.addEventListener('click', async (event) => {
+                const btn = event.target.closest('[data-direct-plan]');
+                if (!btn || btn.disabled || verifiedCdk || redeemBtn.disabled) return;
+                const planType = btn.dataset.directPlan;
+                const buttons = [...directBar.querySelectorAll('[data-direct-plan]')];
+                const originalLabel = btn.textContent;
+                buttons.forEach(b => { b.disabled = true; });
+                btn.textContent = '生成中…';
+                clearCodeFeedback();
+                try {
+                    const res = await fetch(new URL('api/local/command-center/direct-cdk', window.location.origin), {
+                        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ planType })
+                    });
+                    const payload = await res.json().catch(() => ({}));
+                    if (!res.ok || !payload?.cdk) throw new Error(payload?.error || '内部直充发码失败');
+                    cdkInput.value = payload.cdk;
+                    cdkInput.dispatchEvent(new Event('input', { bubbles: true }));
+                    cdkInput.dispatchEvent(new Event('workspace-verify'));
+                } catch (err) {
+                    showStatus(err?.message || '内部直充发码失败，请重试', 'error');
+                } finally {
+                    btn.textContent = originalLabel;
+                    buttons.forEach(b => { b.disabled = false; });
+                }
+            });
+        }
+        function parseTokenExpiryInfo(session) {
+            if (!session || typeof session !== 'object') return null;
+            let expMs = NaN;
+            const access = String(session.accessToken || session.access_token || '');
+            if (access.split('.').length >= 2) {
+                try {
+                    const claims = decodeJwtPart(access.split('.')[1]);
+                    if (Number.isFinite(Number(claims?.exp))) expMs = Number(claims.exp) * 1000;
+                } catch {}
+            }
+            if (!Number.isFinite(expMs) && session.expires) {
+                expMs = Date.parse(String(session.expires));
+            }
+            if (!Number.isFinite(expMs)) return null;
+            const diffHours = (expMs - Date.now()) / 3_600_000;
+            if (diffHours <= 0) return { level: 'danger', text: 'Token 已过期，请重新获取 JSON' };
+            if (diffHours < 24) return { level: 'warn', text: 'Token 即将过期（剩 ' + Math.max(1, Math.round(diffHours)) + ' 小时）' };
+            return { level: 'ok', text: 'Token 有效（剩 ' + Math.floor(diffHours / 24) + ' 天）' };
+        }
+        function renderCustomerIntel(tokenInfo, lookupData, loading = false) {
+            if (!customerIntel) return;
+            const chips = [];
+            if (tokenInfo) {
+                chips.push({ level: tokenInfo.level, text: tokenInfo.text });
+            }
+            if (loading) {
+                chips.push({ level: 'muted', text: '正在反查历史客户与订单…' });
+            } else if (lookupData?.found) {
+                if (lookupData.customer) {
+                    const c = lookupData.customer;
+                    const who = ['老客 · ' + c.name, c.contact].filter(Boolean).join('（') + (c.contact ? '）' : '');
+                    chips.push({ level: 'primary', text: who });
+                }
+                if (lookupData.history?.totalOrders > 0) {
+                    const last = lookupData.lastOrder;
+                    const lastPrice = last && last.saleAmount ? (' (' + last.saleAmount + ' ' + last.saleCurrency + ')') : '';
+                    const lastExp = last && last.expiry ? (' · 到期 ' + last.expiry) : '';
+                    const lastSummary = last
+                        ? ('历史 ' + lookupData.history.totalOrders + ' 单 · 上次 ' + [last.product, last.plan].filter(Boolean).join(' ') + lastPrice + lastExp)
+                        : ('历史 ' + lookupData.history.totalOrders + ' 单');
+                    chips.push({ level: 'ok', text: lastSummary });
+                }
+                if (lookupData.inventoryMatch) {
+                    const inv = lookupData.inventoryMatch;
+                    chips.push({ level: 'muted', text: inv.kind + (inv.queryCode ? ' · 查询码 ' + inv.queryCode : '') });
+                }
+            } else if (lookupData && lookupData.found === false) {
+                chips.push({ level: 'muted', text: '新账号 · 暂无历史订单' });
+            }
+            if (!chips.length) {
+                customerIntel.hidden = true;
+                customerIntel.replaceChildren();
+                return;
+            }
+            customerIntel.hidden = false;
+            customerIntel.replaceChildren(...chips.map(item => {
+                const span = document.createElement('span');
+                span.className = 'workspace-intel-chip';
+                span.dataset.level = item.level;
+                span.textContent = item.text;
+                return span;
+            }));
+        }
+        function scheduleCustomerIntel(session, validEmail) {
+            clearTimeout(intelTimer);
+            intelController?.abort();
+            intelController = null;
+            if (!session || !validEmail) {
+                intelEmail = '';
+                renderCustomerIntel(null, null, false);
+                return;
+            }
+            const tokenInfo = parseTokenExpiryInfo(session);
+            let localEnabled = false;
+            try { localEnabled = Boolean(window.parent?.IDLocalData); } catch {}
+            if (!localEnabled) {
+                renderCustomerIntel(tokenInfo, null, false);
+                return;
+            }
+            intelEmail = validEmail;
+            renderCustomerIntel(tokenInfo, null, true);
+            intelTimer = setTimeout(async () => {
+                const controller = new AbortController();
+                intelController = controller;
+                try {
+                    const res = await fetch(new URL('api/local/command-center/customer-lookup?email=' + encodeURIComponent(validEmail), window.location.origin), {
+                        credentials: 'same-origin', cache: 'no-store',
+                        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
+                    });
+                    if (controller !== intelController || intelEmail !== validEmail) return;
+                    if (!res.ok) { renderCustomerIntel(tokenInfo, null, false); return; }
+                    const data = await res.json().catch(() => null);
+                    if (controller !== intelController || intelEmail !== validEmail) return;
+                    renderCustomerIntel(tokenInfo, data && typeof data.found === 'boolean' ? data : null, false);
+                } catch {
+                    if (controller === intelController && intelEmail === validEmail) renderCustomerIntel(tokenInfo, null, false);
+                }
+            }, 150);
+        }
         function formatWorkspaceDiagnostics(diagnostics) {
             if (!diagnostics || typeof diagnostics !== 'object') return '';
             const parts = [];
@@ -3022,6 +3289,7 @@ function adaptWorkspaceRechargeScript(source) {
                 delete outcomeBar.dataset.state;
                 outcomeText.textContent = '';
                 if (outcomeDetail) { outcomeDetail.textContent = ''; outcomeDetail.hidden = true; }
+                if (transferManualBtn) transferManualBtn.hidden = true;
                 return;
             }
             outcomeBar.hidden = false;
@@ -3037,15 +3305,30 @@ function adaptWorkspaceRechargeScript(source) {
             unlockEditBtn.hidden = !isFailed;
             copyPendingBtn.hidden = isFailed;
             queryCodeBtn.hidden = isFailed;
+            if (transferManualBtn) transferManualBtn.hidden = !canTransferToManual();
             nextOrderBtn.textContent = isFailed ? '清空开始下一笔' : '开始下一笔（清空当前）';
         }
         retryOutcomeBtn?.addEventListener('click', () => {
             if (!startBtn.disabled) startBtn.click();
         });
+        transferManualBtn?.addEventListener('click', () => {
+            if (!canTransferToManual()) return;
+            const rawJson = tokenInput.value.trim() ? tokenInput.value : lastSubmittedSessionJson;
+            lastSubmittedSessionJson = '';
+            const email = document.getElementById('workspaceAccount')?.textContent || '';
+            window.parent.IDDesignAPI.handoffToManualRecharge({
+                json: rawJson,
+                plan: verifiedPlanKey || '',
+                email: email && email !== '填写后显示' ? email : '',
+                reason: outcomeDetail?.textContent || outcomeText?.textContent || ''
+            });
+        });
         unlockEditBtn?.addEventListener('click', () => {
             setWorkspaceOutcome('');
             setWorkspaceVerified(false);
             verifiedCdk = '';
+            verifiedPlanKey = '';
+            syncDirectBar();
             cdkInput.focus();
         });
         nextOrderBtn?.addEventListener('click', () => {
@@ -3072,17 +3355,22 @@ function adaptWorkspaceRechargeScript(source) {
             cdkInput.readOnly = verified;
             redeemBtn.hidden = verified;
             backToStep1.hidden = !verified;
+            syncDirectBar();
             syncRechargeAccountLock();
         }
         function updateConfirmation() {
             const result = validateSessionInput(tokenInput.value, { silent: true });
-            workspaceUi.showAccount(parseSessionJsonInput(tokenInput.value), result.valid ? result.email : '');
+            const parsed = parseSessionJsonInput(tokenInput.value);
+            workspaceUi.showAccount(parsed, result.valid ? result.email : '');
             accountHint.textContent = tokenInput.value.trim() && !result.valid ? result.message : '';
+            scheduleCustomerIntel(result.valid ? parsed : null, result.valid ? result.email : '');
+            if (transferManualBtn && !outcomeBar.hidden) transferManualBtn.hidden = !canTransferToManual();
             startBtn.disabled = !verifiedCdk || !result.valid || submissionLocked();
         }
         function showExistingTaskAccount() {
             tokenInput.value = '';
             accountHint.textContent = '';
+            scheduleCustomerIntel(null, '');
             workspaceUi.showAccount(null, '', '未取得');
         }
   `
@@ -3177,6 +3465,7 @@ function adaptWorkspaceRechargeScript(source) {
     `
                     verifiedCdk = cdk;
                     const planType = data.data?.plan_type;
+                    verifiedPlanKey = Object.hasOwn(PLAN_LABELS, planType) ? planType : '';
                     const matchedPlan = Object.hasOwn(PLAN_LABELS, planType)
                         ? (typeof data.data.plan_label === 'string' && data.data.plan_label.trim()) || PLAN_LABELS[planType]
                         : '';
@@ -3236,9 +3525,12 @@ function adaptWorkspaceRechargeScript(source) {
     `
             startBtn.disabled = true;
             setButtonText(startBtn, START_DEFAULT_TEXT);
+            verifiedPlanKey = '';
+            lastSubmittedSessionJson = '';
             setWorkspaceVerified(false);
             setWorkspaceOutcome('');
             workspaceUi.showAccount(null, '');
+            scheduleCustomerIntel(null, '');
             workspaceUi.clearResult();
             workspaceUi.invalidateStock();
             accountHint.textContent = '';
@@ -3416,6 +3708,10 @@ function adaptHtml(source, kind, renewalScript) {
                             <i data-lucide="sliders-horizontal"></i>
                             一卡几充设置
                         </button>
+                        <button type="button" class="btn btn-secondary" id="open_card_ledger_btn" onclick="openCardLedgerDrawer(this)">
+                            <i data-lucide="wallet"></i>
+                            单卡账本
+                        </button>
                         <button class="btn btn-success" onclick="toggleCardPoolImportBox()">
                             <i data-lucide="upload"></i>
                             批量导入
@@ -3528,6 +3824,45 @@ function adaptHtml(source, kind, renewalScript) {
                         保存设置
                     </button>
                 </div>
+            </div>
+        </aside>
+
+        <div id="card_ledger_backdrop" class="card-reuse-drawer-backdrop" hidden onclick="closeCardLedgerDrawer()"></div>
+        <aside id="card_ledger_drawer" class="card-reuse-drawer card-ledger-drawer" role="dialog" aria-modal="true" aria-labelledby="card_ledger_title" hidden>
+            <div class="card-reuse-drawer-head">
+                <div class="title-with-help">
+                    <h2 class="panel-title" id="card_ledger_title">单卡资金账本</h2>
+                    <details class="title-help">
+                        <summary aria-label="查看单卡资金账本说明">ⓘ</summary>
+                        <div class="title-description">汇总每张卡的成功扣款笔数、拒付次数、原币总额、按最新汇率估算的人民币成本及关联订单数。不显示完整卡号与安全码。</div>
+                    </details>
+                </div>
+                <button type="button" class="card-reuse-drawer-close" aria-label="关闭单卡资金账本" onclick="closeCardLedgerDrawer()">
+                    <i data-lucide="x"></i>
+                </button>
+            </div>
+            <div class="card-reuse-drawer-body">
+                <div id="card_ledger_summary" class="card-ledger-summary"></div>
+                <p id="card_ledger_status" role="status" class="card-reuse-status"></p>
+                <div class="table-container" tabindex="0" role="region" aria-label="单卡资金账本列表">
+                    <table class="card-ledger-table">
+                        <thead>
+                            <tr>
+                                <th>卡尾号</th>
+                                <th>状态</th>
+                                <th>成功 / 拒付</th>
+                                <th>原币扣款</th>
+                                <th>估算成本 (CNY)</th>
+                                <th>关联订单</th>
+                            </tr>
+                        </thead>
+                        <tbody id="card_ledger_body"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-reuse-drawer-foot">
+                <button type="button" class="btn btn-secondary" onclick="loadCardLedger()">刷新账本</button>
+                <button type="button" class="btn btn-primary" onclick="closeCardLedgerDrawer()">关闭</button>
             </div>
         </aside>
 

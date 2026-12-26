@@ -177,10 +177,10 @@ test('客户流失归集、订阅历史、数据核对与响应式离线验收',
     await page.goto(origin + '/#/overview');
     await overviewMetric(page, '已确认流失').getByText('13位', { exact: true }).waitFor();
     assert.equal(await overviewMetric(page, '有效服务').locator('.overview-customer-count').textContent(), '2位');
-    await page.locator('#sidebar').getByRole('button', { name: '数据管理', exact: true }).click();
+    await page.locator('#sidebar').getByRole('button', { name: '财务与运维', exact: true }).click();
     await page.locator('#sidebar').getByRole('link', { name: '客户流失', exact: true }).click();
     await waitForList(page);
-    assert.equal(await page.locator('#breadcrumbs').innerText(), '数据管理');
+    assert.equal(await page.locator('#breadcrumbs').innerText(), '财务与运维');
     assert.deepEqual(await summary(page), loadedMetrics);
     const main = list(page).getByRole('row').filter({ hasText: '合成复购客户' });
     assert.match(await main.innerText(), /3 次.*GPT · Pro 100 2 次.*Claude Max · Max 5x 1 次/s);
@@ -329,7 +329,7 @@ test('客户流失归集、订阅历史、数据核对与响应式离线验收',
       assert.equal(await first.page.locator('.retention-overview .summary-number').count(), 0);
       inventoryGate.resolve();
       await waitForList(first.page);
-      assert.equal(await first.page.locator('#breadcrumbs').innerText(), '数据管理');
+      assert.equal(await first.page.locator('#breadcrumbs').innerText(), '财务与运维');
     } finally {
       inventoryGate.resolve();
       await first.context.close();
@@ -339,7 +339,7 @@ test('客户流失归集、订阅历史、数据核对与响应式离线验收',
       await staff.page.goto(lossUrl);
       await staff.page.getByRole('heading', { name: '访问受限' }).waitFor();
       assert.equal(await staff.page.locator('.retention-overview').count(), 0);
-      assert.equal(await staff.page.getByRole('button', { name: '数据管理', exact: true }).count(), 0);
+      assert.equal(await staff.page.locator('#sidebar a[href="#/workspace/customer-loss"]').count(), 0);
     } finally { await staff.context.close(); }
   });
 

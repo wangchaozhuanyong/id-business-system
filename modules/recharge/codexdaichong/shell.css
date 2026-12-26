@@ -4878,3 +4878,126 @@ body[data-recharge-view] :is(.card, .panel) { box-shadow: var(--shadow); }
     width: 100vw;
   }
 }
+
+/* 智能代充台：内部免码直充条与老客反查/Token 提示 */
+[data-recharge-workspace] .workspace-direct-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+[data-recharge-workspace] .workspace-direct-bar[hidden] {
+  display: none !important;
+}
+[data-recharge-workspace] .workspace-direct-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+[data-recharge-workspace] .workspace-direct-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+[data-recharge-workspace] .workspace-direct-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+[data-recharge-workspace] .workspace-customer-intel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+[data-recharge-workspace] .workspace-customer-intel[hidden] {
+  display: none !important;
+}
+[data-recharge-workspace] .workspace-intel-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+[data-recharge-workspace] .workspace-intel-chip[data-level='primary'] {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: transparent;
+  font-weight: 600;
+}
+[data-recharge-workspace] .workspace-intel-chip[data-level='ok'] {
+  background: var(--success-soft, #e4f4f0);
+  color: var(--success, #0f766e);
+  border-color: transparent;
+}
+[data-recharge-workspace] .workspace-intel-chip[data-level='warn'] {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: transparent;
+  font-weight: 600;
+}
+[data-recharge-workspace] .workspace-intel-chip[data-level='danger'] {
+  background: var(--error-soft);
+  color: var(--error);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+/* 单卡资金账本抽屉 */
+[data-recharge-view='admin'] .card-ledger-drawer {
+  width: min(760px, 100vw);
+}
+[data-recharge-view='admin'] .card-ledger-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+[data-recharge-view='admin'] .card-ledger-stat {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  display: grid;
+  gap: 4px;
+}
+[data-recharge-view='admin'] .card-ledger-stat span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+[data-recharge-view='admin'] .card-ledger-stat strong {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+[data-recharge-view='admin'] .card-ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+[data-recharge-view='admin'] .card-ledger-table th,
+[data-recharge-view='admin'] .card-ledger-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+[data-recharge-view='admin'] .card-ledger-table th {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--surface-soft);
+}
+@media (max-width: 640px) {
+  [data-recharge-view='admin'] .card-ledger-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

@@ -111,8 +111,8 @@ test('员工统计从数据管理进入，工作量、当前资产与权限独�
         await page.goto(origin + '/#/mailboxes/google');
         if (dark) await toggleDesignTheme(page);
         if (width <= 900) await page.locator('#nav-toggle').click();
-        const group = page.locator('#sidebar .nav-group:has(> [data-group="数据管理"])');
-        await group.getByRole('button', { name: '数据管理', exact: true }).click();
+        const group = page.locator('#sidebar .nav-group:has(> [data-group="财务与运维"])');
+        await group.getByRole('button', { name: '财务与运维', exact: true }).click();
         await group.getByRole('link', { name: '员工数据统计', exact: true }).click();
         await page.getByRole('heading', { name: '员工数据统计', exact: true }).waitFor();
         const statistics = page.locator('#employee-statistics');

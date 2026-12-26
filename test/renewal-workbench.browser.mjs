@@ -212,11 +212,11 @@ test('renewal reminder persists decisions, hands off to finance and projects cus
     assert.equal(newOrder.previousOrderId, 'QA-EXPIRED');
     assert.equal(snapshot.data.orders.find((item) => item.id === 'QA-EXPIRED').expiry, '2026-11-05T14:35');
     const sidebar = page.locator('#sidebar');
-    await sidebar.getByRole('button', { name: '数据管理', exact: true }).click();
-    await sidebar.locator('[data-group="数据管理"] + .nav-children')
+    await sidebar.getByRole('button', { name: '财务与运维', exact: true }).click();
+    await sidebar.locator('[data-group="财务与运维"] + .nav-children')
       .getByRole('link', { name: '客户流失', exact: true }).click();
     await loss.getByText('换号客户丙', { exact: true }).waitFor();
-    assert.equal(await page.locator('#breadcrumbs').innerText(), '数据管理');
+    assert.equal(await page.locator('#breadcrumbs').innerText(), '财务与运维');
     assert.equal(await loss.getByText(/续费客户甲|拒续客户乙/).count(), 0);
     await loss.getByRole('button', { name: '订阅历史' }).click();
     const lostOrder = snapshot.data.orders.find(item => item.id === 'QA-LOST');
@@ -229,7 +229,7 @@ test('renewal reminder persists decisions, hands off to finance and projects cus
     await page.reload();
     await loss.waitFor();
     assert.equal(await loss.getByText('换号客户丙', { exact: true }).count(), 0);
-    await sidebar.getByRole('button', { name: '快速操作', exact: true }).click();
+    await sidebar.getByRole('button', { name: '订单与续费', exact: true }).click();
     await sidebar.getByRole('link', { name: /^续费管理/ }).click();
     await page.getByText('提前 1 天 1 小时提醒', { exact: true }).waitFor();
     await period('upcoming');

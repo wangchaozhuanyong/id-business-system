@@ -381,7 +381,8 @@ test('local demo workspace, retry, refresh failure and restart', { timeout: 45_0
   assert.equal(await frame.locator('#queryInput').inputValue(), cdk);
   await frame.locator('#queryBtn').click();
   await frame.locator('.query-result-card').getByText('未使用', { exact: true }).waitFor();
-  await page.getByRole('button', { name: '线上代充', exact: true, expanded: false }).click();
+  const rechargeGroupBtn = page.getByRole('button', { name: '代充工作台', exact: true });
+  if (await rechargeGroupBtn.getAttribute('aria-expanded') !== 'true') await rechargeGroupBtn.click();
   await page.getByRole('link', { name: 'ChatGPT 充值', exact: true }).click();
   await frame.locator('#querySection').waitFor();
   assert.equal(await frame.locator('.site-hero h1').isVisible(), false);

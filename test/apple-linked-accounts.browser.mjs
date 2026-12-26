@@ -276,7 +276,7 @@ test('仅有库存时订阅列表为空，未使用仍能在苹果 ID 余额查�
   await page.getByRole('heading', { name: '暂无苹果内购订阅', exact: true }).waitFor();
   assert.equal(await page.locator('[data-pagination="apple-management"]').getAttribute('data-total'), '0');
   assert.equal(await page.locator('.subscription-center-content').getByText('未使用', { exact: true }).count(), 0);
-  await page.getByRole('button', { name: '账号管理', exact: true }).click();
+  await page.getByRole('button', { name: '资产与发码库', exact: true }).click();
   await page.getByRole('link', { name: '苹果 ID 余额', exact: true }).click();
   const table = page.locator('table[data-table="苹果ID余额"]');
   const unused = table.locator('tr[data-row-id="unused"]');

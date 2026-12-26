@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="./recharge-activity.css" />
     <link rel="stylesheet" href="./bitbrowser-addresses.css?v=20261223-renewal-to-gpt" />
     <link rel="stylesheet" href="./title-help.css?v=20261119-workspace-ui" />
-    <link rel="stylesheet" href="./overview-prototype.css?v=20261201-overview-toolbar-r2" />
+    <link rel="stylesheet" href="./overview-prototype.css?v=20261226-command-center" />
     <link rel="stylesheet" href="./data-center.css?v=20261126-independent-ips" />
     <link rel="stylesheet" href="./site-management.css?v=20261121-renewal-toolbar" />
     <link rel="stylesheet" href="./sheets-status.css" />
@@ -27,6 +27,7 @@
     <link rel="stylesheet" href="./interaction-preferences.css?v=20261110-visual-r1" />
     <link rel="stylesheet" href="./finance-collection.css" />
     <link rel="stylesheet" href="./date-filter.css" />
+    <link rel="stylesheet" href="./command-palette.css?v=20261226-command-center" />
     <link rel="stylesheet" href="./mobile-layout.css?v=20261128" media="(max-width: 900px)" />
     <script src="/tab-navigation.js?v=20261119-tab-scroll" defer></script>
     <script src="/title-help.js?v=20261110-order-workspace-viewport" defer></script>
@@ -36,7 +37,7 @@
     <script src="./interaction-preferences.js?v=20261121-sound-preferences" defer></script>
     <script src="./search-input.js" defer></script>
     <script type="module" src="./list-order.mjs?v=20261121-registration-outcome"></script>
-    <script src="./prototype.js?v=20261127-recharge-scroll" defer></script>
+    <script src="./prototype.js?v=20261226-command-center" defer></script>
     <script src="./date-filter.js" defer></script>
     <script src="./mailbox-delivery.js?v=20261121-entry-audit" defer></script>
     <script src="./inventory-prototype.js?v=20261121-entry-audit" defer></script>
@@ -59,14 +60,15 @@
     <script src="./account-security.js?v=20261119-workspace-ui" defer></script>
     <script src="./renewal-remarks.js" defer></script>
     <script src="./renewal-handoff.js?v=20261121-entry-audit" defer></script>
-    <script src="./manual-recharge-workspace.js?v=20261128-pool-protocol" defer></script>
+    <script src="./manual-recharge-workspace.js?v=20261226-command-center" defer></script>
     <script src="./bitbrowser-addresses.js?v=20261223-renewal-to-gpt" defer></script>
-    <script src="./overview-prototype.js?v=20261121-entry-audit" defer></script>
+    <script src="./overview-prototype.js?v=20261226-command-center" defer></script>
     <script src="./finance-collection.js?v=20261111-free-fx-backup" defer></script>
     <script src="./system-monitoring.js?v=20261113-site-foundation" defer></script>
     <script src="./payment-approvals.js" defer></script>
     <script src="./recharge-activity.js?v=20261112-result-sound" defer></script>
     <script src="./change-sync.js?v=20261114-sync-conflicts" defer></script>
+    <script src="./command-palette.js?v=20261226-command-center" defer></script>
     <script type="module" src="./page-modules.mjs?v=20261121-recharge-loading"></script>
   </head>
   <body>
@@ -94,6 +96,7 @@
             <button type="button" class="button quiet" data-action="tools-open" data-tab="话术文案" aria-haspopup="dialog" aria-controls="drawer">话术文案</button>
           </nav>
           <div class="topbar-actions">
+            <button type="button" class="command-palette-trigger" id="command-palette-trigger" aria-label="全局搜索" aria-keyshortcuts="Control+K Meta+K" aria-haspopup="dialog" aria-controls="command-palette-dialog"><span data-palette-icon aria-hidden="true"></span><span class="command-palette-trigger-label">全局搜索</span><kbd>Ctrl K</kbd></button>
             <button type="button" class="button quiet mobile-tools-toggle" id="mobile-tools-toggle" popovertarget="mobile-tools-panel" aria-label="工具与界面设置">工具</button>
             <details class="interaction-preferences" id="interaction-preferences">
               <summary aria-label="界面音效设置" aria-controls="sound-settings" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 8H3v8h3l5 4z"/><path class="sound-off-mark" d="M16 9l5 6m0-6-5 6"/><path class="sound-on-mark" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></svg><span data-sound-label>音效关</span></summary>
@@ -127,6 +130,7 @@
     <dialog id="drawer" class="drawer" aria-labelledby="drawer-title"></dialog>
     <dialog id="date-filter-drawer" class="drawer" aria-labelledby="date-filter-title"></dialog>
     <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title"></dialog>
+    <dialog id="command-palette-dialog" class="command-palette-dialog" aria-labelledby="command-palette-title"></dialog>
     <div id="mobile-tools-panel" class="mobile-tools-panel" popover="auto" aria-label="工具与界面设置"></div>
     <div id="mobile-entry-actions" class="mobile-entry-actions" hidden></div>
     <aside class="recharge-activity-toast" id="payment-approval-toast" aria-label="待确认付款" aria-live="polite" hidden></aside>

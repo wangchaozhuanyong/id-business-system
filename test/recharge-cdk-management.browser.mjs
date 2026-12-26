@@ -101,7 +101,7 @@ test('CDK 管理通过侧栏独立访问，查询、生成、选码复制及批�
       const tabs = page.getByRole('navigation', { name: 'ChatGPT 充值功能' });
       assert.equal(await tabs.getByRole('button', { name: 'CDK 管理', exact: true }).count(), 0);
       if (width <= 900) await page.locator('#nav-toggle').click();
-      const group = page.locator('#sidebar .nav-group').filter({ has: page.getByRole('button', { name: '线上代充', exact: true }) });
+      const group = page.locator('#sidebar .nav-group').filter({ has: page.getByRole('button', { name: '代充工作台', exact: true }) });
       const link = group.getByRole('link', { name: 'CDK 管理', exact: true });
       assert.equal(await page.locator('#sidebar a[href="' + route + '"]').count(), 1);
       await link.click();
@@ -202,7 +202,7 @@ test('CDK 直达仅向超级管理员和设计预览展示，其他角色不加�
       return;
     }
     await page.getByText('当前账号无权打开此页面', { exact: true }).waitFor();
-    const group = page.locator('#sidebar').getByRole('button', { name: '线上代充', exact: true });
+    const group = page.locator('#sidebar').getByRole('button', { name: '代充工作台', exact: true });
     if (await group.count() && await group.getAttribute('aria-expanded') === 'false') await group.click();
     assert.equal(await link.count(), 0);
     assert.equal(await page.locator(activeFrame).count(), 0);

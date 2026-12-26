@@ -137,6 +137,30 @@ export function setupRedemptionWorkspace({ labels, presentation, readTask, decod
       if (current === result) feedback('订单信息已复制');
     } catch { if (current === result) feedback('复制失败，请在充值详情中核对信息。'); }
   });
+  for (const button of document.querySelectorAll('[data-copy-delivery]')) button.addEventListener('click', async () => {
+    const current = result;
+    if (!current) return;
+    const deliveryText = async () => {
+      await completeReceipt();
+      if (current !== result) throw new Error();
+      const v = values();
+      const lines = [
+        '您的 ChatGPT 订阅已充值成功！',
+        '开通账号：' + v.account,
+        '开通套餐：' + v.plan,
+        '开通时间：' + v.confirmedAt,
+        '使用提示：如页面仍显示旧套餐，请刷新 ChatGPT 页面或重新打开即可生效。如有问题随时联系客服。'
+      ];
+      return lines.join('\n');
+    };
+    try {
+      if (window.ClipboardItem && navigator.clipboard.write) {
+        const blob = deliveryText().then(value => new Blob([value], { type: 'text/plain' }));
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      } else await navigator.clipboard.writeText(await deliveryText());
+      if (current === result) feedback('客户交付话术已复制，可直接发送给客户');
+    } catch { if (current === result) feedback('复制失败，请手动整理交付信息。'); }
+  });
   byId('workspaceResultReset').addEventListener('click', () => { reset(); byId('cdkInput').focus(); });
 
   async function refreshStock() {

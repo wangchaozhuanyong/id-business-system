@@ -691,6 +691,32 @@ window.addEventListener('pageshow', ({ persisted }) => {
   moduleVisible = true;
   if (activeProfileKey && !activeDesktopMode) connectWs(activeProfileKey);
 });
+function applyPendingManualHandoff() {
+  if (!embedded || paused) return;
+  let handoff = null;
+  try {
+    handoff = window.parent?.IDDesignAPI?.consumeManualHandoff?.() || null;
+  } catch {
+    return;
+  }
+  if (!handoff || !handoff.json) return;
+  el.jsonInput.value = handoff.json;
+  updateParsePreview();
+  const planHint = handoff.plan ? `（目标套餐 ${handoff.plan}）` : '';
+  const emailHint = handoff.email && handoff.email !== '填写后显示' ? handoff.email : (el.parsedEmail?.textContent || '');
+  setMessage(`已从自动代充带入授权 JSON：${emailHint}${planHint}，可直接选择线路弹出桌面 Chrome 手动操作。`, 'ok');
+  reportSize();
+}
+
+window.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+    if (window.parent && window.parent !== window) {
+      event.preventDefault();
+      window.parent.postMessage({ type: 'id-open-command-palette' }, window.location.origin);
+    }
+  }
+});
+
 if (embedded) {
   window.addEventListener('message', event => {
     const message = event.data;
@@ -705,6 +731,7 @@ if (embedded) {
         disconnectWs();
       } else {
         if (activeProfileKey && !activeDesktopMode) connectWs(activeProfileKey);
+        applyPendingManualHandoff();
         reportSize();
       }
     }
@@ -717,5 +744,6 @@ if (paused) {
   setMessage('当前站点的内置浏览器仍暂停开放。', 'warn');
 } else {
   if (isolated) setMessage('站内工作区使用 ChatGPT 网页登录。已有有效登录的账号会恢复原会话。');
+  applyPendingManualHandoff();
   void loadIpChoices();
 }

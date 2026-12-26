@@ -63,7 +63,7 @@ test('warm navigation reuses connected page documents, scopes refresh and clears
       };
       const navigate = async route => {
         if (width <= 900) await page.locator('#nav-toggle').click();
-        const label = { [online]: '线上代充', [workspace]: '快速操作', [bit]: '管理快捷' }[route];
+        const label = { [online]: '代充工作台', [workspace]: '代充工作台', [bit]: '代充工作台' }[route];
         const group = page.locator(`#sidebar .nav-group:has(> [data-group="${label}"])`);
         const link = group.locator(`a[href="#/${route}"]`);
         if (!await link.count()) await group.locator('[data-action="nav-group"]').click();
@@ -162,7 +162,8 @@ test('warm navigation reuses connected page documents, scopes refresh and clears
         await navigate(bit);
         await frame().locator('html').evaluate(root => { root.dataset.rechargeNavigationLocked = 'true'; });
         if (width <= 900) await page.locator('#nav-toggle').click();
-        await page.locator('#sidebar').getByRole('button', { name: '快速操作', exact: true }).click();
+        const rechargeGroup = page.locator('#sidebar').getByRole('button', { name: '代充工作台', exact: true });
+        if (await rechargeGroup.getAttribute('aria-expanded') !== 'true') await rechargeGroup.click();
         await page.locator(`#sidebar a[href="#/${workspace}"]`).click();
         await page.getByText('正在打开手动充值操作窗，请稍候。', { exact: true }).waitFor();
         assert.equal(new URL(page.url()).hash, '#/' + bit, '站内操作窗启动期间未阻止导航');

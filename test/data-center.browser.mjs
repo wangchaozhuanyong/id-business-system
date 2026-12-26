@@ -120,13 +120,12 @@ test('data center navigation, four website reports, reporting dates and responsi
   await page.goto(origin + '/#/overview');
   const side = page.locator('#sidebar');
   const groups = await side.locator('.nav-heading').allTextContents();
-  const pluginIndex = groups.indexOf('插件管理');
-  assert(pluginIndex >= 0);
-  assert.deepEqual(groups.slice(pluginIndex, pluginIndex + 3), ['插件管理', '数据中心', '监控中心']);
-  await side.getByRole('button', { name: '插件管理', exact: true }).click();
+  assert.deepEqual(groups, ['今日指挥台', '代充工作台', '订单与续费', '资产与发码库', '财务与运维']);
+  await side.getByRole('button', { name: '资产与发码库', exact: true }).click();
   assert.equal(await side.getByRole('link', { name: '邮箱查询', exact: true }).getAttribute('href'), '#/plugins/mailboxes');
-  await side.getByRole('button', { name: '监控中心', exact: true }).click();
-  assert.deepEqual(await side.locator('.nav-children a').allTextContents(), ['网站监控', '性能与错误']);
+  await side.getByRole('button', { name: '财务与运维', exact: true }).click();
+  const opsLinks = await side.locator('.nav-children a').allTextContents();
+  assert(opsLinks.includes('网站监控') && opsLinks.includes('性能与错误') && opsLinks.includes('数据中心'));
   await side.getByRole('link', { name: '数据中心', exact: true }).click();
   const tabs = page.getByRole('navigation', { name: '数据中心栏目', exact: true });
   assert.deepEqual(await tabs.getByRole('link').allTextContents(), ['网站统计', '谷歌表格同步', '数据健康', '备份与恢复', '导出与保留']);

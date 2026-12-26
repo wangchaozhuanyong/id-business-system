@@ -225,7 +225,8 @@ test(
     await frame.locator('#startBtn').click();
     await frame.locator('#taskProgressTitle').getByText('开通结果待核对', { exact: true }).waitFor();
     assert.equal(upstream.submitted(), 1);
-    await page.getByRole('button', { name: '线上代充', exact: true, expanded: false }).click();
+    const rechargeGroupBtn = page.getByRole('button', { name: '代充工作台', exact: true });
+    if (await rechargeGroupBtn.getAttribute('aria-expanded') !== 'true') await rechargeGroupBtn.click();
     await page.getByRole('link', { name: 'ChatGPT 充值', exact: true }).click();
     await frame.locator('#queryInput').fill(cdk);
     await frame.locator('#queryBtn').click();
